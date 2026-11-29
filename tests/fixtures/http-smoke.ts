@@ -1,0 +1,234 @@
+import { createHmac, randomUUID } from 'node:crypto';
+import { once } from 'node:events';
+import { createServer, type Server } from 'node:http';
+import { BOT_SCOPES } from '../../src/modules/workspace-foundation/installations.ts';
+import { openIntegrationDatabase } from '../integration/database-harness.ts';
+
+async function listen(server: Server) {
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const address = server.address();
+  if (!address || typeof address === 'string') throw new Error('Missing test port');
+  return address.port;
+}
+async function close(server: Server) {
+  if (server.listening)
+    await new Promise<void>((resolve, reject) =>
+      server.close((error) => (error ? reject(error) : resolve())),
+    );
+}
+export async function httpSmoke() {
+  const harness = await openIntegrationDatabase();
+  const views = new Map<string, Record<string, unknown>>();
+  const messages = new Map<
+    string,
+    { channel: string; ts: string; text: string; blocks: unknown[] }
+  >();
+  const methods: string[] = [];
+  const responses: Record<string, unknown>[] = [];
+  let sequence = 0;
+  const slack = createServer(async (request, response) => {
+    const parts: Buffer[] = [];
+    for await (const part of request) parts.push(Buffer.from(part));
+    const raw = Buffer.concat(parts).toString();
+    const args = request.headers['content-type']?.includes('application/json')
+      ? JSON.parse(raw)
+      : Object.fromEntries(new URLSearchParams(raw));
+    const method = request.url?.split('/').at(-1) ?? '';
+    methods.push(method);
+    let result: unknown = { ok: false, error: 'unexpected_test_method' };
+    if (method === 'response') {
+      responses.push(args);
+      result = { ok: true };
+    }
+    if (method === 'oauth.v2.access')
+      result = {
+        ok: true,
+        access_token: 'xoxb-local-http-fixture',
+        token_type: 'bot',
+        scope: BOT_SCOPES.join(','),
+        bot_user_id: 'UBOT',
+        app_id: 'ALOCAL',
+        team: { id: 'TLOCAL', name: 'Synthetic' },
+        authed_user: { id: 'UADMIN' },
+        is_enterprise_install: false,
+      };
+    if (method === 'auth.test')
+      result = { ok: true, team_id: 'TLOCAL', user_id: 'UBOT', bot_id: 'BBOT' };
+    if (method === 'users.info')
+      result = {
+        ok: true,
+        user: {
+          id: args.user,
+          team_id: 'TLOCAL',
+          deleted: false,
+          is_bot: args.user === 'UBOT',
+          is_app_user: false,
+        },
+      };
+    if (method === 'conversations.info')
+      result = {
+        ok: true,
+        channel: {
+          id: args.channel,
+          name: 'ao-smoke',
+          context_team_id: 'TLOCAL',
+          is_channel: true,
+          is_private: false,
+          is_member: true,
+          is_shared: false,
+          is_ext_shared: false,
+          is_pending_ext_shared: false,
+          is_org_shared: false,
+        },
+      };
+    if (method === 'conversations.members')
+      result = { ok: true, members: ['UADMIN', 'UOTHER', 'UPAX', 'UBOT'] };
+    if (['views.open', 'views.update', 'views.publish'].includes(method)) {
+      const view = typeof args.view === 'string' ? JSON.parse(args.view) : args.view;
+      const id = args.view_id ?? `V${++sequence}`;
+      views.set(id, { ...view, id, hash: `hash-${++sequence}` });
+      result = { ok: true, view: views.get(id) };
+    }
+    if (method === 'chat.postMessage') {
+      const ts = `100.${++sequence}`;
+      const message = {
+        channel: args.channel,
+        ts,
+        text: args.text,
+        blocks: typeof args.blocks === 'string' ? JSON.parse(args.blocks) : args.blocks,
+      };
+      messages.set(`${args.channel}:${ts}`, message);
+      result = { ok: true, channel: args.channel, ts, message };
+    }
+    if (method === 'chat.update') {
+      const message = messages.get(`${args.channel}:${args.ts}`);
+      if (message) {
+        Object.assign(message, {
+          text: args.text,
+          blocks: typeof args.blocks === 'string' ? JSON.parse(args.blocks) : args.blocks,
+        });
+        result = { ok: true, channel: args.channel, ts: args.ts };
+      }
+    }
+    response.writeHead(200, { 'content-type': 'application/json' });
+    response.end(JSON.stringify(result));
+  });
+  const reserve = createServer();
+  let settings: Record<string, string> = {};
+  let previous: Record<string, string | undefined> = {};
+  let runtime: typeof import('../../src/app.ts') | undefined;
+  let base = '';
+  async function dispose() {
+    try {
+      await runtime?.stopApp();
+    } finally {
+      try {
+        await Promise.all([close(slack), close(reserve)]);
+      } finally {
+        for (const [key, value] of Object.entries(previous)) {
+          if (value === undefined) delete process.env[key];
+          else process.env[key] = value;
+        }
+        await harness.close();
+      }
+    }
+  }
+  try {
+    const slackPort = await listen(slack);
+    const appPort = await listen(reserve);
+    await close(reserve);
+    settings = {
+      SLACK_SIGNING_SECRET: 'local-http-signing-secret',
+      SLACK_CLIENT_ID: '123.456',
+      SLACK_CLIENT_SECRET: 'local-http-client',
+      SLACK_APP_ID: 'ALOCAL',
+      TOKEN_ENCRYPTION_KEYS_JSON: JSON.stringify({
+        current: 'v1',
+        keys: { v1: Buffer.alloc(32, 7).toString('base64') },
+      }),
+      SLACK_API_URL: `http://127.0.0.1:${slackPort}/api/`,
+      PORT: String(appPort),
+      DEV_DB_MODE: harness.mode,
+      MONGODB_URI: harness.uri,
+      MONGODB_DATABASE: harness.connection.db.databaseName,
+    };
+    previous = Object.fromEntries(Object.keys(settings).map((key) => [key, process.env[key]]));
+    Object.assign(process.env, settings);
+    base = `http://127.0.0.1:${appPort}`;
+    runtime = await import('../../src/app.ts');
+    const page = await fetch(`${base}/slack/install`);
+    const state = /state=([0-9a-f]{64})/.exec(await page.text())?.[1];
+    const cookie = page.headers.get('set-cookie')?.split(';')[0];
+    if (!state || !cookie) throw new Error('Missing local OAuth state');
+    const installed = await fetch(`${base}/slack/oauth_redirect?code=local-code&state=${state}`, {
+      headers: { cookie },
+    });
+    if (installed.status !== 200) throw new Error('Local OAuth failed');
+  } catch (error) {
+    await dispose();
+    throw error;
+  }
+  async function send(body: URLSearchParams) {
+    const raw = body.toString();
+    const timestamp = String(Math.floor(Date.now() / 1000));
+    const signature = `v0=${createHmac('sha256', settings.SLACK_SIGNING_SECRET).update(`v0:${timestamp}:${raw}`).digest('hex')}`;
+    return fetch(`${base}/slack/events`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/x-www-form-urlencoded',
+        'x-slack-request-timestamp': timestamp,
+        'x-slack-signature': signature,
+      },
+      body: raw,
+    });
+  }
+  async function payload(type: string, actor: string, extra: Record<string, unknown>) {
+    return send(
+      new URLSearchParams({
+        payload: JSON.stringify({
+          type,
+          api_app_id: 'ALOCAL',
+          team: { id: 'TLOCAL' },
+          user: { id: actor },
+          trigger_id: randomUUID(),
+          ...extra,
+        }),
+      }),
+    );
+  }
+  return {
+    harness,
+    views,
+    messages,
+    methods,
+    responses,
+    runtime,
+    base,
+    send,
+    payload,
+    async command(actor: string, channel: string, text = 'log') {
+      return send(
+        new URLSearchParams({
+          command: '/yeti',
+          team_id: 'TLOCAL',
+          user_id: actor,
+          channel_id: channel,
+          text,
+          trigger_id: randomUUID(),
+          api_app_id: 'ALOCAL',
+          response_url: `${settings.SLACK_API_URL}response`,
+        }),
+      );
+    },
+    close: dispose,
+  };
+}
+export async function eventually(check: () => boolean | Promise<boolean>) {
+  const deadline = Date.now() + 15_000;
+  while (Date.now() < deadline) {
+    if (await check()) return;
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  throw new Error('Local HTTP smoke timed out');
+}
