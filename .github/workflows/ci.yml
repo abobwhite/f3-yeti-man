@@ -54,6 +54,9 @@ jobs:
         run: npm ci
       - name: Run integration tests against the Docker replica set
         run: npm run test:integration:docker
+      - name: Show MongoDB logs on failure
+        if: failure()
+        run: docker compose logs --no-color mongo
       - name: Clean up Docker resources
         if: always()
         run: docker compose down --volumes --remove-orphans
