@@ -23,6 +23,8 @@ Supply `TOKEN_ENCRYPTION_KEYS_JSON` through your deployment secret manager as a 
 
 ## Verification
 
+GitHub Actions runs the **Full checks** job (`npm run check`) and **Docker integration** job (`npm run test:integration:docker`) on every pull request and push to `main`. Both use Node.js 26.13.1, locked npm dependencies and isolated MongoDB replica sets; no Slack credentials are needed. New PR commits cancel stale PR builds, while each main push runs independently. The workflow can also be started manually after it lands on `main`.
+
 Run `npm run check` for typecheck, read-only Biome lint/format checks, production build, unit tests, coverage, and memory replica set integration tests. Run `npm run test:integration:docker` for the same integration assertions against Docker. `npm run format` applies Biome fixes intentionally. Unit tests make no network requests. Integration tests bind loopback ports, use a mock Slack API, and create a unique database per test. Their cleanup drops only that generated database. The harness rejects production mode, configured database names, remote MongoDB URIs, and credentials.
 
 ## MongoDB modes

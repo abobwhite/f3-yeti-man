@@ -1,0 +1,59 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Supersede stale PR builds while keeping every main push independent.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    name: Full checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Set up Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: '26.13.1'
+          cache: npm
+      - name: Install locked dependencies
+        run: npm ci
+      - name: Typecheck, lint, build, unit tests, coverage and integration tests
+        run: npm run check
+        env:
+          TEST_DB_MODE: memory
+
+  docker-integration:
+    name: Docker integration
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Set up Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: '26.13.1'
+          cache: npm
+      - name: Install locked dependencies
+        run: npm ci
+      - name: Run integration tests against the Docker replica set
+        run: npm run test:integration:docker
+      - name: Clean up Docker resources
+        if: always()
+        run: docker compose down --volumes --remove-orphans
