@@ -17,7 +17,8 @@ concurrency:
 jobs:
   checks:
     name: Full checks
-    runs-on: ubuntu-24.04
+    # MongoDB 8.0.30 rejects kernel 6.19+ on current 24.04 runners (SERVER-121912).
+    runs-on: ubuntu-22.04
     timeout-minutes: 20
     steps:
       - name: Check out source
@@ -38,7 +39,8 @@ jobs:
 
   docker-integration:
     name: Docker integration
-    runs-on: ubuntu-24.04
+    # MongoDB 8.0.30 rejects kernel 6.19+ on current 24.04 runners (SERVER-121912).
+    runs-on: ubuntu-22.04
     timeout-minutes: 15
     steps:
       - name: Check out source
