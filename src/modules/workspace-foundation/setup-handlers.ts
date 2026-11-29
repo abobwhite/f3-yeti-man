@@ -1,33 +1,70 @@
-import type { App } from '@slack/bolt';
-import { seasonInputSchema } from '../entry-ledger/season-repository.ts';
-import { type createSeasonProvider, suggestWinterSeason } from '../entry-ledger/seasons.ts';
+import type { App, BlockAction } from '@slack/bolt';
+import { z } from 'zod';
+import { plainText, sectionBlock } from '../../shared/slack-blocks.ts';
 import type { createConfigurationProvider } from './configuration.ts';
-import type { createWorkspaceContextProvider } from './context.ts';
+import { wizardNotice } from './configuration-wizard/errors.ts';
+import { mergeWizardValues } from './configuration-wizard/model.ts';
+import type { WizardService } from './configuration-wizard/service.ts';
+import { configurationStatusView, wizardView } from './configuration-wizard/views.ts';
+import type { createWorkspaceContextProvider, WorkspaceContext } from './context.ts';
 import { requireMember } from './members.ts';
-import { parseSetupFields, setupHome, setupModal } from './setup-home.ts';
+import { setupHome } from './setup-home.ts';
 
-type SetupDependencies = {
+export function readWizardMetadata(value: string) {
+  try {
+    return z
+      .object({ id: z.uuid(), version: z.number().int().positive() })
+      .strict()
+      .parse(JSON.parse(value));
+  } catch {
+    throw new Error('WIZARD_METADATA_INVALID');
+  }
+}
+const messageView = (message: string) => ({
+  type: 'modal' as const,
+  callback_id: 'yeti_setup_status',
+  title: plainText('Yeti configuration'),
+  close: plainText('Done'),
+  blocks: [sectionBlock(message)],
+});
+export function registerSetupHandlers(options: {
   app: App;
   appId: string;
   contexts: ReturnType<typeof createWorkspaceContextProvider>;
   configuration: ReturnType<typeof createConfigurationProvider>;
-  seasons: ReturnType<typeof createSeasonProvider>;
-};
-
-export function registerSetupHandlers({
-  app,
-  appId,
-  contexts,
-  configuration,
-  seasons,
-}: SetupDependencies): void {
+  wizard: WizardService;
+}) {
+  const { app, contexts, configuration, wizard } = options;
+  const resolve = (teamId: string, actorUserId: string) =>
+    contexts.resolveWorkspaceContext({ teamId, actorUserId, appId: options.appId });
+  async function recover(
+    error: unknown,
+    context: WorkspaceContext | undefined,
+    meta: ReturnType<typeof readWizardMetadata> | undefined,
+    values: unknown,
+    viewId: string,
+  ) {
+    const notice = wizardNotice(error);
+    if (context && meta)
+      try {
+        const draft = await wizard.get(context, meta.id);
+        if (draft.viewId !== viewId) throw new Error('DRAFT_VIEW_CONFLICT');
+        if (draft.status === 'editing' && draft.expiresAt <= new Date())
+          return messageView('This draft expired. Reopen configuration to start a fresh draft.');
+        // Do not merge a stale client's edits into a newer server generation.
+        const current =
+          draft.status === 'editing' && draft.version === meta.version
+            ? { ...draft, ...mergeWizardValues(draft, values) }
+            : draft;
+        return current.status === 'editing'
+          ? wizardView({ ...current, error: notice })
+          : configurationStatusView(current);
+      } catch {}
+    return messageView(notice);
+  }
   app.event('app_home_opened', async ({ event, body, client }) => {
     if (event.tab !== 'home') return;
-    const context = await contexts.resolveWorkspaceContext({
-      teamId: body.team_id,
-      actorUserId: event.user,
-      appId,
-    });
+    const context = await resolve(body.team_id, event.user);
     await requireMember(context, event.user, client, contexts.assertActive);
     let isAdmin = true;
     try {
@@ -35,93 +72,124 @@ export function registerSetupHandlers({
     } catch {
       isAdmin = false;
     }
+    const last = isAdmin ? await wizard.latest(context) : undefined;
+    const notice =
+      last?.status === 'queued'
+        ? 'Configuration save is pending.'
+        : last?.status === 'saved'
+          ? 'Configuration saved.'
+          : last?.error
+            ? `Configuration was not saved. ${last.error}`
+            : undefined;
     await client.views.publish({
       user_id: event.user,
-      view: setupHome(await configuration.getSetupStatus(context), isAdmin),
-    });
-  });
-
-  app.action('yeti_setup_open', async ({ ack, body, client }) => {
-    await ack();
-    if (
-      !('trigger_id' in body) ||
-      !('user' in body) ||
-      !body.user?.id ||
-      !('team' in body) ||
-      !body.team?.id
-    )
-      return;
-    const context = await contexts.resolveWorkspaceContext({
-      teamId: body.team.id,
-      actorUserId: body.user.id,
-      appId,
-    });
-    await contexts.requireAdmin(context);
-    const current = await configuration.rawConfiguration(context);
-    const existingSeason = (await seasons.listSeasons(context))[0];
-    await client.views.open({
-      trigger_id: body.trigger_id,
-      view: setupModal(
-        current,
-        configuration.getSuggestedSetup(),
-        existingSeason ??
-          suggestWinterSeason(new Date().getUTCFullYear(), current?.timezone ?? 'America/New_York'),
-        current?.revision,
+      view: setupHome(
+        await configuration.getSetupStatus(context),
+        isAdmin,
+        notice,
+        last?.status === 'editing' ? last._id : undefined,
       ),
     });
   });
-
-  app.view('yeti_setup_submit', async ({ ack, body, view, client }) => {
+  app.action<BlockAction>(/^yeti_setup_(open|resume)$/, async ({ ack, body, client }) => {
+    await ack();
+    if (!('trigger_id' in body) || !body.team?.id) return;
+    const opened = await client.views.open({
+      trigger_id: body.trigger_id,
+      view: messageView('Loading configuration…'),
+    });
+    if (!opened.view?.id) return;
     try {
-      const context = await contexts.resolveWorkspaceContext({
-        teamId: body.team?.id ?? '',
-        actorUserId: body.user.id,
-        appId,
-      });
-      const current = await configuration.rawConfiguration(context);
-      const { configuration: input, season } = parseSetupFields(
-        view.state.values,
-        current ?? configuration.getSuggestedSetup(),
-      );
-      const validatedSeason = seasonInputSchema.parse(season);
-      const expectedRevision = Number(view.private_metadata);
-      await configuration.confirmInitialSetup(
-        context,
-        input,
-        client,
-        expectedRevision || undefined,
-      );
-      const existingSeason = (await seasons.listSeasons(context)).find(
-        (item) => item.selector === validatedSeason.selector,
-      );
-      if (
-        !existingSeason ||
-        existingSeason.label !== validatedSeason.label ||
-        existingSeason.startDate !== validatedSeason.startDate ||
-        existingSeason.endDate !== validatedSeason.endDate ||
-        existingSeason.timezone !== validatedSeason.timezone
-      ) {
-        await seasons.configureSeason(
-          context,
-          validatedSeason,
-          existingSeason?.version,
-          `setup-season:${view.id}`,
-          'Initial setup',
-          existingSeason?.seasonId,
-        );
-      }
-      await ack();
-      await client.views.publish({
-        user_id: body.user.id,
-        view: setupHome(await configuration.getSetupStatus(context), true),
-      });
+      const context = await resolve(body.team.id, body.user.id);
+      await contexts.requireAdmin(context);
+      await requireMember(context, context.actorUserId, client, contexts.assertActive);
+      const action = body.actions[0];
+      const id =
+        action &&
+        'action_id' in action &&
+        action.action_id === 'yeti_setup_resume' &&
+        'value' in action
+          ? action.value
+          : undefined;
+      let draft = id ? await wizard.get(context, id) : await wizard.open(context);
+      if (draft.status !== 'editing') throw new Error('DRAFT_VERSION_CONFLICT');
+      draft = await wizard.attach(context, draft._id, opened.view.id);
+      await client.views.update({ view_id: opened.view.id, view: wizardView(draft) });
     } catch (error) {
-      await ack({
-        response_action: 'errors',
-        errors: {
-          region: error instanceof Error ? error.message.slice(0, 200) : 'Invalid setup.',
-        },
+      await client.views.update({
+        view_id: opened.view.id,
+        view: messageView(wizardNotice(error)),
       });
     }
   });
+  app.action<BlockAction>(/^wizard_/, async ({ ack, body, client }) => {
+    await ack();
+    const action = body.actions[0];
+    if (
+      !action ||
+      !('action_id' in action) ||
+      action.action_id.startsWith('wizard_field_') ||
+      !body.view ||
+      !body.team?.id
+    )
+      return;
+    let context: WorkspaceContext | undefined,
+      meta: ReturnType<typeof readWizardMetadata> | undefined;
+    try {
+      context = await resolve(body.team.id, body.user.id);
+      meta = readWizardMetadata(body.view.private_metadata);
+      const draft = await wizard.change(
+        context,
+        meta.id,
+        meta.version,
+        body.view.state?.values ?? {},
+        action.action_id.slice('wizard_'.length),
+        'value' in action ? action.value : undefined,
+      );
+      await client.views.update({
+        view_id: body.view.id,
+        hash: body.view.hash,
+        view: wizardView(draft),
+      });
+    } catch (error) {
+      await client.views.update({
+        view_id: body.view.id,
+        hash: body.view.hash,
+        view: await recover(error, context, meta, body.view.state?.values ?? {}, body.view.id),
+      });
+    }
+  });
+  app.view('yeti_setup_submit', async ({ ack, body, view }) => {
+    let context: WorkspaceContext | undefined,
+      meta: ReturnType<typeof readWizardMetadata> | undefined;
+    try {
+      context = await resolve(body.team?.id ?? '', body.user.id);
+      meta = readWizardMetadata(view.private_metadata);
+      const current = await wizard.get(context, meta.id);
+      const next =
+        current.route.step === 'review'
+          ? await wizard.queue(context, meta.id, meta.version, view.id)
+          : await wizard.change(context, meta.id, meta.version, view.state.values, 'next');
+      if (next.status === 'queued') await ack({ response_action: 'clear' });
+      else await ack({ response_action: 'update', view: wizardView(next) });
+    } catch (error) {
+      await ack({
+        response_action: 'update',
+        view: await recover(error, context, meta, view.state.values, view.id),
+      });
+    }
+  });
+  app.view(
+    { callback_id: 'yeti_setup_submit', type: 'view_closed' },
+    async ({ ack, body, view }) => {
+      await ack();
+      try {
+        const context = await resolve(body.team?.id ?? '', body.user.id),
+          meta = readWizardMetadata(view.private_metadata);
+        await wizard.cancel(context, meta.id, meta.version, view.id);
+      } catch {
+        app.logger.info('Stale configuration close was ignored.');
+      }
+    },
+  );
 }

@@ -37,12 +37,12 @@ const auditSchema = z.object({
   seasonId: z.uuid(),
   version: z.number().int().positive(),
   operationKey: z.string().min(1),
-  action: z.enum(['create', 'configure', 'lock', 'unlock']),
+  action: z.enum(['create', 'configure', 'lock', 'unlock', 'remove']),
   actorUserId: z.string().min(1),
   reason: z.string().min(1),
   committedAt: z.date(),
   before: seasonSchema.nullable(),
-  after: seasonSchema,
+  after: seasonSchema.nullable(),
 });
 
 export async function provisionSeasonIndexes(db: Db): Promise<void> {
@@ -89,9 +89,12 @@ export function createSeasonRepository(db: Db) {
         ),
       );
     },
-    async list(teamId: string, regionId: string) {
+    async list(teamId: string, regionId: string, session?: ClientSession) {
       return (
-        await seasons.find({ teamId, regionId }).sort({ startDate: 1, seasonId: 1 }).toArray()
+        await seasons
+          .find({ teamId, regionId }, { session })
+          .sort({ startDate: 1, seasonId: 1 })
+          .toArray()
       ).map((raw) => seasonSchema.parse(raw));
     },
     async fenceCatalog(teamId: string, regionId: string, session: ClientSession) {
@@ -138,6 +141,19 @@ export function createSeasonRepository(db: Db) {
         { session },
       );
       if (result.matchedCount !== 1) throw new Error('VERSION_CONFLICT');
+    },
+    async remove(before: Season, session: ClientSession) {
+      const result = await seasons.deleteOne(
+        {
+          _id: before._id,
+          teamId: before.teamId,
+          regionId: before.regionId,
+          version: before.version,
+          mutationFence: before.mutationFence,
+        },
+        { session },
+      );
+      if (result.deletedCount !== 1) throw new Error('VERSION_CONFLICT');
     },
     async fenceOpen(teamId: string, regionId: string, seasonId: string, session: ClientSession) {
       const result = await seasons.updateOne(

@@ -1,0 +1,97 @@
+export function wizardError(error: unknown): string | undefined {
+  const code = error instanceof Error ? error.message : '';
+  if (error instanceof Error && error.name === 'ZodError')
+    return 'Check all required fields, whole-number scoring ranges and season dates.';
+  const messages: Record<string, string> = {
+    DRAFT_EXPIRED:
+      'This draft expired after an hour without changes. Reopen configuration to start a fresh draft.',
+    DRAFT_VIEW_CONFLICT:
+      'This wizard is open in a newer window. Continue there or reopen configuration.',
+    DRAFT_VERSION_CONFLICT:
+      'This form is outdated. Continue from the current wizard window or reopen configuration.',
+    WIZARD_METADATA_INVALID: 'This form is stale or unavailable. Reopen configuration to continue.',
+    CONFIGURATION_HISTORY_UNAVAILABLE:
+      'Configuration history needs operator repair before settings can be changed.',
+    CONFIGURATION_REVISION_CONFLICT:
+      'Configuration changed while this wizard was open. Your draft was kept; reopen configuration to review the current settings.',
+    SEASON_CATALOG_CONFLICT:
+      'Seasons changed while this wizard was open. Your draft was kept; reopen configuration before trying again.',
+    SCORING_HISTORY_READ_ONLY:
+      'Entries now exist. Scoring is read-only until reviewed recalculation is available. Reopen configuration to continue.',
+    AO_CHANNEL_HISTORY_READ_ONLY:
+      'An AO channel with competition history cannot be remapped here. Keep its saved channel; names and schedules can still be edited.',
+    TIMEZONE_HISTORY_READ_ONLY:
+      'The timezone cannot change after entries exist. Keep the recorded timezone.',
+    SEASON_LOCKED: 'A locked season cannot be changed or removed. Keep its saved values.',
+    SEASON_HAS_HISTORY:
+      'A season with recorded entries cannot be removed. Its history must be retained.',
+    SEASON_RETAINED_ENTRIES:
+      'These dates would exclude recorded entries. Keep a date range containing all retained entries.',
+    SEASON_OVERLAP:
+      'Season dates overlap. Adjust the start and end dates so seasons do not overlap.',
+    SEASON_REQUIRED: 'Add at least one season.',
+    DUPLICATE_SEASON: 'Each season must have its own identity.',
+    AO_CHANNEL_NAME_REQUIRED: 'Choose a public AO channel whose name starts with ao-.',
+    TRUSTED_F3_BOT_REQUIRED: 'Choose the F3 Nation app user or turn automatic replies Off.',
+    TRUSTED_F3_BOT_INVALID:
+      'Choose an active F3 Nation app/bot user from this workspace, not a human account.',
+    ACTIVE_AO_REQUIRED: 'Add at least one active AO.',
+    AO_SCHEDULE_REQUIRED: 'Add at least one workout to each active AO.',
+    DUPLICATE_AO_OR_CHANNEL:
+      'Each AO must use a different channel. Restore an existing inactive AO to reuse its channel.',
+    DUPLICATE_AO_SCHEDULE_SLOT: 'Remove duplicate workout days and start times.',
+    NOT_FOUND_OR_FORBIDDEN:
+      'This configuration is unavailable. Check your current Yeti Man admin access.',
+  };
+  const platform =
+    typeof error === 'object' &&
+    error !== null &&
+    'data' in error &&
+    typeof error.data === 'object' &&
+    error.data !== null &&
+    'error' in error.data
+      ? String(error.data.error)
+      : undefined;
+  if (
+    [
+      'channel_not_found',
+      'not_in_channel',
+      'user_not_found',
+      'invalid_user',
+      'is_archived',
+      'restricted_action',
+      'missing_scope',
+      'not_authed',
+      'invalid_auth',
+      'token_revoked',
+      'account_inactive',
+    ].includes(platform ?? '')
+  )
+    return 'Check the selected workspace channel/user, app access and installation permissions before trying again.';
+  if (
+    [
+      'Destination is not a writable local public channel.',
+      'Actor is not a channel member.',
+      'User is not an eligible local workspace member.',
+      'Unable to verify channel membership.',
+    ].includes(code)
+  )
+    return 'Choose a writable local public AO channel, invite the app and ensure you are a member, then try again.';
+  if (messages[code]) return messages[code];
+  if (/^(CHANNEL_|AO_|MEMBER_|USER_|REGION_)/.test(code))
+    return 'Check the AO channel, bot membership and selected workspace users, then try again.';
+  return undefined;
+}
+
+export function wizardNotice(error: unknown): string {
+  const mapped = wizardError(error);
+  if (mapped) return mapped;
+  if (
+    error instanceof Error &&
+    /^(Enter |Add at least|Duplicate workout|Choose |Quarter-hour|Check this|A scoring band|Scoring bands|Region name|Season dates)/.test(
+      error.message,
+    )
+  )
+    return error.message;
+  return 'This form is stale, expired or unavailable. Reopen configuration to continue.';
+}

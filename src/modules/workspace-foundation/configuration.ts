@@ -2,8 +2,14 @@ import { randomUUID } from 'node:crypto';
 import type { ClientSession, Db } from 'mongodb';
 import { z } from 'zod';
 import { scoringBandSchema, validateScoringBands } from '../../shared/scoring-bands.ts';
-import { type ChannelClient, requirePublicLocalDestination } from './channels.ts';
+import {
+  type ChannelClient,
+  requirePublicLocalChannel,
+  requirePublicLocalDestination,
+} from './channels.ts';
+import { configurationChange, establishesMapping } from './configuration-rules.ts';
 import { assertWorkspaceContext, type WorkspaceContext } from './context.ts';
+import { requireMember } from './members.ts';
 
 const slackId = z.string().regex(/^[A-Z][A-Z0-9]+$/);
 const slot = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/);
@@ -38,8 +44,18 @@ const configurationSchema = setupInputSchema.extend({
   confirmedBy: slackId,
   confirmedAt: z.date(),
   fence: z.number().int().nonnegative(),
+  channelWarnings: z.array(z.string()).default([]),
 });
 export type ReadyConfiguration = z.infer<typeof configurationSchema>;
+const configurationRevisionSchema = z.object({
+  teamId: slackId,
+  regionId: z.uuid(),
+  revision: z.number().int().positive(),
+  actorUserId: slackId,
+  committedAt: z.date(),
+  before: configurationSchema.nullable(),
+  after: configurationSchema,
+});
 
 type AdminBoundary = {
   assertActive(context: WorkspaceContext, session?: ClientSession): Promise<unknown>;
@@ -59,7 +75,7 @@ function validTimezone(timezone: string): boolean {
   }
 }
 
-function validateSetup(input: unknown): SetupInput {
+export function validateSetup(input: unknown): SetupInput {
   const value = setupInputSchema.parse(input);
   if (!validTimezone(value.timezone)) throw new Error('REGION_TIMEZONE_INVALID');
   if (!value.aos.some((ao) => ao.active)) throw new Error('ACTIVE_AO_REQUIRED');
@@ -89,6 +105,12 @@ export async function provisionConfigurationIndexes(db: Db): Promise<void> {
     .collection('regionConfigurations')
     .createIndexes([{ key: { teamId: 1, regionId: 1 }, unique: true }]);
   await db
+    .collection('configurationDrafts')
+    .createIndexes([{ key: { teamId: 1, regionId: 1, actorUserId: 1, expiresAt: -1 } }]);
+  await db
+    .collection('configurationRevisions')
+    .createIndexes([{ key: { teamId: 1, regionId: 1, revision: 1 }, unique: true }]);
+  await db
     .collection('scoringPolicies')
     .createIndexes([{ key: { teamId: 1, regionId: 1, revision: 1 }, unique: true }]);
 }
@@ -115,7 +137,7 @@ export function createConfigurationProvider(db: Db, admin: AdminBoundary, now = 
       { _id: context.teamId, teamId: context.teamId, regionId: context.regionId },
       { session },
     );
-    return configurationSchema.safeParse(raw).data;
+    return raw === null ? undefined : configurationSchema.parse(raw);
   }
 
   async function status(context: WorkspaceContext, session?: ClientSession) {
@@ -151,7 +173,139 @@ export function createConfigurationProvider(db: Db, admin: AdminBoundary, now = 
       ready: missingSettings.length === 0,
       missingSettings,
       configurationRevision: config?.revision,
+      warnings: config?.channelWarnings ?? [],
     };
+  }
+
+  let historyCheck:
+    | ((context: WorkspaceContext, session: ClientSession) => Promise<boolean>)
+    | undefined;
+  async function prepareConfiguration(
+    context: WorkspaceContext,
+    input: unknown,
+    client: ChannelClient,
+  ) {
+    assertWorkspaceContext(context);
+    await admin.requireAdmin(context);
+    const value = validateSetup(input);
+    await requireMember(context, context.actorUserId, client, admin.assertActive);
+    const prior = await rawConfiguration(context);
+    const channelWarnings: string[] = [];
+    for (const ao of value.aos) {
+      const old = prior?.aos.find((a) => a.aoId === ao.aoId);
+      const establishing = establishesMapping(old, ao);
+      if (!ao.active && !establishing) continue;
+      const channel = establishing
+        ? await requirePublicLocalDestination(
+            context,
+            ao.channelId,
+            context.actorUserId,
+            client,
+            admin.assertActive,
+          )
+        : await requirePublicLocalChannel(context, ao.channelId, client, admin.assertActive);
+      if (!channel.name.startsWith('ao-')) {
+        if (establishing) throw new Error('AO_CHANNEL_NAME_REQUIRED');
+        channelWarnings.push(
+          `The channel for ${ao.name} no longer starts with ao-. Its existing AO mapping is retained.`,
+        );
+      }
+    }
+    if (value.automaticBackblastRepliesEnabled && value.trustedF3BotUserId) {
+      const bot = await client.users.info({ user: value.trustedF3BotUserId });
+      if (
+        !bot.ok ||
+        bot.user?.id !== value.trustedF3BotUserId ||
+        bot.user.team_id !== context.teamId ||
+        (bot.user.is_bot !== true && bot.user.is_app_user !== true) ||
+        bot.user.deleted === true
+      ) {
+        throw new Error('TRUSTED_F3_BOT_INVALID');
+      }
+    }
+    return { ...value, channelWarnings };
+  }
+  async function writeConfiguration(
+    context: WorkspaceContext,
+    input: unknown,
+    expectedRevision: number | undefined,
+    session: ClientSession,
+    initialOnly = false,
+  ) {
+    await admin.requireAdmin(context, session);
+    const value = validateSetup(input);
+    const prior = await rawConfiguration(context, session);
+    if ((prior?.revision ?? 0) !== (expectedRevision ?? 0))
+      throw new Error('CONFIGURATION_REVISION_CONFLICT');
+    if (!initialOnly && !historyCheck) throw new Error('HISTORY_CHECK_REQUIRED');
+    const change = configurationChange(
+      prior,
+      value,
+      historyCheck ? await historyCheck(context, session) : false,
+    );
+    const policyChanged = change.policyChanged;
+    const merged = validateSetup(change.configuration);
+    const timestamp = now();
+    const revision = (prior?.revision ?? 0) + 1;
+    const policyId = prior && !policyChanged ? prior.scoringPolicyId : randomUUID();
+    const policyRevision =
+      prior && !policyChanged
+        ? prior.scoringPolicyRevision
+        : (prior?.scoringPolicyRevision ?? 0) + 1;
+    const next = configurationSchema.parse({
+      ...merged,
+      _id: context.teamId,
+      teamId: context.teamId,
+      regionId: context.regionId,
+      revision,
+      scoringPolicyId: policyId,
+      scoringPolicyRevision: policyRevision,
+      confirmedBy: context.actorUserId,
+      confirmedAt: timestamp,
+      fence: (prior?.fence ?? 0) + 1,
+      channelWarnings:
+        z.object({ channelWarnings: z.array(z.string().max(300)).max(100).optional() }).parse(input)
+          .channelWarnings ??
+        prior?.channelWarnings ??
+        [],
+    });
+    if (policyChanged)
+      await policies.insertOne(
+        {
+          _id: policyId,
+          teamId: context.teamId,
+          regionId: context.regionId,
+          revision: policyRevision,
+          bands: value.scoringBands,
+          confirmedBy: context.actorUserId,
+          confirmedAt: timestamp,
+        },
+        { session },
+      );
+    const saved = await configs.replaceOne(
+      {
+        _id: context.teamId,
+        teamId: context.teamId,
+        regionId: context.regionId,
+        ...(prior ? { revision: prior.revision } : {}),
+      },
+      next,
+      { upsert: !prior, session },
+    );
+    if (prior && saved.matchedCount !== 1) throw new Error('CONFIGURATION_REVISION_CONFLICT');
+    await db.collection('configurationRevisions').insertOne(
+      configurationRevisionSchema.parse({
+        teamId: context.teamId,
+        regionId: context.regionId,
+        revision,
+        actorUserId: context.actorUserId,
+        committedAt: timestamp,
+        before: prior ?? null,
+        after: next,
+      }),
+      { session },
+    );
+    return next;
   }
 
   return {
@@ -164,7 +318,7 @@ export function createConfigurationProvider(db: Db, admin: AdminBoundary, now = 
     getSuggestedSetup(): SetupInput {
       return {
         regionName: '',
-        timezone: 'America/New_York',
+        timezone: 'America/Chicago',
         aos: [
           {
             aoId: randomUUID(),
@@ -219,78 +373,28 @@ export function createConfigurationProvider(db: Db, admin: AdminBoundary, now = 
       client: ChannelClient,
       expectedRevision?: number,
     ) {
-      assertWorkspaceContext(context);
-      await admin.requireAdmin(context);
-      const value = validateSetup(input);
-      for (const ao of value.aos.filter((item) => item.active)) {
-        const channel = await requirePublicLocalDestination(
-          context,
-          ao.channelId,
-          context.actorUserId,
-          client,
-          admin.assertActive,
-        );
-        if (!channel.name.startsWith('ao-')) throw new Error('AO_CHANNEL_NAME_REQUIRED');
-      }
-      if (value.automaticBackblastRepliesEnabled && value.trustedF3BotUserId) {
-        const bot = await client.users.info({ user: value.trustedF3BotUserId });
-        if (
-          !bot.ok ||
-          bot.user?.id !== value.trustedF3BotUserId ||
-          bot.user.team_id !== context.teamId ||
-          (bot.user.is_bot !== true && bot.user.is_app_user !== true) ||
-          bot.user.deleted === true
-        ) {
-          throw new Error('TRUSTED_F3_BOT_INVALID');
-        }
-      }
+      const value = await prepareConfiguration(context, input, client);
       return admin.withAdminCommit(context, async (session) => {
         const prior = await rawConfiguration(context, session);
         if (prior && (await status(context, session)).ready)
           throw new Error('INITIAL_SETUP_ALREADY_CONFIRMED');
-        if (prior && prior.revision !== expectedRevision)
-          throw new Error('CONFIGURATION_REVISION_CONFLICT');
-        if (!prior && expectedRevision !== undefined)
-          throw new Error('CONFIGURATION_REVISION_CONFLICT');
-        const timestamp = now();
-        const policyId = randomUUID();
-        const revision = (prior?.revision ?? 0) + 1;
-        const next = configurationSchema.parse({
-          ...value,
-          _id: context.teamId,
-          teamId: context.teamId,
-          regionId: context.regionId,
-          revision,
-          scoringPolicyId: policyId,
-          scoringPolicyRevision: revision,
-          confirmedBy: context.actorUserId,
-          confirmedAt: timestamp,
-          fence: 0,
-        });
-        await policies.insertOne(
-          {
-            _id: policyId,
-            teamId: context.teamId,
-            regionId: context.regionId,
-            revision,
-            bands: value.scoringBands,
-            confirmedBy: context.actorUserId,
-            confirmedAt: timestamp,
-          },
-          { session },
-        );
-        await configs.replaceOne(
-          {
-            _id: context.teamId,
-            teamId: context.teamId,
-            regionId: context.regionId,
-            ...(prior ? { revision: prior.revision } : {}),
-          },
-          next,
-          { upsert: !prior, session },
-        );
-        return next;
+        return writeConfiguration(context, value, expectedRevision, session, true);
       });
+    },
+    prepareConfiguration,
+    persistConfiguration(
+      context: WorkspaceContext,
+      input: unknown,
+      expectedRevision: number | undefined,
+      session: ClientSession,
+    ) {
+      return writeConfiguration(context, input, expectedRevision, session);
+    },
+    registerHistoryCheck(
+      check: (context: WorkspaceContext, session: ClientSession) => Promise<boolean>,
+    ) {
+      if (historyCheck) throw new Error('History check already registered.');
+      historyCheck = check;
     },
   };
 }
