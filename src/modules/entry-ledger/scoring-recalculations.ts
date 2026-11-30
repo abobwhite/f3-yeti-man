@@ -1,0 +1,250 @@
+import { randomUUID } from 'node:crypto';
+import type { ClientSession, Db } from 'mongodb';
+import { z } from 'zod';
+import type { createConfigurationProvider } from '../workspace-foundation/configuration.ts';
+import type {
+  createWorkspaceContextProvider,
+  WorkspaceContext,
+} from '../workspace-foundation/context.ts';
+import { nextCheckpoint, retryRecalculation, stageEntryScore } from './recalculation-batches.ts';
+import {
+  createScoreGenerationRepository,
+  type Recalculation,
+  recalculationSchema,
+} from './score-generations.ts';
+import type { createScoringPreviewProvider } from './scoring-preview.ts';
+import { createSeasonRepository } from './season-repository.ts';
+
+/** T19A stages only. T19B owns publication; T20 owns the admin application UI/worker. */
+export function createScoringRecalculations(options: {
+  db: Db;
+  contexts: Pick<
+    ReturnType<typeof createWorkspaceContextProvider>,
+    'requireAdmin' | 'withAdminCommit'
+  >;
+  configuration: Pick<
+    ReturnType<typeof createConfigurationProvider>,
+    'rawConfiguration' | 'beginScoringUpdate' | 'setScoringUpdateStatus'
+  >;
+  previews: Pick<ReturnType<typeof createScoringPreviewProvider>, 'requireCurrent'>;
+  now?: () => Date;
+}) {
+  const { contexts, configuration, previews } = options,
+    now = options.now ?? (() => new Date());
+  const repository = createScoreGenerationRepository(options.db),
+    seasons = createSeasonRepository(options.db);
+  async function transaction<T>(
+    c: WorkspaceContext,
+    action: (session: ClientSession) => Promise<T>,
+  ) {
+    let attempts = 0;
+    const deadline = Date.now() + 10000;
+    return contexts.withAdminCommit(c, async (session) => {
+      if (++attempts > 3 || Date.now() > deadline)
+        throw new Error('RECALCULATION_TRANSACTION_RETRY_EXHAUSTED');
+      await contexts.requireAdmin(c, session);
+      return action(session);
+    });
+  }
+  async function assertOperation(c: WorkspaceContext, op: Recalculation, session: ClientSession) {
+    const config = await configuration.rawConfiguration(c, session);
+    if (
+      config?.scoringUpdate?.operationId !== op._id ||
+      config.scoringPolicyId !== op.publishedPolicyId ||
+      config.scoringPolicyRevision !== op.publishedPolicyRevision ||
+      config.scoringUpdate.desiredPolicyId !== op.desiredPolicy._id
+    )
+      throw new Error('RECALCULATION_FACTS_CHANGED');
+  }
+  return {
+    async get(c: WorkspaceContext, id: string) {
+      await contexts.requireAdmin(c);
+      return repository.get(c, id);
+    },
+    async start(c: WorkspaceContext, previewId: string, reason: string, operationKey: string) {
+      const input = z
+        .object({
+          previewId: z.uuid(),
+          reason: z.string().trim().min(1).max(500),
+          operationKey: z.string().trim().min(1).max(200),
+        })
+        .parse({ previewId, reason, operationKey });
+      const operationId = randomUUID();
+      return transaction(c, async (session) => {
+        const existing = await repository.byKey(c, input.operationKey, session);
+        if (existing) {
+          if (
+            existing.previewId !== input.previewId ||
+            existing.reason !== input.reason ||
+            existing.confirmedBy !== c.actorUserId
+          )
+            throw new Error('RECALCULATION_OPERATION_CONFLICT');
+          return existing;
+        }
+        const preview = await previews.requireCurrent(c, input.previewId, session);
+        if (preview.status !== 'reviewed') throw new Error('SCORING_REVIEW_REQUIRED');
+        const config = await configuration.rawConfiguration(c, session);
+        if (!config) throw new Error('SETUP_REQUIRED');
+        await repository.captureCatalog(c, operationId, session);
+        const catalog = await seasons.list(c.teamId, c.regionId, session);
+        const progress = [];
+        for (const season of catalog.filter((s) => !s.locked)) {
+          const reviewed = preview.seasons.find((s) => s.seasonId === season.seasonId);
+          if (!reviewed || reviewed.version !== season.version)
+            throw new Error('SCORING_PREVIEW_STALE');
+          await repository.captureSeason(
+            c,
+            season.seasonId,
+            season.version,
+            season.mutationFence,
+            operationId,
+            session,
+          );
+          progress.push({
+            seasonId: season.seasonId,
+            generationId: randomUUID(),
+            seasonVersion: season.version,
+            mutationFence: season.mutationFence + 1,
+            expectedCount: reviewed.impact.retainedEntries,
+            stagedCount: 0,
+            status: 'pending' as const,
+          });
+        }
+        const status = progress.length ? ('staging' as const) : ('staged' as const);
+        await configuration.beginScoringUpdate(
+          c,
+          preview.configurationRevision,
+          {
+            operationId,
+            desiredPolicyId: preview.policy._id,
+            desiredPolicyRevision: preview.policy.revision,
+            status,
+          },
+          session,
+        );
+        const timestamp = now();
+        const op = recalculationSchema.parse({
+          _id: operationId,
+          teamId: c.teamId,
+          regionId: c.regionId,
+          operationKey: input.operationKey,
+          previewId: input.previewId,
+          confirmedBy: c.actorUserId,
+          reason: input.reason,
+          publishedPolicyId: config.scoringPolicyId,
+          publishedPolicyRevision: config.scoringPolicyRevision,
+          desiredPolicy: preview.policy,
+          configurationRevision: preview.configurationRevision,
+          seasons: progress,
+          status,
+          version: 1,
+          retryCount: 0,
+          createdAt: timestamp,
+          updatedAt: timestamp,
+        });
+        await repository.insert(c, op, session);
+        return op;
+      });
+    },
+    async stageNext(c: WorkspaceContext, operationId: string, size = 100) {
+      z.uuid().parse(operationId);
+      z.number().int().min(1).max(500).parse(size);
+      try {
+        return await transaction(c, async (session) => {
+          const op = await repository.get(c, operationId, session);
+          await assertOperation(c, op, session);
+          if (op.status === 'staged') return op;
+          if (op.status === 'error') throw new Error('RECALCULATION_RESUME_REQUIRED');
+          const index = op.seasons.findIndex((s) => s.status === 'pending'),
+            progress = op.seasons[index];
+          if (!progress) throw new Error('RECALCULATION_CHECKPOINT_INVALID');
+          await repository.assertSeason(c, progress, operationId, session);
+          const rows = await repository.batch(
+              c,
+              progress.seasonId,
+              progress.cursor,
+              size + 1,
+              session,
+            ),
+            batch = rows.slice(0, size);
+          const checkpoint = nextCheckpoint(
+            progress,
+            batch.map((e) => e.entryId),
+            rows.length <= size,
+          );
+          const timestamp = now();
+          for (const entry of batch) {
+            const staged = stageEntryScore(
+              entry,
+              op.desiredPolicy,
+              {
+                operationId,
+                generationId: progress.generationId,
+                actorUserId: op.confirmedBy,
+                reason: op.reason,
+              },
+              timestamp,
+            );
+            await repository.stage(c, staged.score, staged.revision, session);
+          }
+          const updated = [...op.seasons];
+          updated[index] = { ...progress, ...checkpoint };
+          const status = updated.every((s) => s.status === 'staged')
+            ? ('staged' as const)
+            : ('staging' as const);
+          const next = recalculationSchema.parse({
+            ...op,
+            seasons: updated,
+            status,
+            version: op.version + 1,
+            updatedAt: timestamp,
+          });
+          await repository.replace(c, op, next, session);
+          await configuration.setScoringUpdateStatus(c, operationId, status, session);
+          return next;
+        });
+      } catch (error) {
+        try {
+          await transaction(c, async (session) => {
+            const op = await repository.get(c, operationId, session);
+            if (op.status === 'staged' || op.status === 'error') return;
+            await repository.replace(
+              c,
+              op,
+              {
+                ...op,
+                status: 'error',
+                errorCode: 'RECALCULATION_BATCH_FAILED',
+                version: op.version + 1,
+                updatedAt: now(),
+              },
+              session,
+            );
+            await configuration.setScoringUpdateStatus(c, operationId, 'error', session);
+          });
+        } catch {
+          /* Keep every durable fence when error recording is unavailable. */
+        }
+        throw error;
+      }
+    },
+    async resume(c: WorkspaceContext, operationId: string) {
+      return transaction(c, async (session) => {
+        const op = await repository.get(c, operationId, session);
+        await assertOperation(c, op, session);
+        const retryCount = retryRecalculation(op.status, op.retryCount);
+        const { errorCode: _error, ...previous } = op;
+        const next = recalculationSchema.parse({
+          ...previous,
+          status: 'staging',
+          retryCount,
+          version: op.version + 1,
+          updatedAt: now(),
+        });
+        await repository.replace(c, op, next, session);
+        await configuration.setScoringUpdateStatus(c, operationId, 'staging', session);
+        return next;
+      });
+    },
+  };
+}

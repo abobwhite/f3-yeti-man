@@ -23,6 +23,7 @@ export const seasonSchema = seasonInputSchema.safeExtend({
   locked: z.boolean(),
   version: z.number().int().positive(),
   mutationFence: z.number().int().nonnegative(),
+  pendingScoringOperationId: z.uuid().optional(),
   createdAt: z.date(),
   createdBy: z.string().min(1),
   updatedAt: z.date(),
@@ -104,6 +105,12 @@ export function createSeasonRepository(db: Db) {
       ).map((raw) => seasonSchema.parse(raw));
     },
     async fenceCatalog(teamId: string, regionId: string, session: ClientSession) {
+      const catalog = await catalogs.findOne(
+        { _id: `${teamId}:${regionId}`, teamId, regionId },
+        { session },
+      );
+      if (catalog && 'pendingScoringOperationId' in catalog)
+        throw new Error('SCORING_UPDATE_IN_PROGRESS');
       await catalogs.updateOne(
         { _id: `${teamId}:${regionId}`, teamId, regionId },
         { $inc: { fence: 1 } },
@@ -162,8 +169,16 @@ export function createSeasonRepository(db: Db) {
       if (result.deletedCount !== 1) throw new Error('VERSION_CONFLICT');
     },
     async fenceOpen(teamId: string, regionId: string, seasonId: string, session: ClientSession) {
+      const current = await seasons.findOne({ teamId, regionId, seasonId }, { session });
+      if (current?.pendingScoringOperationId) throw new Error('SCORING_UPDATE_IN_PROGRESS');
       const result = await seasons.updateOne(
-        { teamId, regionId, seasonId, locked: false },
+        {
+          teamId,
+          regionId,
+          seasonId,
+          locked: false,
+          pendingScoringOperationId: { $exists: false },
+        },
         { $inc: { mutationFence: 1 } },
         { session },
       );

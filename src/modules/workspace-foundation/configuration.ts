@@ -50,6 +50,14 @@ const configurationSchema = setupInputSchema.extend({
   confirmedBy: slackId,
   confirmedAt: z.date(),
   fence: z.number().int().nonnegative(),
+  scoringUpdate: z
+    .object({
+      operationId: z.uuid(),
+      desiredPolicyId: z.uuid(),
+      desiredPolicyRevision: z.number().int().positive(),
+      status: z.enum(['staging', 'staged', 'error']),
+    })
+    .optional(),
 });
 export type ReadyConfiguration = z.infer<typeof configurationSchema>;
 const configurationRevisionSchema = z.object({
@@ -179,7 +187,11 @@ export function createConfigurationProvider(db: Db, admin: AdminBoundary, now = 
       ready: missingSettings.length === 0,
       missingSettings,
       configurationRevision: config?.revision,
-      warnings: [],
+      warnings: config?.scoringUpdate
+        ? [
+            `Scoring update ${config.scoringUpdate.operationId}: ${config.scoringUpdate.status}. Showing the last published scores while the update is pending; changes are fenced.`,
+          ]
+        : [],
     };
   }
 
@@ -244,6 +256,7 @@ export function createConfigurationProvider(db: Db, admin: AdminBoundary, now = 
     await admin.requireAdmin(context, session);
     const value = validateSetup(input);
     const prior = await rawConfiguration(context, session);
+    if (prior?.scoringUpdate) throw new Error('SCORING_UPDATE_IN_PROGRESS');
     if ((prior?.revision ?? 0) !== (expectedRevision ?? 0))
       throw new Error('CONFIGURATION_REVISION_CONFLICT');
     if (!initialOnly && !historyCheck) throw new Error('HISTORY_CHECK_REQUIRED');
@@ -342,6 +355,46 @@ export function createConfigurationProvider(db: Db, admin: AdminBoundary, now = 
         ],
         automaticBackblastRepliesEnabled: true,
       };
+    },
+    async beginScoringUpdate(
+      context: WorkspaceContext,
+      expectedRevision: number,
+      update: NonNullable<ReadyConfiguration['scoringUpdate']>,
+      session: ClientSession,
+    ) {
+      await admin.requireAdmin(context, session);
+      const value = configurationSchema.shape.scoringUpdate.unwrap().parse(update);
+      const result = await configs.updateOne(
+        {
+          _id: context.teamId,
+          teamId: context.teamId,
+          regionId: context.regionId,
+          revision: expectedRevision,
+          scoringUpdate: { $exists: false },
+        },
+        { $set: { scoringUpdate: value }, $inc: { fence: 1 } },
+        { session },
+      );
+      if (result.matchedCount !== 1) throw new Error('SCORING_UPDATE_IN_PROGRESS_OR_STALE');
+    },
+    async setScoringUpdateStatus(
+      context: WorkspaceContext,
+      operationId: string,
+      status: 'staging' | 'staged' | 'error',
+      session: ClientSession,
+    ) {
+      await admin.requireAdmin(context, session);
+      const result = await configs.updateOne(
+        {
+          _id: context.teamId,
+          teamId: context.teamId,
+          regionId: context.regionId,
+          'scoringUpdate.operationId': operationId,
+        },
+        { $set: { 'scoringUpdate.status': status } },
+        { session },
+      );
+      if (result.matchedCount !== 1) throw new Error('SCORING_UPDATE_OPERATION_CONFLICT');
     },
     rawConfiguration,
     getSetupStatus: status,

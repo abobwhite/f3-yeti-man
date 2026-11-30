@@ -152,6 +152,7 @@ export function createSeasonProvider(db: Db, admin: AdminBoundary, now = () => n
             );
           return saved;
         }
+        await repository.fenceCatalog(context.teamId, context.regionId, session);
         const before = seasonId
           ? await repository.get(context.teamId, context.regionId, seasonId, session)
           : null;
@@ -208,7 +209,6 @@ export function createSeasonProvider(db: Db, admin: AdminBoundary, now = () => n
         if (action === 'unlock' && !before?.locked) throw new Error('SEASON_ALREADY_OPEN');
         if (action === 'lock' && before?.locked) throw new Error('SEASON_ALREADY_LOCKED');
         if (action === 'create' || action === 'configure') {
-          await repository.fenceCatalog(context.teamId, context.regionId, session);
           if (!input) throw new Error('Season configuration is required.');
           if (before && before.selector !== input.selector)
             throw new Error('SEASON_IDENTITY_CONFLICT');
