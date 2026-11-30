@@ -5,6 +5,7 @@ import {
   headerBlock,
   inputBlock,
   plainText,
+  plainTextSections,
   sectionBlock,
 } from '../../../shared/slack-blocks.ts';
 import {
@@ -60,7 +61,8 @@ export function wizardView(d: ConfigurationDraft): ModalView {
     'band-editor': 'Scoring band',
   };
   blocks.push(headerBlock(headings[r.step]));
-  if (d.error) blocks.push(sectionBlock(`*Changes were not saved:* ${text(d.error)}`));
+  if (d.error)
+    blocks.push(sectionBlock('*Changes were not saved:*'), ...plainTextSections(d.error));
   if (steps.includes(r.step as (typeof steps)[number]))
     blocks.push(
       sectionBlock(
@@ -131,7 +133,7 @@ export function wizardView(d: ConfigurationDraft): ModalView {
             }),
           ]),
       sectionBlock(
-        'Choose a public channel beginning with ao- and invite Yeti Man into it. Add a workout for each day and start time.',
+        'Choose any public workspace channel and invite Yeti Man into it. Add a workout for each day and start time.',
       ),
       sectionBlock('*Day of week* · *Start time*'),
     );
@@ -318,14 +320,12 @@ export function configurationStatusView(d: ConfigurationDraft): ModalView {
     callback_id: 'yeti_setup_status',
     title: plainText('Yeti configuration'),
     close: plainText('Done'),
-    blocks: [
-      sectionBlock(
-        saved
-          ? 'Configuration saved. Open the app Home tab to review your settings.'
-          : d.error
-            ? `Configuration was not saved. ${text(d.error)}\nReopen Configure on the app Home tab to continue.`
-            : 'Saving configuration… You can close this window. The app Home tab will reflect the result once saved.',
-      ),
-    ],
+    blocks: plainTextSections(
+      saved
+        ? 'Configuration saved. Open the app Home tab to review your settings.'
+        : d.error
+          ? `Configuration was not saved. ${d.error}\nReopen Configure on the app Home tab to continue.`
+          : 'Saving configuration… You can close this window. The app Home tab will reflect the result once saved.',
+    ),
   };
 }

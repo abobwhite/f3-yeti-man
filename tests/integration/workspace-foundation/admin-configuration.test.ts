@@ -465,3 +465,67 @@ test('terminal save jobs recover through Home with a new generation and operatio
     await s.harness.close();
   }
 });
+
+test('initial setup keeps its proposal and names every channel needing an invite, then saves any public channel names', async () => {
+  const s = await manualDatabase(false);
+  try {
+    const backend = createAdminConfiguration(s.db, s.contexts, s.configuration, s.seasons);
+    const drafts = createWizardRepository(s.db);
+    const wizard = createWizardService({
+      drafts,
+      contexts: s.contexts,
+      backend,
+      suggested: s.configuration.getSuggestedSetup,
+      enqueue: s.operations.enqueue,
+    });
+    let d = await wizard.attach(s.context, (await wizard.open(s.context))._id, 'VSETUP');
+    d = await drafts.replace(s.context, d, {
+      ...d,
+      route: { step: 'review', page: 0 },
+      content: {
+        ...d.content,
+        regionName: s.config.regionName,
+        replies: false,
+        aos: s.config.aos.map((a) => ({
+          id: a.aoId,
+          name: a.name,
+          channelId: a.channelId,
+          active: true,
+          persisted: false,
+          workouts: [{ id: crypto.randomUUID(), day: 'mon', time: '05:30' }],
+        })),
+      },
+    });
+    const original = s.slack.conversations.info;
+    let invited = false;
+    s.slack.conversations.info = async (args) => {
+      const r = await original(args);
+      return {
+        ...r,
+        channel: {
+          ...r.channel,
+          name: args.channel === 'CAO' ? 'park' : 'school',
+          is_member: invited,
+        },
+      };
+    };
+    d = await wizard.queue(s.context, d._id, d.version, 'VSETUP');
+    d = await wizard.commit(s.context, d._id, present(d.operationKey), s.slack);
+    assert.equal(d.status, 'editing');
+    assert.match(present(d.error), /#park \(CAO\)/);
+    assert.match(present(d.error), /#school \(COTHER\)/);
+    assert.equal(await s.db.collection('regionConfigurations').countDocuments({}), 0);
+    assert.equal(await s.db.collection('seasons').countDocuments({}), 0);
+    invited = true;
+    d = await wizard.queue(s.context, d._id, d.version, 'VSETUP');
+    d = await wizard.commit(s.context, d._id, present(d.operationKey), s.slack);
+    assert.equal(d.status, 'saved');
+    assert.equal((await s.configuration.getSetupStatus(s.context)).ready, true);
+    await s.db
+      .collection('regionConfigurations')
+      .updateOne({ teamId: 'TONE' }, { $set: { channelWarnings: ['Old naming-prefix warning'] } });
+    assert.deepEqual((await s.configuration.getSetupStatus(s.context)).warnings, []);
+  } finally {
+    await s.harness.close();
+  }
+});

@@ -10,6 +10,7 @@ import {
   configurationStatusView,
   wizardView,
 } from '../../../src/modules/workspace-foundation/configuration-wizard/views.ts';
+import { setupHome } from '../../../src/modules/workspace-foundation/setup-home.ts';
 import type { FormLayout } from '../../../src/shared/slack-form-blocks.ts';
 
 const initial = () =>
@@ -228,5 +229,31 @@ test('review pagination can render all three pages without duplicate Slack actio
     assert.equal(d.route.page, page);
     assert.deepEqual(d.content, original);
     assert.equal(wizardView(d).submit?.text, 'Confirm configuration');
+  }
+});
+
+test('long invitation notices retain every channel on Home and the wizard without oversized blocks or interpreted mentions', () => {
+  const d = initial();
+  const notice =
+    Array.from({ length: 100 }, (_, i) => `#channel-${i}-${'x'.repeat(65)} (C${i})`).join('\n') +
+    '\n<@UEVERYONE>';
+  d.error = notice;
+  const status = configurationStatusView(d);
+  assert.ok(
+    status.blocks.every(
+      (b) => b.type === 'section' && b.text.type === 'plain_text' && b.text.text.length <= 2500,
+    ),
+  );
+  assert.match(JSON.stringify(status), /channel-99/);
+  for (const blocks of [
+    wizardView(d).blocks,
+    setupHome({ ready: false, missingSettings: [] }, true, notice).blocks,
+  ]) {
+    const text = blocks.flatMap((b) =>
+      b.type === 'section' && b.text.type === 'plain_text' ? [b.text.text] : [],
+    );
+    assert.ok(text.length > 1);
+    assert.ok(text.every((part) => part.length <= 2500));
+    assert.equal(text.join(''), notice);
   }
 });

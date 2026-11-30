@@ -1,4 +1,21 @@
+import { ConfigurationChannelIssues } from '../configuration-channel-errors.ts';
+
 export function wizardError(error: unknown): string | undefined {
+  if (error instanceof ConfigurationChannelIssues) {
+    const notices: string[] = [];
+    if (error.invitations.length)
+      notices.push(
+        `Invite Yeti Man to these selected public channels before confirming setup:\n${error.invitations.map((c) => (c.name === c.channelId ? c.channelId : `#${c.name} (${c.channelId})`)).join('\n')}`,
+      );
+    if (error.unavailableChannelIds.length)
+      notices.push(
+        `Check these selected channels: ${error.unavailableChannelIds.join(', ')}. Choose writable public workspace channels, verify app access and ensure you are a channel member.`,
+      );
+    return [
+      ...notices,
+      'Your draft was kept. After fixing channel access, Continue draft and confirm again.',
+    ].join('\n');
+  }
   const code = error instanceof Error ? error.message : '';
   if (error instanceof Error && error.name === 'ZodError')
     return 'Check all required fields, whole-number scoring ranges and season dates.';
@@ -31,7 +48,6 @@ export function wizardError(error: unknown): string | undefined {
       'Season dates overlap. Adjust the start and end dates so seasons do not overlap.',
     SEASON_REQUIRED: 'Add at least one season.',
     DUPLICATE_SEASON: 'Each season must have its own identity.',
-    AO_CHANNEL_NAME_REQUIRED: 'Choose a public AO channel whose name starts with ao-.',
     TRUSTED_F3_BOT_REQUIRED: 'Choose the F3 Nation app user or turn automatic replies Off.',
     TRUSTED_F3_BOT_INVALID:
       'Choose an active F3 Nation app/bot user from this workspace, not a human account.',

@@ -4,9 +4,15 @@ import { z } from 'zod';
 import { scoringBandSchema, validateScoringBands } from '../../shared/scoring-bands.ts';
 import {
   type ChannelClient,
+  ChannelInvitationRequired,
+  type LocalChannel,
   requirePublicLocalChannel,
   requirePublicLocalDestination,
 } from './channels.ts';
+import {
+  ConfigurationChannelIssues,
+  isChannelAccessFailure,
+} from './configuration-channel-errors.ts';
 import { configurationChange, establishesMapping } from './configuration-rules.ts';
 import { assertWorkspaceContext, type WorkspaceContext } from './context.ts';
 import { requireMember } from './members.ts';
@@ -44,7 +50,6 @@ const configurationSchema = setupInputSchema.extend({
   confirmedBy: slackId,
   confirmedAt: z.date(),
   fence: z.number().int().nonnegative(),
-  channelWarnings: z.array(z.string()).default([]),
 });
 export type ReadyConfiguration = z.infer<typeof configurationSchema>;
 const configurationRevisionSchema = z.object({
@@ -173,7 +178,7 @@ export function createConfigurationProvider(db: Db, admin: AdminBoundary, now = 
       ready: missingSettings.length === 0,
       missingSettings,
       configurationRevision: config?.revision,
-      warnings: config?.channelWarnings ?? [],
+      warnings: [],
     };
   }
 
@@ -190,27 +195,30 @@ export function createConfigurationProvider(db: Db, admin: AdminBoundary, now = 
     const value = validateSetup(input);
     await requireMember(context, context.actorUserId, client, admin.assertActive);
     const prior = await rawConfiguration(context);
-    const channelWarnings: string[] = [];
+    const invitations: LocalChannel[] = [];
+    const unavailable: string[] = [];
     for (const ao of value.aos) {
       const old = prior?.aos.find((a) => a.aoId === ao.aoId);
       const establishing = establishesMapping(old, ao);
       if (!ao.active && !establishing) continue;
-      const channel = establishing
-        ? await requirePublicLocalDestination(
+      try {
+        if (establishing)
+          await requirePublicLocalDestination(
             context,
             ao.channelId,
             context.actorUserId,
             client,
             admin.assertActive,
-          )
-        : await requirePublicLocalChannel(context, ao.channelId, client, admin.assertActive);
-      if (!channel.name.startsWith('ao-')) {
-        if (establishing) throw new Error('AO_CHANNEL_NAME_REQUIRED');
-        channelWarnings.push(
-          `The channel for ${ao.name} no longer starts with ao-. Its existing AO mapping is retained.`,
-        );
+          );
+        else await requirePublicLocalChannel(context, ao.channelId, client, admin.assertActive);
+      } catch (error) {
+        if (error instanceof ChannelInvitationRequired) invitations.push(...error.channels);
+        else if (isChannelAccessFailure(error)) unavailable.push(ao.channelId);
+        else throw error;
       }
     }
+    if (invitations.length || unavailable.length)
+      throw new ConfigurationChannelIssues(invitations, unavailable);
     if (value.automaticBackblastRepliesEnabled && value.trustedF3BotUserId) {
       const bot = await client.users.info({ user: value.trustedF3BotUserId });
       if (
@@ -223,7 +231,7 @@ export function createConfigurationProvider(db: Db, admin: AdminBoundary, now = 
         throw new Error('TRUSTED_F3_BOT_INVALID');
       }
     }
-    return { ...value, channelWarnings };
+    return value;
   }
   async function writeConfiguration(
     context: WorkspaceContext,
@@ -263,11 +271,6 @@ export function createConfigurationProvider(db: Db, admin: AdminBoundary, now = 
       confirmedBy: context.actorUserId,
       confirmedAt: timestamp,
       fence: (prior?.fence ?? 0) + 1,
-      channelWarnings:
-        z.object({ channelWarnings: z.array(z.string().max(300)).max(100).optional() }).parse(input)
-          .channelWarnings ??
-        prior?.channelWarnings ??
-        [],
     });
     if (policyChanged)
       await policies.insertOne(

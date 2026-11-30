@@ -37,6 +37,15 @@ export interface LocalChannel {
   readonly name: string;
 }
 
+/** Selected public channels that need the app invited before they can be used. */
+export class ChannelInvitationRequired extends Error {
+  readonly channels: readonly LocalChannel[];
+  constructor(channels: readonly LocalChannel[]) {
+    super('Destination is not a writable local public channel.');
+    this.channels = channels;
+  }
+}
+
 export async function requirePublicLocalDestination(
   context: WorkspaceContext,
   channelId: string,
@@ -89,12 +98,15 @@ export async function requirePublicLocalChannel(
     channel.is_pending_ext_shared !== false ||
     channel.is_shared !== false ||
     channel.is_org_shared === true ||
-    channel.is_member !== true ||
     channel.is_archived === true ||
     channel.is_frozen === true ||
     channel.is_read_only === true
   ) {
     throw new Error('Destination is not a writable local public channel.');
   }
-  return { channelId, name: channel.name ?? channelId };
+  const destination = { channelId, name: channel.name ?? channelId };
+  if (channel.is_member === false) throw new ChannelInvitationRequired([destination]);
+  if (channel.is_member !== true)
+    throw new Error('Destination is not a writable local public channel.');
+  return destination;
 }

@@ -72,7 +72,6 @@ test('expected eligibility and validation failures are actionable; transient err
     'SEASON_OVERLAP',
     'SEASON_REQUIRED',
     'DUPLICATE_SEASON',
-    'AO_CHANNEL_NAME_REQUIRED',
     'TRUSTED_F3_BOT_REQUIRED',
     'TRUSTED_F3_BOT_INVALID',
     'ACTIVE_AO_REQUIRED',
