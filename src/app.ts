@@ -8,6 +8,21 @@ import { createSummaryRuntime } from './modules/entry-capture/summary-runtime.ts
 import { createAdminConfiguration } from './modules/entry-ledger/admin-configuration.ts';
 import { createEntryProvider } from './modules/entry-ledger/entries.ts';
 import { provisionEntryIndexes } from './modules/entry-ledger/indexes.ts';
+import {
+  registerScoringHomeRuntime,
+  scoringAdminHomeBlocks,
+} from './modules/entry-ledger/scoring-home.ts';
+import { createScoringPreviewProvider } from './modules/entry-ledger/scoring-preview.ts';
+import {
+  createScoringPreviewJobs,
+  provisionScoringPreviewJobIndexes,
+} from './modules/entry-ledger/scoring-preview-jobs.ts';
+import { provisionScoringPreviewIndexes } from './modules/entry-ledger/scoring-preview-repository.ts';
+import {
+  registerSeasonHomeRuntime,
+  seasonAdminHomeBlocks,
+  seasonTransitionNotice,
+} from './modules/entry-ledger/season-home.ts';
 import { provisionSeasonIndexes } from './modules/entry-ledger/season-repository.ts';
 import {
   createSeasonProvider,
@@ -15,10 +30,19 @@ import {
   type SeasonAdminPanel,
 } from './modules/entry-ledger/seasons.ts';
 import {
+  adminSettingsHomeBlocks,
+  registerAdminSettingsRuntime,
+} from './modules/workspace-foundation/admin-home.ts';
+import {
+  createAdminSettingsProvider,
+  provisionAdminSettingsIndexes,
+} from './modules/workspace-foundation/admin-settings.ts';
+import {
   createConfigurationProvider,
   provisionConfigurationIndexes,
 } from './modules/workspace-foundation/configuration.ts';
 import { registerConfigurationRuntime } from './modules/workspace-foundation/configuration-runtime.ts';
+import type { WorkspaceContext } from './modules/workspace-foundation/context.ts';
 import { createWorkspaceContextProvider } from './modules/workspace-foundation/context.ts';
 import {
   connectDatabase,
@@ -45,9 +69,12 @@ import {
   createOperationRepository,
   provisionOperationIndexes,
 } from './modules/workspace-foundation/operations.ts';
+import { provisionScoringProposalIndexes } from './modules/workspace-foundation/scoring-policies.ts';
+import { setupHome } from './modules/workspace-foundation/setup-home.ts';
 import { createTenantSlackClients } from './modules/workspace-foundation/tenant-slack.ts';
 import { createTokenCipher } from './modules/workspace-foundation/token-crypto.ts';
 import { readRuntimeConfig } from './shared/runtime-config.ts';
+import { plainTextSections } from './shared/slack-blocks.ts';
 
 config();
 
@@ -68,6 +95,10 @@ try {
   await provisionOperationIndexes(database.db);
   await provisionSeasonIndexes(database.db);
   await provisionConfigurationIndexes(database.db);
+  await provisionAdminSettingsIndexes(database.db);
+  await provisionScoringProposalIndexes(database.db);
+  await provisionScoringPreviewIndexes(database.db);
+  await provisionScoringPreviewJobIndexes(database.db);
   await provisionEntryIndexes(database.db);
   await provisionMessageViewIndexes(database.db);
   await provisionDraftIndexes(database.db);
@@ -80,6 +111,7 @@ const workspaceContexts = createWorkspaceContextProvider(database.db, database.c
 const seasons = createSeasonProvider(database.db, workspaceContexts);
 const configuration = createConfigurationProvider(database.db, workspaceContexts);
 configuration.registerSetupCheck(seasons.rawSeasonReadiness);
+seasons.registerConfigurationReader(configuration.rawConfiguration);
 export const adminPanels: { season?: SeasonAdminPanel } = {};
 registerSeasonAdminPanel((panel) => {
   adminPanels.season = panel;
@@ -115,6 +147,85 @@ export const app = new App({
 });
 
 const tenantSlack = createTenantSlackClients(app.client, installationStore);
+const settings = createAdminSettingsProvider(database.db, workspaceContexts);
+const scoring = createScoringPreviewProvider({
+  db: database.db,
+  contexts: workspaceContexts,
+  configuration,
+});
+const scoringJobs = createScoringPreviewJobs({
+  db: database.db,
+  appId,
+  contexts: workspaceContexts,
+  operations,
+  scoring,
+  publishOutcome: publishAdminOutcome,
+});
+async function adminPanelBlocks(context: WorkspaceContext) {
+  const [adminNotice, catalog, seasonRequest, scoringNotice] = await Promise.all([
+    settings.latestOutcome(context),
+    seasons.listSeasons(context),
+    seasons.latestSeasonLockRequest(context),
+    scoringJobs.latestOutcome(context),
+  ]);
+  const seasonNotice =
+    seasonRequest?.status === 'failed'
+      ? seasonTransitionNotice(new Error(seasonRequest.outcome))
+      : seasonRequest?.outcome;
+  return [
+    ...adminSettingsHomeBlocks(),
+    ...(adminNotice ? plainTextSections(adminNotice) : []),
+    ...seasonAdminHomeBlocks(catalog),
+    ...(seasonNotice ? plainTextSections(seasonNotice) : []),
+    ...scoringAdminHomeBlocks(),
+    ...(scoringNotice ? plainTextSections(scoringNotice) : []),
+  ];
+}
+async function publishAdminOutcome(context: WorkspaceContext, notice: string) {
+  let isAdmin = true;
+  try {
+    await workspaceContexts.requireAdmin(context);
+  } catch {
+    isAdmin = false;
+  }
+  await app.client.views.publish({
+    token: await tenantSlack.token(context.teamId),
+    user_id: context.actorUserId,
+    view: setupHome(
+      await configuration.getSetupStatus(context),
+      isAdmin,
+      notice,
+      undefined,
+      isAdmin ? await adminPanelBlocks(context) : [],
+    ),
+  });
+}
+operationHandlers['admin-settings-save'] = registerAdminSettingsRuntime({
+  app,
+  appId,
+  contexts: workspaceContexts,
+  settings,
+  operations,
+  tenantSlack,
+  publishOutcome: publishAdminOutcome,
+});
+operationHandlers['season-lock'] = registerSeasonHomeRuntime({
+  app,
+  appId,
+  contexts: workspaceContexts,
+  seasons,
+  operations,
+  publishOutcome: publishAdminOutcome,
+});
+operationHandlers['scoring-preview'] = scoringJobs.worker;
+registerScoringHomeRuntime({
+  app,
+  appId,
+  contexts: workspaceContexts,
+  configuration,
+  scoring,
+  jobs: scoringJobs,
+});
 
 export const entries = createEntryProvider({
   db: database.db,
@@ -178,6 +289,7 @@ operationHandlers['configuration-save'] = registerConfigurationRuntime({
   db: database.db,
   contexts: workspaceContexts,
   configuration,
+  adminPanels: adminPanelBlocks,
   backend: createAdminConfiguration(database.db, workspaceContexts, configuration, seasons),
   tenantSlack,
   operations,

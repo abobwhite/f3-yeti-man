@@ -1,3 +1,4 @@
+import type { Block } from '@slack/types';
 import {
   actionBlock,
   button,
@@ -13,6 +14,7 @@ export function setupHome(
   isAdmin: boolean,
   notice?: string,
   resumeDraft?: string,
+  adminBlocks: Block[] = [],
 ) {
   return {
     type: 'home' as const,
@@ -23,6 +25,7 @@ export function setupHome(
         ? [
             ...(notice ? plainTextSections(notice) : []),
             ...(status.warnings?.slice(0, 8).map((w) => sectionBlock(escapeSlackText(w))) ?? []),
+            ...adminBlocks,
             actionBlock(
               button(status.ready ? 'Edit configuration' : 'Configure setup', 'yeti_setup_open'),
               ...(resumeDraft ? [button('Continue draft', 'yeti_setup_resume', resumeDraft)] : []),
