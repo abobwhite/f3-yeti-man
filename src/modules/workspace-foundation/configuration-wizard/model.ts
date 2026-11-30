@@ -369,7 +369,7 @@ export function applyWizardAction(before: Wizard, action: string, value?: string
       if (s.route.step !== 'scoring') throw new Error('WRONG_STEP');
       if (s.scoringReadOnly) throw new Error('SCORING_HISTORY_READ_ONLY');
       c.bands.push({ id: randomUUID(), minF: '', maxF: '', points: '' });
-      go('band-editor', c.bands[c.bands.length - 1].id);
+      s.route = { step: 'scoring', page: Math.floor((c.bands.length - 1) / pageSize) };
       break;
     case 'remove_band':
       if (s.route.step !== 'scoring') throw new Error('WRONG_STEP');

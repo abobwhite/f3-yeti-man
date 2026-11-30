@@ -354,6 +354,7 @@ test('AO removal retains persisted identities and restores them; legacy start ti
 test('scoring editors reject invalid integers, bounds and partitions, and readonly state ignores forged field values', () => {
   let s = applyWizardAction({ ...empty(), route: { step: 'scoring', page: 0 } }, 'add_band');
   const b = present(s.content.bands.at(-1));
+  s = applyWizardAction(s, 'edit_band', b.id);
   s = mergeWizardValues(s, {
     [`band:${b.id}:minF`]: field('33'),
     [`band:${b.id}:maxF`]: field('120'),

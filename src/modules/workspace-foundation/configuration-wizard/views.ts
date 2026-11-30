@@ -197,46 +197,39 @@ export function wizardView(d: ConfigurationDraft): ModalView {
         sectionBlock(
           'Ranges must cover every whole temperature from −40°F to 120°F exactly once. Points must be nonnegative whole numbers.',
         ),
-        actionBlock(btn('Add scoring band', 'add_band')),
       );
     const page = Math.min(r.page, Math.max(0, Math.ceil(c.bands.length / pageSize) - 1)),
       bands = c.bands.slice(page * pageSize, (page + 1) * pageSize);
-    const summary = bands
-      .map(
-        (b, i) => `Band ${page * pageSize + i + 1}: ${b.minF} to ${b.maxF}°F · ${b.points} points`,
-      )
-      .join('\n');
-    if (d.scoringReadOnly) blocks.push(sectionBlock(summary));
+    const rangeText = (b: (typeof bands)[number]) =>
+      `${b.minF || '…'} to ${b.maxF || '…'}°F · ${b.points || '…'} points`;
+    if (d.scoringReadOnly) blocks.push(sectionBlock(bands.map(rangeText).join('\n')));
     else {
-      blocks.push(
-        formRows(
-          'Scoring bands',
-          [
-            ['Minimum °F', 'Maximum °F', 'Points'].map((label) => sectionBlock(`*${label}*`)),
-            ...bands.map((b, i) =>
-              ['minF', 'maxF', 'points'].map((key, j) =>
-                formNumber(
-                  `band:${b.id}:${key}`,
-                  `Band ${page * pageSize + i + 1} ${['minimum °F', 'maximum °F', 'points'][j]}`,
-                  b[key as 'minF' | 'maxF' | 'points'],
-                ),
-              ),
-            ),
-          ],
-          [
-            sectionBlock(
-              `${summary}\nUse Edit band below if the inline fields are unavailable in your Slack client.`,
-            ),
-          ],
-        ),
-      );
-      for (const [i, b] of bands.entries())
+      const add = { ...btn('+', 'add_band'), accessibility_label: 'Add scoring range' };
+      for (const [i, b] of bands.entries()) {
+        const fallback = {
+          ...sectionBlock(rangeText(b)),
+          accessory: btn('Edit range', 'edit_band', b.id),
+        };
+        const remove = {
+          ...btn('×', 'remove_band', b.id),
+          accessibility_label: 'Remove scoring range',
+        };
         blocks.push(
-          actionBlock(
-            btn(`Edit band ${page * pageSize + i + 1}`, 'edit_band', b.id),
-            btn(`Remove band ${page * pageSize + i + 1}`, 'remove_band', b.id),
+          formRows(
+            'Scoring range',
+            [
+              [
+                formNumber(`band:${b.id}:minF`, 'Min °F', b.minF),
+                formNumber(`band:${b.id}:maxF`, 'Max °F', b.maxF),
+                formNumber(`band:${b.id}:points`, 'Points', b.points),
+              ],
+            ],
+            [fallback],
           ),
+          actionBlock(remove, ...(i === bands.length - 1 ? [add] : [])),
         );
+      }
+      if (bands.length === 0) blocks.push(actionBlock(add));
     }
     paging(blocks, c.bands.length, page);
   }

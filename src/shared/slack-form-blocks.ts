@@ -62,7 +62,7 @@ export function formRows(label: string, rows: Block[][], fallback: Block[]): For
   return {
     type: 'layout',
     label,
-    rows: rows.map((row) => ({ items: row.map((block) => ({ block })) })),
+    rows: rows.map((row) => ({ items: row.map((block) => ({ block, width: 'narrow' })) })),
     fallback,
   };
 }

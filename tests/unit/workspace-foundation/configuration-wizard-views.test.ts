@@ -66,12 +66,27 @@ test('scoring has three inputs per row, explicit mobile/older-client fallback an
   const d = initial();
   d.route = { step: 'scoring', page: 0 };
   let view = wizardView(d);
-  const layout = view.blocks?.find((b) => b.type === 'layout') as FormLayout;
-  assert.equal(layout.rows.length, 5);
-  assert.ok(layout.rows.every((r) => r.items.length === 3));
-  assert.ok(layout.fallback.length);
-  assert.match(JSON.stringify(view), /Edit band 1/);
-  assert.match(JSON.stringify(view), /Remove band 1/);
+  const layouts = view.blocks.filter((b) => b.type === 'layout') as FormLayout[];
+  assert.equal(layouts.length, 4);
+  for (const layout of layouts) {
+    assert.equal(layout.rows.length, 1);
+    assert.equal(layout.rows[0].items.length, 3);
+    assert.ok(layout.rows[0].items.every((i) => i.width === 'narrow'));
+    assert.deepEqual(
+      layout.rows[0].items.map((i) => (i.block as { label: { text: string } }).label.text),
+      ['Min °F', 'Max °F', 'Points'],
+    );
+    assert.match(JSON.stringify(layout.fallback), /wizard_edit_band/);
+  }
+  const controls = view.blocks.filter((b) => b.type === 'actions').flatMap((b) => b.elements);
+  assert.equal(controls.filter((b) => b.action_id === 'wizard_remove_band').length, 4);
+  assert.equal(controls.filter((b) => b.action_id === 'wizard_add_band').length, 1);
+  assert.equal(JSON.stringify(view).includes('Band 1'), false);
+  assert.equal(JSON.stringify(view).includes('Add scoring band'), false);
+  for (const b of controls.filter(
+    (b) => b.action_id === 'wizard_remove_band' || b.action_id === 'wizard_add_band',
+  ))
+    assert.ok('accessibility_label' in b);
   d.scoringReadOnly = true;
   view = wizardView(d);
   assert.equal(JSON.stringify(view).includes('number_input'), false);
@@ -102,4 +117,30 @@ test('large AO, workout and scoring lists page within Slack limits, with stable 
     time: `${String(Math.floor(i / 4)).padStart(2, '0')}:${String((i % 4) * 15).padStart(2, '0')}`,
   }));
   assert.ok(wizardView(d).blocks.length < 20);
+});
+
+test('scoring add appends a required inline row, preserves proposals and navigates to its page', () => {
+  let d = initial();
+  d.route = { step: 'scoring', page: 0 };
+  const original = structuredClone(d.content.bands);
+  d = { ...d, ...applyWizardAction(d, 'add_band') };
+  assert.equal(d.route.step, 'scoring');
+  assert.equal(d.route.page, 1);
+  assert.deepEqual(d.content.bands.slice(0, -1), original);
+  const added = d.content.bands.at(-1);
+  assert.ok(added);
+  assert.deepEqual([added.minF, added.maxF, added.points], ['', '', '']);
+  const view = wizardView(d);
+  const layout = view.blocks.find(
+    (b) => b.type === 'layout' && JSON.stringify(b).includes(added.id),
+  ) as FormLayout;
+  assert.equal(layout.rows[0].items.length, 3);
+  for (const i of layout.rows[0].items) {
+    assert.equal('optional' in i.block && i.block.optional, false);
+    assert.equal(JSON.stringify(i.block).includes('initial_value'), false);
+  }
+  d = { ...d, ...applyWizardAction(d, 'remove_band', added.id) };
+  assert.deepEqual(d.content.bands, original);
+  d.content.bands = [];
+  assert.match(JSON.stringify(wizardView(d)), /wizard_add_band/);
 });
