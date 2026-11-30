@@ -428,3 +428,298 @@ test('a concurrent lock and save cannot both commit out of order', async () => {
     await state.harness.close();
   }
 });
+
+test('reviewed Home lock binds actor, configuration, entry facts, expiry and current admin', async () => {
+  const state = await setup();
+  let clock = new Date('2090-01-01T00:00:00Z');
+  const provider = createSeasonProvider(state.db, state.admin, () => clock);
+  provider.registerConfigurationReader(
+    async (c, session) =>
+      ((await state.db
+        .collection('regionConfigurations')
+        .findOne({ teamId: c.teamId, regionId: c.regionId }, { session })) as never) ?? undefined,
+  );
+  try {
+    const { context, db } = state;
+    const season = await provider.configureSeason(
+      context,
+      {
+        selector: 'home',
+        label: 'Home',
+        startDate: '2025-01-01',
+        endDate: '2025-01-31',
+        timezone: 'UTC',
+      },
+      undefined,
+      'home-create',
+      'Create',
+    );
+    const scope = { teamId: context.teamId, regionId: context.regionId };
+    await assert.rejects(
+      provider.configureSeason(
+        context,
+        {
+          selector: 'renamed',
+          label: 'Home',
+          startDate: '2025-01-01',
+          endDate: '2025-01-31',
+          timezone: 'UTC',
+        },
+        season.version,
+        'rename-selector',
+        'Rename selector',
+        season.seasonId,
+      ),
+      /SEASON_IDENTITY_CONFLICT/,
+    );
+    await db.collection('entryDrafts').insertMany([
+      {
+        ...scope,
+        status: 'editing',
+        values: { localDate: '2025-01-01' },
+        expiresAt: new Date('2090-02-01'),
+      },
+      {
+        ...scope,
+        status: 'queued',
+        values: { localDate: '2025-01-31' },
+        expiresAt: new Date('2090-02-01'),
+      },
+      {
+        ...scope,
+        status: 'editing',
+        values: { localDate: '2025-02-01' },
+        expiresAt: new Date('2090-02-01'),
+      },
+      {
+        ...scope,
+        status: 'editing',
+        values: { localDate: '2025-01-01' },
+        expiresAt: new Date('2025-12-31'),
+      },
+      {
+        ...scope,
+        status: 'saved',
+        values: { localDate: '2025-01-01' },
+        expiresAt: new Date('2090-02-01'),
+      },
+    ]);
+    const preview = await provider.previewSeasonLock(context, season.seasonId, true);
+    assert.equal(preview.pendingDrafts, 2);
+    const other = await state.admin.resolveWorkspaceContext({
+      teamId: context.teamId,
+      actorUserId: 'UOTHER',
+      appId: 'AAPP1',
+    });
+    await db.collection('regions').updateOne(scope, { $push: { adminUserIds: 'UOTHER' } });
+    await assert.rejects(
+      provider.confirmSeasonLock(other, preview.previewId, 'Forged'),
+      /ZodError|Invalid input/,
+    );
+    await db
+      .collection('seasons')
+      .updateOne({ ...scope, seasonId: season.seasonId }, { $inc: { mutationFence: 1 } });
+    await assert.rejects(
+      provider.confirmSeasonLock(context, preview.previewId, 'Stale entry facts'),
+      /SEASON_PREVIEW_STALE/,
+    );
+    const configPreview = await provider.previewSeasonLock(context, season.seasonId, true);
+    await db.collection('regionConfigurations').insertOne({ ...scope, revision: 1 });
+    await assert.rejects(
+      provider.confirmSeasonLock(context, configPreview.previewId, 'Stale config'),
+      /SEASON_PREVIEW_STALE/,
+    );
+    const expired = await provider.previewSeasonLock(context, season.seasonId, true);
+    clock = new Date('2090-01-01T00:10:01Z');
+    await assert.rejects(
+      provider.confirmSeasonLock(context, expired.previewId, 'Expired'),
+      /SEASON_PREVIEW_STALE/,
+    );
+    const revoked = await provider.previewSeasonLock(context, season.seasonId, true);
+    await db
+      .collection('regions')
+      .updateOne(scope, { $pull: { adminUserIds: context.actorUserId } });
+    await assert.rejects(
+      provider.confirmSeasonLock(context, revoked.previewId, 'Revoked'),
+      /NOT_FOUND_OR_FORBIDDEN/,
+    );
+    await db
+      .collection('regions')
+      .updateOne(scope, { $push: { adminUserIds: context.actorUserId } });
+    const cancelled = await provider.previewSeasonLock(context, season.seasonId, true);
+    await provider.cancelSeasonLock(context, cancelled.previewId);
+    await assert.rejects(
+      provider.confirmSeasonLock(context, cancelled.previewId, 'Cancelled'),
+      /ZodError|Invalid input/,
+    );
+    const fresh = await provider.previewSeasonLock(context, season.seasonId, true);
+    const locked = await provider.confirmSeasonLock(
+      context,
+      fresh.previewId,
+      'Explicit admin closure',
+    );
+    assert.equal(locked.locked, true);
+    assert.equal(
+      (await provider.confirmSeasonLock(context, fresh.previewId, 'Explicit admin closure'))
+        .version,
+      locked.version,
+    );
+    assert.equal(
+      await db
+        .collection('seasonAudit')
+        .countDocuments({ ...scope, action: 'lock', reason: 'Explicit admin closure' }),
+      1,
+    );
+    await assert.rejects(
+      provider.previewSeasonLock(context, season.seasonId, true),
+      /SEASON_ALREADY_LOCKED/,
+    );
+  } finally {
+    await state.harness.close();
+  }
+});
+
+test('outdated locked-season policy fails closed until a transactional catch-up hook is registered', async () => {
+  const state = await setup();
+  try {
+    const { context, provider, db } = state;
+    provider.registerConfigurationReader(
+      async (c, session) =>
+        ((await db
+          .collection('regionConfigurations')
+          .findOne({ teamId: c.teamId, regionId: c.regionId }, { session })) as never) ?? undefined,
+    );
+    const scope = { teamId: context.teamId, regionId: context.regionId };
+    const season = await provider.configureSeason(
+      context,
+      {
+        selector: 'outdated',
+        label: 'Outdated',
+        startDate: '2025-01-01',
+        endDate: '2025-01-31',
+        timezone: 'UTC',
+      },
+      undefined,
+      'outdated-create',
+      'Create',
+    );
+    const locked = await provider.setSeasonLock(
+      context,
+      season.seasonId,
+      true,
+      season.version,
+      'outdated-lock',
+      'Lock',
+    );
+    await db
+      .collection('regionConfigurations')
+      .insertOne({ ...scope, revision: 1, scoringPolicyId: 'new', scoringPolicyRevision: 2 });
+    await db.collection('entries').insertOne({
+      ...scope,
+      seasonId: season.seasonId,
+      status: 'archived',
+      scoringPolicyId: 'old',
+      scoringPolicyRevision: 1,
+    });
+    await assert.rejects(
+      provider.setSeasonLock(
+        context,
+        season.seasonId,
+        false,
+        locked.version,
+        'outdated-unlock',
+        'Unlock',
+      ),
+      /SEASON_POLICY_CATCHUP_REQUIRED/,
+    );
+    assert.equal((await provider.getSeason(context, 'outdated'))?.locked, true);
+    provider.registerUnlockCatchup(async (_context, _season, session) => {
+      await db
+        .collection('catchupRequests')
+        .insertOne({ ...scope, seasonId: season.seasonId }, { session });
+      throw new Error('CATCHUP_NOT_PUBLISHED');
+    });
+    await assert.rejects(
+      provider.setSeasonLock(
+        context,
+        season.seasonId,
+        false,
+        locked.version,
+        'outdated-unlock',
+        'Unlock',
+      ),
+      /CATCHUP_NOT_PUBLISHED/,
+    );
+    assert.equal(await db.collection('catchupRequests').countDocuments(), 0);
+    assert.throws(() => provider.registerUnlockCatchup(async () => {}), /already registered/);
+    assert.equal((await provider.getSeason(context, 'outdated'))?.locked, true);
+  } finally {
+    await state.harness.close();
+  }
+});
+
+test('season commands queue atomically and persist a replayable committed outcome', async () => {
+  const state = await setup();
+  try {
+    const { provider, context, db } = state;
+    const season = await provider.configureSeason(
+      context,
+      {
+        selector: 'queued',
+        label: 'Queued',
+        startDate: '2025-01-01',
+        endDate: '2025-01-31',
+        timezone: 'UTC',
+      },
+      undefined,
+      'queued-create',
+      'Create',
+    );
+    const preview = await provider.previewSeasonLock(context, season.seasonId, true);
+    await assert.rejects(
+      provider.queueSeasonLock(context, preview.previewId, 'Close', async (_c, _job, session) => {
+        await db.collection('testSeasonQueue').insertOne({ key: 'rollback' }, { session });
+        throw new Error('QUEUE_UNAVAILABLE');
+      }),
+      /QUEUE_UNAVAILABLE/,
+    );
+    assert.equal(await db.collection('seasonLockRequests').countDocuments(), 0);
+    assert.equal(await db.collection('testSeasonQueue').countDocuments(), 0);
+    const enqueue = async (_c: unknown, job: unknown, session: import('mongodb').ClientSession) => {
+      await db.collection('testSeasonQueue').insertOne({ job }, { session });
+    };
+    const request = await provider.queueSeasonLock(context, preview.previewId, 'Close', enqueue);
+    assert.equal(request.status, 'queued');
+    await provider.queueSeasonLock(context, preview.previewId, 'Close', enqueue);
+    assert.equal(await db.collection('testSeasonQueue').countDocuments(), 1);
+    await assert.rejects(
+      provider.queueSeasonLock(context, preview.previewId, 'Different reason', enqueue),
+      /OPERATION_KEY_CONFLICT/,
+    );
+    await provider.commitSeasonLockRequest(context, request._id);
+    const saved = await provider.seasonLockRequest({
+      teamId: context.teamId,
+      regionId: context.regionId,
+      payloadRef: request._id,
+    });
+    assert.equal(saved.status, 'saved');
+    assert.equal(saved.result?.locked, true);
+    await provider.commitSeasonLockRequest(context, request._id);
+    assert.equal(await db.collection('seasonAudit').countDocuments({ action: 'lock' }), 1);
+    assert.equal((await provider.latestSeasonLockRequest(context))?.status, 'saved');
+    const unlock = await provider.previewSeasonLock(context, season.seasonId, false);
+    await provider.queueSeasonLock(context, unlock.previewId, 'Unlock later', enqueue);
+    await db
+      .collection('regions')
+      .updateOne(
+        { teamId: context.teamId, regionId: context.regionId },
+        { $set: { adminUserIds: ['UOTHER'] } },
+      );
+    const rejected = await provider.commitSeasonLockRequest(context, unlock.previewId);
+    assert.equal(rejected.status, 'failed');
+    assert.match(rejected.outcome, /NOT_FOUND_OR_FORBIDDEN/);
+    assert.equal((await provider.getSeason(context, 'queued'))?.locked, true);
+  } finally {
+    await state.harness.close();
+  }
+});

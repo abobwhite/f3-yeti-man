@@ -125,20 +125,20 @@ export function createAdminConfiguration(
         )
           continue;
         if (old?.locked) throw new Error('SEASON_LOCKED');
-        if (
-          old &&
-          (
-            await repository.retainedOutside(
-              context.teamId,
-              context.regionId,
-              old.seasonId,
-              input.startDate,
-              input.endDate,
-              session,
-            )
-          ).length
-        )
-          throw new Error('SEASON_RETAINED_ENTRIES');
+        if (old) {
+          const impacted = await repository.retainedOutside(
+            context.teamId,
+            context.regionId,
+            old.seasonId,
+            input.startDate,
+            input.endDate,
+            session,
+          );
+          if (impacted.length)
+            throw new Error(
+              `SEASON_RETAINED_ENTRIES:${impacted.map((entry) => String(entry.entryId ?? entry._id)).join(',')}`,
+            );
+        }
         const timestamp = new Date();
         const next = seasonSchema.parse({
           ...input,

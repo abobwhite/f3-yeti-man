@@ -57,6 +57,12 @@ export async function provisionSeasonIndexes(db: Db): Promise<void> {
     .collection('seasonAudit')
     .createIndexes([{ key: { teamId: 1, regionId: 1, seasonId: 1, version: 1 }, unique: true }]);
   await db
+    .collection('seasonLockRequests')
+    .createIndexes([{ key: { teamId: 1, regionId: 1, actorUserId: 1, createdAt: -1 } }]);
+  await db
+    .collection('seasonLockPreviews')
+    .createIndexes([{ key: { expiresAt: 1 }, expireAfterSeconds: 0 }]);
+  await db
     .collection('seasonOperations')
     .createIndexes([{ key: { teamId: 1, regionId: 1, operationKey: 1 }, unique: true }]);
 }
@@ -208,13 +214,36 @@ export function createSeasonRepository(db: Db) {
     ) {
       await operations.insertOne({ teamId, regionId, operationKey, payload, result }, { session });
     },
-    async lockCounts(teamId: string, regionId: string, seasonId: string) {
-      const scope = { teamId, regionId, seasonId };
-      const [activeEntries, pendingDrafts] = await Promise.all([
-        db.collection('entries').countDocuments({ ...scope, status: 'active' }),
-        db.collection('entryDrafts').countDocuments({ ...scope, status: 'pending' }),
-      ]);
-      return { activeEntries, pendingDrafts };
+    async lockCounts(
+      teamId: string,
+      regionId: string,
+      season: Season,
+      now: Date,
+      session?: ClientSession,
+    ) {
+      const scope = { teamId, regionId };
+      // MongoDB sessions support one transaction operation at a time.
+      const activeEntries = await db
+        .collection('entries')
+        .countDocuments({ ...scope, seasonId: season.seasonId, status: 'active' }, { session });
+      const archivedEntries = await db
+        .collection('entries')
+        .countDocuments({ ...scope, seasonId: season.seasonId, status: 'archived' }, { session });
+      const pendingDrafts = await db.collection('entryDrafts').countDocuments(
+        {
+          ...scope,
+          $or: [
+            { seasonId: season.seasonId, status: 'pending' },
+            {
+              status: { $in: ['editing', 'queued'] },
+              expiresAt: { $gt: now },
+              'values.localDate': { $gte: season.startDate, $lte: season.endDate },
+            },
+          ],
+        },
+        { session },
+      );
+      return { activeEntries, archivedEntries, pendingDrafts };
     },
   };
 }
