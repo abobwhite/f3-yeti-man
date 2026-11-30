@@ -8,6 +8,7 @@ import { createSummaryRuntime } from './modules/entry-capture/summary-runtime.ts
 import { createAdminConfiguration } from './modules/entry-ledger/admin-configuration.ts';
 import { createEntryProvider } from './modules/entry-ledger/entries.ts';
 import { provisionEntryIndexes } from './modules/entry-ledger/indexes.ts';
+import { provisionScoreGenerationIndexes } from './modules/entry-ledger/score-generations.ts';
 import {
   registerScoringHomeRuntime,
   scoringAdminHomeBlocks,
@@ -18,6 +19,7 @@ import {
   provisionScoringPreviewJobIndexes,
 } from './modules/entry-ledger/scoring-preview-jobs.ts';
 import { provisionScoringPreviewIndexes } from './modules/entry-ledger/scoring-preview-repository.ts';
+import { createScoringRecalculations } from './modules/entry-ledger/scoring-recalculations.ts';
 import {
   registerSeasonHomeRuntime,
   seasonAdminHomeBlocks,
@@ -100,6 +102,7 @@ try {
   await provisionScoringPreviewIndexes(database.db);
   await provisionScoringPreviewJobIndexes(database.db);
   await provisionEntryIndexes(database.db);
+  await provisionScoreGenerationIndexes(database.db);
   await provisionMessageViewIndexes(database.db);
   await provisionDraftIndexes(database.db);
 } catch (error) {
@@ -152,6 +155,12 @@ const scoring = createScoringPreviewProvider({
   db: database.db,
   contexts: workspaceContexts,
   configuration,
+});
+export const recalculations = createScoringRecalculations({
+  db: database.db,
+  contexts: workspaceContexts,
+  configuration,
+  previews: scoring,
 });
 const scoringJobs = createScoringPreviewJobs({
   db: database.db,

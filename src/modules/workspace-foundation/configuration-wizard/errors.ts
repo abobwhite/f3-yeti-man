@@ -20,6 +20,8 @@ export function wizardError(error: unknown): string | undefined {
   if (error instanceof Error && error.name === 'ZodError')
     return 'Check all required fields, whole-number scoring ranges and season dates.';
   const messages: Record<string, string> = {
+    SCORING_UPDATE_IN_PROGRESS:
+      'A scoring update is in progress. Configuration changes must wait until publication. Your draft was kept.',
     DRAFT_EXPIRED:
       'This draft expired after an hour without changes. Reopen configuration to start a fresh draft.',
     DRAFT_VIEW_CONFLICT:

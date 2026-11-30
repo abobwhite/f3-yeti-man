@@ -67,6 +67,8 @@ export function seasonLockView(preview: LockPreview) {
 }
 export function seasonTransitionNotice(error: unknown) {
   const code = error instanceof Error ? error.message : '';
+  if (/SCORING_UPDATE_IN_PROGRESS/.test(code))
+    return 'A scoring update is in progress. Season changes must wait until publication.';
   if (/PREVIEW_STALE|VERSION_CONFLICT/.test(code))
     return 'This preview is stale or expired. Reopen Home and request a fresh preview.';
   if (/POLICY_CATCHUP_REQUIRED/.test(code))

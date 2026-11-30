@@ -79,7 +79,11 @@ export function createEntryProvider({
         aoName: ao.name,
         channelId: ao.channelId,
         locked: season.locked,
-        warnings: [] as string[],
+        warnings: season.pendingScoringOperationId
+          ? [
+              `Scoring update ${season.pendingScoringOperationId} in progress — showing the last published scores.`,
+            ]
+          : [],
       };
     },
     async getEntry(context: WorkspaceContext, entryId: string) {
