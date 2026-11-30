@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "runId": "06eb1630-af4f-4cce-ae37-083774495653",
   "startedAt": "2026-11-30T04:49:24.884Z",
-  "completedAt": "2026-11-30T18:12:22.167Z",
+  "completedAt": "2026-11-30T18:21:34.506Z",
   "node": "v26.13.1",
   "workspace": "sandbox",
   "status": "incomplete",
@@ -59,7 +59,7 @@
     },
     {
       "id": "invalid_future",
-      "status": "not_run",
+      "status": "passed",
       "evidence": "operator_and_readback"
     },
     {
