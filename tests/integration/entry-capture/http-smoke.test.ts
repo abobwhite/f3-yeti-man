@@ -318,6 +318,37 @@ test('local signed HTTP flow confirms setup, private Save/Modify/Cancel and real
       'cancelled',
     );
     assert.equal((await db.collection('entries').findOne({ entryId: saved.entryId }))?.version, 2);
+    // Expire only an isolated HTTP fixture draft; never change the live sandbox clock/data.
+    const previousModalId = modal()?.id;
+    await s.command('UADMIN', 'CAO');
+    await eventually(() => !!modal() && modal()?.id !== previousModalId);
+    const expiring = modal();
+    assert.ok(expiring);
+    const expiringId = JSON.parse(String(expiring.private_metadata)).id;
+    await db
+      .collection('entryDrafts')
+      .updateOne({ _id: expiringId }, { $set: { expiresAt: new Date(Date.now() - 1) } });
+    const expired = await s.payload('view_submission', 'UADMIN', {
+      view: { ...expiring, state: { values } },
+    });
+    assert.equal(expired.status, 200);
+    const notice = await expired.json();
+    assert.equal(notice.response_action, 'update');
+    assert.equal(notice.view.submit, undefined);
+    assert.equal('errors' in notice, false);
+    assert.ok(notice.view.blocks.every((block: { type: string }) => block.type !== 'input'));
+    assert.match(JSON.stringify(notice.view), /expired/);
+    assert.match(JSON.stringify(notice.view), /No entry was saved/);
+    assert.equal(
+      await db.collection('operationalJobs').countDocuments({ payloadRef: expiringId }),
+      0,
+    );
+    assert.equal(await db.collection('entries').countDocuments({}), 1);
+    assert.equal(await db.collection('entryRevisions').countDocuments({}), 2);
+    assert.equal(s.messages.size, 1);
+    await s.command('UADMIN', 'CAO');
+    await eventually(() => !!modal() && modal()?.id !== expiring.id);
+    assert.match(JSON.stringify(modal()), /Workout date/);
     assert.ok(s.methods.every((method) => !method.startsWith('f3.')));
   } finally {
     await s.close();

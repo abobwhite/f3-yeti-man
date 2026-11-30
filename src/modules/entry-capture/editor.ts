@@ -11,7 +11,12 @@ import {
 import { parseTemperature, pointsForTemperature } from '../entry-ledger/scoring.ts';
 import type { ReadyConfiguration } from '../workspace-foundation/configuration.ts';
 import type { EditorValues, EntryDraft } from './drafts.ts';
-import { editorErrorMessage, historicalPaxBlocks, reviewSections } from './editor-fields.ts';
+import {
+  editorErrorMessage,
+  editorSubmissionErrors,
+  historicalPaxBlocks,
+  reviewSections,
+} from './editor-fields.ts';
 
 export { editorErrorMessage } from './editor-fields.ts';
 
@@ -300,4 +305,18 @@ export function privateStatusView(text: string) {
     close: plainText('Close'),
     blocks: [sectionBlock(text)],
   };
+}
+
+export function editorSubmissionResponse(code: string) {
+  if (code === 'DRAFT_EXPIRED' || code === 'DRAFT_EXPIRED_OR_STALE') {
+    const message =
+      code === 'DRAFT_EXPIRED'
+        ? '*This private form has expired*\nNo entry was saved. Close this window and use `/yeti log` to open a fresh form, or `/yeti edit <entry ID>` to reopen a saved entry.'
+        : '*This private form is no longer current*\nThis Save attempt was not accepted. Another submission may already be processing. Check the saved summary, or close this window and reopen the entry.';
+    return {
+      response_action: 'update' as const,
+      view: privateStatusView(message),
+    };
+  }
+  return { response_action: 'errors' as const, errors: editorSubmissionErrors(code) };
 }

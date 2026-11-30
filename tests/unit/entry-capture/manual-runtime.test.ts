@@ -243,15 +243,22 @@ test('slash handler acknowledges promptly, gates all capture/help paths, and ope
   assert.match(JSON.stringify(h.updated.at(-1)), /No entry was saved/);
 });
 
-test('submission passes the complete view state to durable queue and keeps invalid values in the modal', async () => {
+test('submission queues complete state and replaces expired forms with a form-level notice', async () => {
   const h = setup();
   await h.invoke('yeti_manual_submit:view_submission');
   assert.deepEqual(h.calls, ['submit', 'ack']);
   assert.match(JSON.stringify(h.responses), /not confirmed yet/);
   h.setFailure(true);
   await h.invoke('yeti_manual_submit:view_submission');
-  assert.match(JSON.stringify(h.responses.at(-1)), /errors/);
-  assert.match(JSON.stringify(h.responses.at(-1)), /expired/);
+  const expired = h.responses.at(-1) as {
+    response_action: string;
+    view: { blocks: { type: string }[]; submit?: unknown };
+  };
+  assert.equal(expired.response_action, 'update');
+  assert.match(JSON.stringify(expired.view), /expired/);
+  assert.equal(expired.view.submit, undefined);
+  assert.ok(expired.view.blocks.every((block) => block.type !== 'input'));
+  assert.equal('errors' in expired, false);
   await h.invoke('yeti_manual_submit:view_closed');
   assert.equal(h.calls.at(-1), 'cancel');
 });
@@ -377,4 +384,15 @@ test('synchronous workout-reference errors highlight workout inputs rather than 
     assert.deepEqual(Object.keys(response.errors), [field]);
     assert.match(response.errors[field], /workout date\/time/);
   }
+});
+
+test('an expiry-or-stale queue race shows a neutral notice without denying a possible earlier save', async () => {
+  const h = setup();
+  h.setSubmissionError('DRAFT_EXPIRED_OR_STALE');
+  await h.invoke('yeti_manual_submit:view_submission');
+  const response = h.responses.at(-1) as { response_action: string; view: { submit?: unknown } };
+  assert.equal(response.response_action, 'update');
+  assert.match(JSON.stringify(response.view), /Another submission may already be processing/);
+  assert.doesNotMatch(JSON.stringify(response.view), /No entry was saved/);
+  assert.equal(response.view.submit, undefined);
 });

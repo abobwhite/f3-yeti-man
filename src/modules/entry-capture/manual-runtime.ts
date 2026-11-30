@@ -10,8 +10,12 @@ import type { Operation } from '../workspace-foundation/operations.ts';
 import { setupRequiredMessage } from '../workspace-foundation/setup-status.ts';
 import type { createTenantSlackClients } from '../workspace-foundation/tenant-slack.ts';
 import type { createDraftRepository } from './drafts.ts';
-import { editorErrorMessage, privateStatusView, readMetadata } from './editor.ts';
-import { editorSubmissionErrors } from './editor-fields.ts';
+import {
+  editorErrorMessage,
+  editorSubmissionResponse,
+  privateStatusView,
+  readMetadata,
+} from './editor.ts';
 import type { createManualCapture } from './manual-command.ts';
 import { captureHelp, manualCommandKind } from './manual-command.ts';
 import { editCommandId, registerModifyHandlers } from './modify-runtime.ts';
@@ -154,10 +158,9 @@ export function registerManualCapture(options: {
           ),
         });
       } catch (error) {
-        await ack({
-          response_action: 'errors',
-          errors: editorSubmissionErrors(error instanceof Error ? error.message : 'INVALID_ENTRY'),
-        });
+        await ack(
+          editorSubmissionResponse(error instanceof Error ? error.message : 'INVALID_ENTRY'),
+        );
       }
     },
   );
