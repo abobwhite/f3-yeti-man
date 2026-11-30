@@ -193,3 +193,40 @@ test('list add buttons follow the items on their own row and every remove button
   assert.match(inactive, /Restore AO/);
   assert.equal(inactive.includes('danger'), false);
 });
+
+test('review pagination can render all three pages without duplicate Slack action IDs', () => {
+  let d = initial();
+  d.route = { step: 'review', page: 0 };
+  // Exactly twelve review details: one season plus eleven scoring ranges.
+  d.content.bands = Array.from({ length: 11 }, (_, i) => ({
+    id: crypto.randomUUID(),
+    minF: String(i),
+    maxF: String(i),
+    points: '0',
+  }));
+  const original = structuredClone(d.content);
+  for (const page of [0, 1, 2, 1, 0]) {
+    const view = wizardView(d);
+    const controls = view.blocks.filter((b) => b.type === 'actions');
+    for (const block of controls) {
+      const ids = block.elements.flatMap((e) =>
+        'action_id' in e && e.action_id ? [e.action_id] : [],
+      );
+      assert.equal(
+        new Set(ids).size,
+        ids.length,
+        'Slack requires unique action IDs within each block',
+      );
+    }
+    if (d.route.page !== page) {
+      const button = controls
+        .flatMap((b) => b.elements)
+        .find((e) => 'value' in e && e.value === String(page));
+      assert.ok(button && 'action_id' in button && button.action_id && 'value' in button);
+      d = { ...d, ...applyWizardAction(d, button.action_id.slice('wizard_'.length), button.value) };
+    }
+    assert.equal(d.route.page, page);
+    assert.deepEqual(d.content, original);
+    assert.equal(wizardView(d).submit?.text, 'Confirm configuration');
+  }
+});

@@ -38,8 +38,8 @@ function paging(blocks: Block[], count: number, page: number) {
     sectionBlock(`Page ${page + 1} of ${total}`),
     actionBlock(
       ...[
-        ...(page > 0 ? [btn('Previous page', 'page', String(page - 1))] : []),
-        ...(page < total - 1 ? [btn('Next page', 'page', String(page + 1))] : []),
+        ...(page > 0 ? [btn('Previous page', 'page_previous', String(page - 1))] : []),
+        ...(page < total - 1 ? [btn('Next page', 'page_next', String(page + 1))] : []),
       ],
     ),
   );

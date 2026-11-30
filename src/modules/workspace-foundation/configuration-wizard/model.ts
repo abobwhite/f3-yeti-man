@@ -381,6 +381,8 @@ export function applyWizardAction(before: Wizard, action: string, value?: string
       if (s.route.step !== 'integrations') throw new Error('WRONG_STEP');
       c.replies = !c.replies;
       break;
+    case 'page_previous':
+    case 'page_next':
     case 'page': {
       const page = Number(value);
       if (!Number.isInteger(page) || page < 0) throw new Error('INVALID_PAGE');
