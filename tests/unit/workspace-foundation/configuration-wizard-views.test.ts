@@ -257,3 +257,16 @@ test('long invitation notices retain every channel on Home and the wizard withou
     assert.equal(text.join(''), notice);
   }
 });
+
+test('AO schedule time picker exposes exact saved minutes in the region timezone', () => {
+  let d = initial();
+  d = { ...d, ...applyWizardAction({ ...d, route: { step: 'aos', page: 0 } }, 'add_ao') };
+  d = { ...d, ...applyWizardAction(d, 'add_workout') };
+  d.content.aos[0].workouts[0].time = '05:31';
+  const picker = wizardView(d)
+    .blocks.flatMap((b) => (b.type === 'actions' ? b.elements : []))
+    .find((e) => e.type === 'timepicker');
+  assert.ok(picker && picker.type === 'timepicker');
+  assert.equal(picker.initial_time, '05:31');
+  assert.equal(picker.timezone, 'America/Chicago');
+});

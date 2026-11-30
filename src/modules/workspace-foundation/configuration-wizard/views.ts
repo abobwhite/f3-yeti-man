@@ -139,9 +139,6 @@ export function wizardView(d: ConfigurationDraft): ModalView {
     );
     const page = Math.min(r.page, Math.max(0, Math.ceil(a.workouts.length / pageSize) - 1));
     for (const w of a.workouts.slice(page * pageSize, (page + 1) * pageSize)) {
-      const times = quarterHours.some((t) => t.value === w.time)
-        ? quarterHours
-        : [...quarterHours, { value: w.time, label: `${w.time} (saved start time)` }];
       blocks.push({
         ...formActions(
           selectMenu(
@@ -149,7 +146,13 @@ export function wizardView(d: ConfigurationDraft): ModalView {
             days.map(([value, label]) => ({ value, label })),
             w.day,
           ),
-          selectMenu('wizard_field_time', times, w.time),
+          {
+            type: 'timepicker',
+            action_id: 'wizard_field_time',
+            initial_time: w.time,
+            timezone: c.timezone,
+            placeholder: plainText('Choose or type a start time'),
+          },
           removeBtn('Remove workout', 'remove_workout', w.id),
         ),
         block_id: `workout:${w.id}`,

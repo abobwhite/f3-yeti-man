@@ -93,6 +93,10 @@ export function wizardError(error: unknown): string | undefined {
     ].includes(code)
   )
     return 'Choose a writable local public AO channel, invite the app and ensure you are a member, then try again.';
+  if (code.startsWith('SEASON_RETAINED_ENTRIES:')) {
+    const ids = code.slice('SEASON_RETAINED_ENTRIES:'.length).split(',');
+    return `These dates would exclude retained entries. Impacted entry IDs: ${ids.slice(0, 20).join(', ')}${ids.length > 20 ? ` (and ${ids.length - 20} more)` : ''}. Keep a date range containing all retained entries.`;
+  }
   if (messages[code]) return messages[code];
   if (/^(CHANNEL_|AO_|MEMBER_|USER_|REGION_)/.test(code))
     return 'Check the AO channel, bot membership and selected workspace users, then try again.';

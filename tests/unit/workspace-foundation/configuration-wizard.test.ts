@@ -3,6 +3,7 @@ import test from 'node:test';
 import type { ClientSession } from 'mongodb';
 import { defaultScoringBands } from '../../../src/modules/entry-ledger/scoring.ts';
 import type { SetupInput } from '../../../src/modules/workspace-foundation/configuration.ts';
+import { wizardError } from '../../../src/modules/workspace-foundation/configuration-wizard/errors.ts';
 import type { Wizard } from '../../../src/modules/workspace-foundation/configuration-wizard/model.ts';
 import {
   applyWizardAction,
@@ -90,9 +91,9 @@ test('read-only scores, forged IDs/times and invalid scoring partitions cannot b
   assert.throws(
     () =>
       mergeWizardValues(s, {
-        [`workout:${w.id}`]: { wizard_field_time: { selected_option: { value: '07:17' } } },
+        [`workout:${w.id}`]: { wizard_field_time: { selected_option: { value: '24:00' } } },
       }),
-    /Quarter-hour/,
+    /HH:mm/,
   );
 });
 
@@ -486,4 +487,32 @@ test('terminal operation recovery and lost commit acknowledgments never duplicat
   await expired.service.open(c);
   expired.expire();
   assert.equal(await expired.service.latest(c), undefined);
+});
+
+test('AO schedule accepts precise minute times and rejects malformed, duplicate or missing workout slots', () => {
+  let s = { ...empty(), route: { step: 'aos' as const, page: 0 } } as Wizard;
+  s = applyWizardAction(s, 'add_ao');
+  s.content.aos[0].name = 'Morning AO';
+  s.content.aos[0].channelId = 'CAO';
+  s = applyWizardAction(s, 'add_workout');
+  const id = s.content.aos[0].workouts[0].id;
+  const state = (time: string) => ({
+    [`workout:${id}`]: { wizard_field_time: { selected_time: time } },
+  });
+  s = mergeWizardValues(s, state('05:31'));
+  assert.deepEqual(wizardProposal(s).configuration.aos[0].schedule, { mon: ['05:31'] });
+  for (const time of ['5:31', '12:60', '24:00', '', '05:31:00'])
+    assert.throws(() => mergeWizardValues(s, state(time)), /HH:mm/);
+  const last = mergeWizardValues(s, state('23:59'));
+  assert.equal(last.content.aos[0].workouts[0].time, '23:59');
+  s = applyWizardAction(s, 'add_workout');
+  s.content.aos[0].workouts[1].time = '05:31';
+  assert.throws(() => applyWizardAction(s, 'next'), /Duplicate workout/);
+});
+
+test('retained-entry date errors identify impacted entries for review', () => {
+  assert.match(
+    wizardError(new Error('SEASON_RETAINED_ENTRIES:entry-one,entry-two')) ?? '',
+    /entry-one, entry-two/,
+  );
 });
