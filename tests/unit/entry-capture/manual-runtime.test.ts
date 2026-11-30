@@ -11,9 +11,11 @@ function setup() {
   const calls: string[] = [];
   const responses: unknown[] = [];
   const updated: unknown[] = [];
+  let expired = false;
   let ready = true;
   let admin = true;
   let failure = false;
+  let submissionError = '';
   let pending = false;
   let duplicate = false;
   let archived = false;
@@ -40,6 +42,9 @@ function setup() {
     logger: { info() {} },
     command(name: string, listener: Listener) {
       listeners.set(name, listener);
+    },
+    options(name: string, listener: Listener) {
+      listeners.set(`options:${name}`, listener);
     },
     action(name: string, listener: Listener) {
       listeners.set(name, listener);
@@ -71,6 +76,7 @@ function setup() {
     async submit(_context: unknown, _id: string, _v: number, raw: unknown, viewId: string) {
       assert.deepEqual(raw, f.state(f.values));
       assert.equal(viewId, 'VONE');
+      if (submissionError) throw new Error(submissionError);
       if (failure) throw new Error('DRAFT_EXPIRED');
       calls.push('submit');
     },
@@ -112,7 +118,12 @@ function setup() {
         return 'UADMIN';
       },
       async get() {
-        return { ...f.draft, status, viewId: 'VONE' };
+        return {
+          ...f.draft,
+          status,
+          viewId: 'VONE',
+          expiresAt: new Date(expired ? 0 : Date.now() + 60_000),
+        };
       },
     } as never,
     tenantSlack: {
@@ -182,11 +193,17 @@ function setup() {
     updated,
     invoke,
     handle,
+    expire() {
+      expired = true;
+    },
     setReady(value: boolean) {
       ready = value;
     },
     setAdmin(value: boolean) {
       admin = value;
+    },
+    setSubmissionError(value: string) {
+      submissionError = value;
     },
     setFailure(value: boolean) {
       failure = value;
@@ -224,17 +241,27 @@ test('slash handler acknowledges promptly, gates all capture/help paths, and ope
   h.setFailure(true);
   await h.invoke('/yeti');
   assert.match(JSON.stringify(h.updated.at(-1)), /No entry was saved/);
+  assert.match(JSON.stringify(h.updated.at(-1)), /"level":"error"/);
 });
 
-test('submission passes the complete view state to durable queue and keeps invalid values in the modal', async () => {
+test('submission queues complete state and replaces expired forms with a form-level notice', async () => {
   const h = setup();
   await h.invoke('yeti_manual_submit:view_submission');
   assert.deepEqual(h.calls, ['submit', 'ack']);
   assert.match(JSON.stringify(h.responses), /not confirmed yet/);
   h.setFailure(true);
   await h.invoke('yeti_manual_submit:view_submission');
-  assert.match(JSON.stringify(h.responses.at(-1)), /errors/);
-  assert.match(JSON.stringify(h.responses.at(-1)), /expired/);
+  const expired = h.responses.at(-1) as {
+    response_action: string;
+    view: { blocks: { type: string }[]; submit?: unknown };
+  };
+  assert.equal(expired.response_action, 'update');
+  assert.match(JSON.stringify(expired.view), /expired/);
+  assert.match(JSON.stringify(expired.view), /"type":"alert"/);
+  assert.match(JSON.stringify(expired.view), /"level":"error"/);
+  assert.equal(expired.view.submit, undefined);
+  assert.ok(expired.view.blocks.every((block) => block.type !== 'input'));
+  assert.equal('errors' in expired, false);
   await h.invoke('yeti_manual_submit:view_closed');
   assert.equal(h.calls.at(-1), 'cancel');
 });
@@ -296,4 +323,79 @@ test('slash edit opens the saved-entry path and rejects invalid IDs privately', 
     command: { team_id: 'TONE', user_id: 'UADMIN', text: 'edit invalid' },
   });
   assert.match(JSON.stringify(h.responses), /Find the ID/);
+});
+
+test('time option requests return quarter hours and precise searches only for a current editing form', async () => {
+  const h = setup();
+  const body = {
+    type: 'block_suggestion',
+    team: { id: 'TONE' },
+    user: { id: 'UADMIN' },
+    block_id: 'time_0',
+    value: '',
+    view: { private_metadata: JSON.stringify({ id: h.draft._id, version: h.draft.version }) },
+  };
+  await h.invoke('options:manual_field', { body });
+  assert.equal((h.responses.at(-1) as { options: unknown[] }).options.length, 96);
+  await h.invoke('options:manual_field', { body: { ...body, value: '05:31' } });
+  assert.equal((h.responses.at(-1) as { options: { value: string }[] }).options[0].value, '05:31');
+  for (const bad of [
+    { ...body, block_id: 'time_99' },
+    { ...body, view: { private_metadata: 'bad' } },
+    { ...body, view: { private_metadata: JSON.stringify({ id: h.draft._id, version: 99 }) } },
+  ]) {
+    await h.invoke('options:manual_field', { body: bad });
+    assert.deepEqual(h.responses.at(-1), { options: [] });
+  }
+  h.setStatus('saved');
+  await h.invoke('options:manual_field', { body });
+  assert.deepEqual(h.responses.at(-1), { options: [] });
+  h.setStatus('editing');
+  h.expire();
+  await h.invoke('options:manual_field', { body });
+  assert.deepEqual(h.responses.at(-1), { options: [] });
+});
+
+test('future workout submission returns an actionable inline date error without replacing the form', async () => {
+  const h = setup();
+  h.setSubmissionError('Workout start cannot be in the future.');
+  await h.invoke('yeti_manual_submit:view_submission');
+  assert.deepEqual(h.responses.at(-1), {
+    response_action: 'errors',
+    errors: {
+      date: 'Workout start cannot be in the future. Choose a date and time at or before now in your region.',
+    },
+  });
+  assert.equal(h.updated.length, 0);
+  assert.ok(!h.calls.includes('submit'));
+});
+
+test('synchronous workout-reference errors highlight workout inputs rather than valid temperature', async () => {
+  for (const [code, field] of [
+    ['Select the UTC offset for this ambiguous workout start time.', 'offset'],
+    ['Workout start time does not exist in this timezone.', 'date'],
+    ['Enter a real workout date.', 'date'],
+  ]) {
+    const h = setup();
+    h.setSubmissionError(code);
+    await h.invoke('yeti_manual_submit:view_submission');
+    const response = h.responses.at(-1) as {
+      response_action: string;
+      errors: Record<string, string>;
+    };
+    assert.equal(response.response_action, 'errors');
+    assert.deepEqual(Object.keys(response.errors), [field]);
+    assert.match(response.errors[field], /workout date\/time/);
+  }
+});
+
+test('an expiry-or-stale queue race shows a neutral notice without denying a possible earlier save', async () => {
+  const h = setup();
+  h.setSubmissionError('DRAFT_EXPIRED_OR_STALE');
+  await h.invoke('yeti_manual_submit:view_submission');
+  const response = h.responses.at(-1) as { response_action: string; view: { submit?: unknown } };
+  assert.equal(response.response_action, 'update');
+  assert.match(JSON.stringify(response.view), /Another submission may already be processing/);
+  assert.doesNotMatch(JSON.stringify(response.view), /No entry was saved/);
+  assert.equal(response.view.submit, undefined);
 });

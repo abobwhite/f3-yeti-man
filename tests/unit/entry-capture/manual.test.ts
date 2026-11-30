@@ -184,7 +184,7 @@ test('editor uses private modal widgets, fixed text and finite configured option
   for (const widget of [
     'static_select',
     'datepicker',
-    'timepicker',
+    'external_select',
     'plain_text_input',
     'multi_users_select',
   ])
@@ -200,6 +200,46 @@ test('editor uses private modal widgets, fixed text and finite configured option
   assert.match(editorErrorMessage('SEASON_LOCKED'), /locked/);
   assert.match(editorErrorMessage('DRAFT_EXPIRED'), /expired/);
   assert.match(editorErrorMessage('NOT_FOUND_OR_FORBIDDEN'), /membership/);
-  assert.match(editorErrorMessage('future workout'), /date\/time/);
+  assert.match(editorErrorMessage('future workout'), /cannot be in the future/);
   assert.equal('submit' in privateStatusView('Saved'), false);
+});
+
+test('capture time menu supports quarter-hour suggestions and temperature has a practical placeholder', () => {
+  const f = manualFixture();
+  const view = editorView(f.draft, f.config);
+  const body = JSON.stringify(view);
+  assert.match(body, /external_select/);
+  assert.match(body, /Temperature at the start of the workout/);
+  const values = readEditorValues(
+    { time_0: { manual_field: { selected_option: { value: '05:31' } } } },
+    f.draft,
+  );
+  assert.equal(values.localStartTime, '05:31');
+  assert.equal(
+    readEditorValues({ time_0: { manual_field: { selected_option: null } } }, f.draft)
+      .localStartTime,
+    '',
+  );
+});
+
+test('form-wide failures use error alerts while retaining proposals and review controls', () => {
+  const f = manualFixture();
+  for (const errorCode of [
+    'ENTRY_VERSION_CONFLICT',
+    'CONFIGURATION_REVISION_CONFLICT',
+    'SEASON_LOCKED',
+    'NOT_FOUND_OR_FORBIDDEN',
+  ]) {
+    const view = editorView(
+      { ...f.draft, errorCode, values: { ...f.values, temperatureF: '-10' } },
+      f.config,
+    );
+    const alert = view.blocks.find((block) => block.type === 'alert');
+    assert.ok(alert);
+    assert.equal(alert.level, 'error');
+    assert.equal(alert.text.text, editorErrorMessage(errorCode));
+    assert.match(JSON.stringify(view), /yeti_manual_review/);
+    assert.match(JSON.stringify(view), /"initial_value":"-10"/);
+  }
+  assert.ok(privateStatusView('Saved.').blocks.every((block) => String(block.type) !== 'alert'));
 });

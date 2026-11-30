@@ -1,8 +1,10 @@
 import { z } from 'zod';
+import { timeOption } from '../../shared/clock-times.ts';
 import {
   actionBlock,
   button,
   inputBlock as input,
+  modalErrorBlock,
   plainText,
   sectionBlock,
   textInputBlock,
@@ -10,7 +12,12 @@ import {
 import { parseTemperature, pointsForTemperature } from '../entry-ledger/scoring.ts';
 import type { ReadyConfiguration } from '../workspace-foundation/configuration.ts';
 import type { EditorValues, EntryDraft } from './drafts.ts';
-import { editorErrorMessage, historicalPaxBlocks, reviewSections } from './editor-fields.ts';
+import {
+  editorErrorMessage,
+  editorSubmissionErrors,
+  historicalPaxBlocks,
+  reviewSections,
+} from './editor-fields.ts';
 
 export { editorErrorMessage } from './editor-fields.ts';
 
@@ -87,9 +94,12 @@ export function readEditorValues(raw: unknown, draft: EntryDraft): EditorValues 
         ? ''
         : (field('date')?.selected_date ?? draft.values.localDate),
     localStartTime:
+      field(`time_${draft.timeGeneration}`)?.selected_option === null ||
       field(`time_${draft.timeGeneration}`)?.selected_time === null
         ? ''
-        : (field(`time_${draft.timeGeneration}`)?.selected_time ?? draft.values.localStartTime),
+        : (field(`time_${draft.timeGeneration}`)?.selected_option?.value ??
+          field(`time_${draft.timeGeneration}`)?.selected_time ??
+          draft.values.localStartTime),
     temperatureF: field('temperature')?.value ?? '',
     paxUserIds: [...new Set([...(field('pax')?.selected_users ?? []), ...retained])],
     offset: field('offset')?.value ?? '',
@@ -181,7 +191,7 @@ export function editorView(draft: EntryDraft, config: ReadyConfiguration) {
       ),
       ...(draft.errorCode
         ? [
-            sectionBlock(editorErrorMessage(draft.errorCode, draft.entryId)),
+            modalErrorBlock(editorErrorMessage(draft.errorCode, draft.entryId)),
             ...(draft.conflictLink
               ? [sectionBlock(`<${draft.conflictLink}|View existing entry>`)]
               : []),
@@ -237,9 +247,13 @@ export function editorView(draft: EntryDraft, config: ReadyConfiguration) {
         `time_${draft.timeGeneration}`,
         'Workout start time',
         {
-          type: 'timepicker' as const,
+          type: 'external_select' as const,
+          min_query_length: 0,
+          placeholder: plainText('Choose a time or type HH:mm'),
           action_id: 'manual_field',
-          ...(draft.values.localStartTime ? { initial_time: draft.values.localStartTime } : {}),
+          ...(timeOption(draft.values.localStartTime)
+            ? { initial_option: timeOption(draft.values.localStartTime) }
+            : {}),
         },
         true,
       ),
@@ -250,11 +264,12 @@ export function editorView(draft: EntryDraft, config: ReadyConfiguration) {
             ? 'Time: user entry; retained across AO/date changes.'
             : 'No unique schedule default. Choose and confirm the workout start time.',
       ),
-      textInputBlock(
-        'temperature',
-        'Actual starting temperature °F (-40 to 120)',
-        draft.values.temperatureF,
-      ),
+      input('temperature', 'Actual starting temperature °F (-40 to 120)', {
+        type: 'plain_text_input' as const,
+        action_id: 'value',
+        initial_value: draft.values.temperatureF,
+        placeholder: plainText('Temperature at the start of the workout'),
+      }),
       ...historicalPaxBlocks(draft),
       {
         ...input('pax', draft.entryId ? 'Add PAX attendance' : 'PAX attendance', {
@@ -283,12 +298,26 @@ export function editorView(draft: EntryDraft, config: ReadyConfiguration) {
     ],
   };
 }
-export function privateStatusView(text: string) {
+export function privateStatusView(text: string, level?: 'error') {
   return {
     type: 'modal' as const,
     callback_id: 'yeti_manual_status',
     title: plainText('Yeti Man entry'),
     close: plainText('Close'),
-    blocks: [sectionBlock(text)],
+    blocks: [level === 'error' ? modalErrorBlock(text) : sectionBlock(text)],
   };
+}
+
+export function editorSubmissionResponse(code: string) {
+  if (code === 'DRAFT_EXPIRED' || code === 'DRAFT_EXPIRED_OR_STALE') {
+    const message =
+      code === 'DRAFT_EXPIRED'
+        ? '*This private form has expired*\nNo entry was saved. Close this window and use `/yeti log` to open a fresh form, or `/yeti edit <entry ID>` to reopen a saved entry.'
+        : '*This private form is no longer current*\nThis Save attempt was not accepted. Another submission may already be processing. Check the saved summary, or close this window and reopen the entry.';
+    return {
+      response_action: 'update' as const,
+      view: privateStatusView(message, 'error'),
+    };
+  }
+  return { response_action: 'errors' as const, errors: editorSubmissionErrors(code) };
 }

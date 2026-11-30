@@ -1,4 +1,5 @@
 import type { App } from '@slack/bolt';
+import { timeSuggestions } from '../../shared/clock-times.ts';
 import type { createConfigurationProvider } from '../workspace-foundation/configuration.ts';
 import type {
   createWorkspaceContextProvider,
@@ -9,7 +10,12 @@ import type { Operation } from '../workspace-foundation/operations.ts';
 import { setupRequiredMessage } from '../workspace-foundation/setup-status.ts';
 import type { createTenantSlackClients } from '../workspace-foundation/tenant-slack.ts';
 import type { createDraftRepository } from './drafts.ts';
-import { editorErrorMessage, privateStatusView, readMetadata } from './editor.ts';
+import {
+  editorErrorMessage,
+  editorSubmissionResponse,
+  privateStatusView,
+  readMetadata,
+} from './editor.ts';
 import type { createManualCapture } from './manual-command.ts';
 import { captureHelp, manualCommandKind } from './manual-command.ts';
 import { editCommandId, registerModifyHandlers } from './modify-runtime.ts';
@@ -83,9 +89,30 @@ export function registerManualCapture(options: {
         view_id: opened.view.id,
         view: privateStatusView(
           editorErrorMessage(error instanceof Error ? error.message : 'OPEN_FAILED'),
+          'error',
         ),
       });
     }
+  });
+  app.options('manual_field', async ({ ack, body }) => {
+    let choices: ReturnType<typeof timeSuggestions> = [];
+    try {
+      if (body.type === 'block_suggestion' && body.team?.id && body.view) {
+        const context = await resolve(body.team.id, body.user.id);
+        const meta = readMetadata(body.view.private_metadata);
+        const draft = await options.drafts.get(context, meta.id);
+        if (
+          draft.status === 'editing' &&
+          draft.version === meta.version &&
+          draft.expiresAt > new Date() &&
+          body.block_id === `time_${draft.timeGeneration}`
+        )
+          choices = timeSuggestions(body.value, draft.values.localStartTime);
+      }
+    } catch {
+      /* Expired, stale and unavailable forms receive no suggestions. */
+    }
+    await ack({ options: choices });
   });
   app.action('manual_field', async ({ ack, body, client }) => {
     await ack();
@@ -132,14 +159,9 @@ export function registerManualCapture(options: {
           ),
         });
       } catch (error) {
-        await ack({
-          response_action: 'errors',
-          errors: {
-            temperature: editorErrorMessage(
-              error instanceof Error ? error.message : 'INVALID_ENTRY',
-            ),
-          },
-        });
+        await ack(
+          editorSubmissionResponse(error instanceof Error ? error.message : 'INVALID_ENTRY'),
+        );
       }
     },
   );
@@ -217,6 +239,7 @@ export function registerManualCapture(options: {
           draft.viewId,
           privateStatusView(
             'Setup changed or is incomplete. Your proposed values are retained privately; open /yeti configure before retrying.',
+            'error',
           ),
         );
       }

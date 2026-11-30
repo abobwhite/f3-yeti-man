@@ -1,0 +1,358 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { eventually, httpSmoke } from '../../fixtures/http-smoke.ts';
+
+test('local signed HTTP flow confirms setup, private Save/Modify/Cancel and real durable summary delivery', async () => {
+  const s = await httpSmoke();
+  const db = s.harness.connection.db;
+  const yesterday = new Date(Date.now() - 86_400_000).toISOString().slice(0, 10);
+  const tomorrow = new Date(Date.now() + 86_400_000).toISOString().slice(0, 10);
+  const field = (value: string) => ({ value: { value } });
+  const modal = () =>
+    [...s.views.values()].findLast((view) => view.callback_id === 'yeti_manual_submit');
+  try {
+    // Readiness stays enforced before the real admin confirmation path.
+    assert.equal((await s.command('UADMIN', 'CAO')).status, 200);
+    assert.equal(await db.collection('entryDrafts').countDocuments({}), 0);
+    await eventually(() => s.responses.length > 0);
+    assert.equal(s.responses[0].response_type, 'ephemeral');
+    assert.match(String(s.responses[0].text), /Region name and timezone/);
+    assert.equal(s.views.size, 0);
+
+    const opened = await s.payload('block_actions', 'UADMIN', {
+      actions: [{ action_id: 'yeti_setup_open', block_id: 'setup', type: 'button' }],
+    });
+    assert.equal(opened.status, 200);
+    await eventually(() =>
+      [...s.views.values()].some((view) => view.callback_id === 'yeti_setup_submit'),
+    );
+    let setup = [...s.views.values()].find((view) => view.callback_id === 'yeti_setup_submit');
+    assert.ok(setup);
+    const setupViewId = String(setup.id);
+    const setupDraftId = JSON.parse(String(setup.private_metadata)).id;
+    const elements = () =>
+      setup?.blocks as { block_id?: string; elements?: { action_id?: string; value?: string }[] }[];
+    async function submitSetup(values: Record<string, unknown> = {}) {
+      assert.ok(setup);
+      const response = await s.payload('view_submission', 'UADMIN', {
+        view: { ...setup, state: { values } },
+      });
+      assert.equal(response.status, 200);
+      const ack = await response.json();
+      if (ack.response_action === 'update')
+        setup = { ...ack.view, id: setupViewId, hash: setup.hash };
+      return ack;
+    }
+    async function setupAction(
+      action: string,
+      value?: string,
+      values: Record<string, unknown> = {},
+    ) {
+      assert.ok(setup);
+      const version = JSON.parse(String(setup.private_metadata)).version;
+      const response = await s.payload('block_actions', 'UADMIN', {
+        view: { ...setup, state: { values } },
+        actions: [{ type: 'button', action_id: `wizard_${action}`, ...(value ? { value } : {}) }],
+      });
+      assert.equal(response.status, 200);
+      await eventually(() => {
+        const latest = s.views.get(setupViewId);
+        return (
+          latest?.callback_id === 'yeti_setup_submit' &&
+          JSON.parse(String(latest.private_metadata)).version > version
+        );
+      });
+      setup = s.views.get(setupViewId);
+      assert.ok(setup);
+    }
+    await submitSetup({
+      region_name: field('Synthetic C1 region'),
+      timezone: { value: { selected_option: { value: 'America/Chicago' } } },
+    });
+    await setupAction('add_ao');
+    let workoutValues: Record<string, unknown> = {
+      ao_name: field('Smoke AO'),
+      ao_channel: { value: { selected_channel: 'CAO' } },
+    };
+    for (const day of ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun']) {
+      await setupAction('add_workout', undefined, workoutValues);
+      const workout = elements().findLast((block) =>
+        block.block_id?.startsWith('workout:'),
+      )?.block_id;
+      assert.ok(workout);
+      workoutValues = {
+        [workout]: {
+          wizard_field_day: { selected_option: { value: day } },
+          wizard_field_time: { selected_option: { value: '05:30' } },
+        },
+      };
+    }
+    await submitSetup(workoutValues); // AO editor -> AO list.
+    await submitSetup(); // AO list -> seasons.
+    const seasonId = elements()
+      .flatMap((block) => block.elements ?? [])
+      .find((e) => e.action_id === 'wizard_edit_season')?.value;
+    assert.ok(seasonId);
+    await setupAction('edit_season', seasonId);
+    await submitSetup({
+      season_label: field('Smoke'),
+      season_start: { value: { selected_date: yesterday } },
+      season_end: { value: { selected_date: tomorrow } },
+    });
+    await submitSetup(); // Seasons -> scoring.
+    assert.match(JSON.stringify(setup), /number_input/);
+    await submitSetup(); // Scoring -> integrations.
+    await setupAction('toggle_replies');
+    assert.match(JSON.stringify(setup), /Turn On/); // Replies are now Off.
+    await submitSetup(); // Integrations -> Review.
+    assert.match(JSON.stringify(setup), /Confirm configuration/);
+    assert.equal(await db.collection('regionConfigurations').countDocuments({}), 0);
+    assert.equal(await db.collection('seasons').countDocuments({}), 0);
+    assert.equal(await db.collection('entries').countDocuments({}), 0);
+    assert.deepEqual(await submitSetup(), { response_action: 'clear' });
+    await eventually(
+      async () =>
+        (await db.collection('configurationDrafts').findOne({ _id: setupDraftId }))?.status ===
+        'saved',
+    );
+    assert.equal(await db.collection('seasons').countDocuments({}), 1);
+    const configuration = await db.collection('regionConfigurations').findOne({ teamId: 'TLOCAL' });
+    assert.equal(configuration?.confirmedBy, 'UADMIN');
+    assert.equal(configuration?.timezone, 'America/Chicago');
+    assert.equal(await db.collection('configurationRevisions').countDocuments({}), 1);
+    await eventually(() =>
+      [...s.views.values()].some(
+        (view) => view.type === 'home' && JSON.stringify(view).includes('Configuration saved.'),
+      ),
+    );
+    await s.command('UADMIN', 'CAO');
+    await eventually(() => !!modal());
+    const initial = modal();
+    assert.ok(initial);
+    assert.match(JSON.stringify(initial), /AO: Smoke AO/);
+    assert.match(
+      JSON.stringify(initial),
+      /"initial_option":\{"text":\{"type":"plain_text","text":"5:30 AM"\},"value":"05:30"\}/,
+    );
+    assert.equal(s.messages.size, 0);
+    const suggestions = await s.payload('block_suggestion', 'UADMIN', {
+      action_id: 'manual_field',
+      block_id: 'time_0',
+      value: '',
+      view: initial,
+    });
+    const suggestionBody = await suggestions.json();
+    assert.equal(suggestionBody.options.length, 96);
+    assert.ok(suggestionBody.options.some((o: { value: string }) => o.value === '05:15'));
+    const repeatedRead = new URLSearchParams({
+      payload: JSON.stringify({
+        type: 'block_suggestion',
+        api_app_id: 'ALOCAL',
+        team: { id: 'TLOCAL' },
+        user: { id: 'UADMIN' },
+        container: { type: 'view', view_id: initial.id },
+        action_id: 'manual_field',
+        block_id: 'time_0',
+        value: '',
+        view: initial,
+      }),
+    });
+    const readTimestamp = String(Math.floor(Date.now() / 1000));
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const result = await s.send(repeatedRead, readTimestamp);
+      assert.equal(result.status, 200);
+      assert.equal((await result.json()).options.length, 96);
+    }
+
+    const custom = await s.payload('block_suggestion', 'UADMIN', {
+      action_id: 'manual_field',
+      block_id: 'time_0',
+      value: '05:31',
+      view: initial,
+    });
+    assert.equal((await custom.json()).options[0].value, '05:31');
+    const foreign = await s.payload('block_suggestion', 'UOTHER', {
+      action_id: 'manual_field',
+      block_id: 'time_0',
+      value: '',
+      view: initial,
+    });
+    assert.deepEqual(await foreign.json(), { options: [] });
+    await s.payload('view_closed', 'UADMIN', { view: initial });
+    const initialId = JSON.parse(String(initial.private_metadata)).id;
+    await eventually(
+      async () =>
+        !!(await db
+          .collection('entryDrafts')
+          .findOne({ _id: initialId, actorUserId: 'UADMIN', status: 'cancelled' })),
+    );
+    assert.equal(
+      await db.collection('operationalJobs').countDocuments({ payloadRef: initialId }),
+      0,
+    );
+
+    assert.equal(await db.collection('entries').countDocuments({}), 0);
+    assert.equal(s.messages.size, 0);
+
+    await s.command('UADMIN', 'COTHER');
+    await eventually(() => !!modal() && modal()?.id !== initial.id);
+    const draft = modal();
+    assert.ok(draft);
+    assert.match(JSON.stringify(draft), /static_select/);
+    const config = await db.collection('regionConfigurations').findOne({ teamId: 'TLOCAL' });
+    const aoId = config?.aos[0].aoId;
+    const values = {
+      ao: { manual_field: { selected_option: { value: aoId } } },
+      date: { manual_field: { selected_date: yesterday } },
+      time_0: { manual_field: { selected_option: { value: '05:30' } } },
+      temperature: field('20'),
+      pax: { value: { selected_users: ['UPAX'] } },
+      offset: field(''),
+    };
+    const future = await s.payload('view_submission', 'UADMIN', {
+      view: {
+        ...draft,
+        state: { values: { ...values, date: { manual_field: { selected_date: tomorrow } } } },
+      },
+    });
+    assert.equal(future.status, 200);
+    assert.deepEqual(await future.json(), {
+      response_action: 'errors',
+      errors: {
+        date: 'Workout start cannot be in the future. Choose a date and time at or before now in your region.',
+      },
+    });
+    const futureDraftId = JSON.parse(String(draft.private_metadata)).id;
+    assert.equal(
+      await db.collection('operationalJobs').countDocuments({ payloadRef: futureDraftId }),
+      0,
+    );
+    assert.equal(
+      (await db.collection('entryDrafts').findOne({ _id: futureDraftId }))?.status,
+      'editing',
+    );
+    assert.equal(await db.collection('entries').countDocuments({}), 0);
+    assert.equal(s.messages.size, 0);
+
+    const accepted = await s.payload('view_submission', 'UADMIN', {
+      view: { ...draft, state: { values } },
+    });
+    assert.equal(accepted.status, 200);
+    assert.match(await accepted.text(), /Save accepted/);
+    await eventually(() => s.messages.size === 1);
+    await eventually(
+      async () => (await db.collection('entryDrafts').countDocuments({ status: 'saved' })) === 1,
+    );
+    const saved = await db.collection('entries').findOne({ teamId: 'TLOCAL' });
+    assert.ok(saved);
+    const summary = [...s.messages.values()][0];
+    assert.equal(summary.channel, 'CAO');
+    assert.match(summary.text, /Created by\*: <@UADMIN>/);
+    assert.match(summary.text, /2 points/);
+    assert.equal(saved.version, 1);
+    assert.deepEqual(saved.paxUserIds, ['UPAX']);
+
+    const action = () => ({
+      container: { type: 'message', channel_id: 'CAO', message_ts: summary.ts },
+      channel: { id: 'CAO' },
+      actions: [
+        {
+          action_id: 'yeti_entry_modify',
+          block_id: 'modify',
+          type: 'button',
+          value: saved.entryId,
+        },
+      ],
+    });
+    const priorId = modal()?.id;
+    await s.payload('block_actions', 'UOTHER', action());
+    await eventually(() => !!modal() && modal()?.id !== priorId);
+    const cancelled = modal();
+    assert.ok(cancelled);
+    const before = summary.text;
+    await s.payload('view_closed', 'UOTHER', { view: cancelled });
+    const cancelledId = JSON.parse(String(cancelled.private_metadata)).id;
+    await eventually(
+      async () =>
+        !!(await db
+          .collection('entryDrafts')
+          .findOne({ _id: cancelledId, actorUserId: 'UOTHER', status: 'cancelled' })),
+    );
+    assert.equal(
+      await db.collection('operationalJobs').countDocuments({ payloadRef: cancelledId }),
+      0,
+    );
+
+    assert.equal(summary.text, before);
+    assert.equal((await db.collection('entries').findOne({ entryId: saved.entryId }))?.version, 1);
+
+    await s.payload('block_actions', 'UOTHER', action());
+    await eventually(() => !!modal() && modal()?.id !== cancelled.id);
+    const edit = modal();
+    assert.ok(edit);
+    const edited = {
+      ...values,
+      temperature: field('0'),
+      pax: { value: { selected_users: ['UOTHER'] } },
+      historical_0: { value: { selected_options: [{ value: 'UPAX' }] } },
+    };
+    const modify = await s.payload('view_submission', 'UOTHER', {
+      view: { ...edit, state: { values: edited } },
+    });
+    assert.equal(modify.status, 200);
+    assert.match(await modify.text(), /Save accepted/);
+    await eventually(() => summary.text.includes('*Last modified by*: <@UOTHER>'));
+    assert.match(summary.text, /Created by\*: <@UADMIN>/);
+    assert.match(summary.text, /5 points/);
+    const current = await db.collection('entries').findOne({ entryId: saved.entryId });
+    assert.equal(current?.version, 2);
+    assert.deepEqual(new Set(current?.paxUserIds), new Set(['UPAX', 'UOTHER']));
+    assert.equal(await db.collection('entries').countDocuments({}), 1);
+    assert.equal(await db.collection('entryRevisions').countDocuments({}), 2);
+    assert.equal(await db.collection('operationReceipts').countDocuments({}), 2);
+    assert.equal(s.messages.size, 1);
+    // A replayed/stale Cancel only closes that actor's disposable form.
+    await s.payload('view_closed', 'UOTHER', { view: cancelled });
+    assert.equal(
+      (await db.collection('entryDrafts').findOne({ _id: cancelledId }))?.status,
+      'cancelled',
+    );
+    assert.equal((await db.collection('entries').findOne({ entryId: saved.entryId }))?.version, 2);
+    // Expire only an isolated HTTP fixture draft; never change the live sandbox clock/data.
+    const previousModalId = modal()?.id;
+    await s.command('UADMIN', 'CAO');
+    await eventually(() => !!modal() && modal()?.id !== previousModalId);
+    const expiring = modal();
+    assert.ok(expiring);
+    const expiringId = JSON.parse(String(expiring.private_metadata)).id;
+    await db
+      .collection('entryDrafts')
+      .updateOne({ _id: expiringId }, { $set: { expiresAt: new Date(Date.now() - 1) } });
+    const expired = await s.payload('view_submission', 'UADMIN', {
+      view: { ...expiring, state: { values } },
+    });
+    assert.equal(expired.status, 200);
+    const notice = await expired.json();
+    assert.equal(notice.response_action, 'update');
+    assert.equal(notice.view.submit, undefined);
+    assert.equal('errors' in notice, false);
+    assert.ok(notice.view.blocks.every((block: { type: string }) => block.type !== 'input'));
+    assert.match(JSON.stringify(notice.view), /expired/);
+    assert.match(JSON.stringify(notice.view), /No entry was saved/);
+    assert.equal(notice.view.blocks[0].type, 'alert');
+    assert.equal(notice.view.blocks[0].level, 'error');
+    assert.equal(
+      await db.collection('operationalJobs').countDocuments({ payloadRef: expiringId }),
+      0,
+    );
+    assert.equal(await db.collection('entries').countDocuments({}), 1);
+    assert.equal(await db.collection('entryRevisions').countDocuments({}), 2);
+    assert.equal(s.messages.size, 1);
+    await s.command('UADMIN', 'CAO');
+    await eventually(() => !!modal() && modal()?.id !== expiring.id);
+    assert.match(JSON.stringify(modal()), /Workout date/);
+    assert.ok(s.methods.every((method) => !method.startsWith('f3.')));
+  } finally {
+    await s.close();
+  }
+});

@@ -16,10 +16,11 @@
     "test:integration:docker": "node scripts/test-docker.mjs",
     "test:coverage": "node scripts/check-coverage.mjs",
     "test:module": "node scripts/test-module.mjs",
-    "test:slack": "node scripts/run-tests.mjs slack",
+    "test:slack": "node --env-file-if-exists=.env.slack-smoke scripts/slack-smoke.mjs",
     "lint": "biome check src scripts tests package.json tsconfig.json tsconfig.build.json manifest.json biome.json",
     "format": "biome check --write src scripts tests package.json tsconfig.json tsconfig.build.json manifest.json biome.json",
-    "check": "node scripts/check.mjs"
+    "check": "node scripts/check.mjs",
+    "test:local": "node --test --test-concurrency=1 tests/integration/entry-capture/http-smoke.test.ts"
   },
   "engines": {
     "node": ">=26.13.1 <27"

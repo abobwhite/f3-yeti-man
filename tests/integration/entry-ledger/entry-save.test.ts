@@ -155,23 +155,47 @@ test('atomic saves converge, bind retries and preserve authoritative history on 
   const s = await setup();
   try {
     const { provider: p, context: c, input } = s;
-    const results = await Promise.all([
-      p.saveEntry(c, input, 0, 1, 'one'),
-      p.saveEntry(
-        c,
-        { ...input, reference: { ...input.reference, paxUserIds: ['UOTHER'] } },
-        0,
-        1,
-        'two',
-      ),
-    ]);
+    const commands = [
+      { input, key: 'one' },
+      {
+        input: { ...input, reference: { ...input.reference, paxUserIds: ['UOTHER'] } },
+        key: 'two',
+      },
+    ];
+    const attempts = await Promise.allSettled(
+      commands.map((command) => p.saveEntry(c, command.input, 0, 1, command.key)),
+    );
+    assert.ok(attempts.some((attempt) => attempt.status === 'fulfilled'));
+    const results = [];
+    for (const [index, attempt] of attempts.entries()) {
+      if (attempt.status === 'fulfilled') results.push(attempt.value);
+      else {
+        // The provider deliberately bounds transaction retries. Exercise its safe caller-retry
+        // contract after contention settles, rather than assuming every first call must commit.
+        assert.ok(attempt.reason instanceof Error);
+        assert.match(attempt.reason.message, /^ENTRY_SAVE_(?:RETRY_REQUIRED|CONFLICT_RETRY)$/);
+        assert.equal(await p.getSaveReceipt(c, commands[index].key), null);
+        assert.equal(await s.db.collection('entries').countDocuments({}), 1);
+        assert.equal(await s.db.collection('entryRevisions').countDocuments({}), 1);
+        assert.equal(await s.db.collection('entryScoreGenerations').countDocuments({}), 1);
+        assert.equal(
+          await s.db
+            .collection('messageOutbox')
+            .countDocuments({ operationKey: commands[index].key }),
+          0,
+        );
+        results.push(await p.saveEntry(c, commands[index].input, 0, 1, commands[index].key));
+      }
+    }
     assert.equal(results[0].entryId, results[1].entryId);
     assert.equal(results.filter((r) => r.outcome === 'saved').length, 1);
-    const saved = results.find((r) => r.outcome === 'saved')!;
+    const saved = results.find((r) => r.outcome === 'saved');
+    assert.ok(saved);
     const entry = await p.getEntry(c, saved.entryId);
     assert.equal(entry.version, 1);
     assert.equal(entry.pointsPerPax, 2);
-    assert.equal(entry.paxUserIds.length, 1);
+    const winningCommand = commands.find((command) => command.key === saved.operationKey)!;
+    assert.deepEqual(entry.paxUserIds, [...new Set(winningCommand.input.reference.paxUserIds)]);
     assert.equal(await s.db.collection('entryRevisions').countDocuments({}), 1);
     assert.equal(await s.db.collection('entryScoreGenerations').countDocuments({}), 1);
     assert.equal(await s.db.collection('messageOutbox').countDocuments({}), 1);

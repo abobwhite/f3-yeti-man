@@ -42,6 +42,7 @@ export function registerModifyHandlers(options: {
         view_id: opened.view.id,
         view: privateStatusView(
           editorErrorMessage(error instanceof Error ? error.message : 'OPEN_FAILED'),
+          'error',
         ),
       });
     }
