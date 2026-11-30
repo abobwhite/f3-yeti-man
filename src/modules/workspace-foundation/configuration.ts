@@ -82,6 +82,7 @@ function validTimezone(timezone: string): boolean {
 
 export function validateSetup(input: unknown): SetupInput {
   const value = setupInputSchema.parse(input);
+  if (value.trustedF3BotUserId === undefined) delete value.trustedF3BotUserId;
   if (!validTimezone(value.timezone)) throw new Error('REGION_TIMEZONE_INVALID');
   if (!value.aos.some((ao) => ao.active)) throw new Error('ACTIVE_AO_REQUIRED');
   if (

@@ -1,0 +1,39 @@
+{
+  "date": "2026-11-30",
+  "environment": "Previously authorized isolated F3 Yeti Man sandbox; existing installation, database and tunnel preserved",
+  "method": "Genuine native Slack admin session and distinct browser non-admin session, followed by fixed read-only aggregate database verification",
+  "cases": [
+    { "case": "non-admin Home", "result": "passed", "observation": "Confirmed setup visible; admin controls absent" },
+    { "case": "admin Cancel", "result": "passed", "observation": "Cancelled admin draft; reopened list retained the sole existing admin" },
+    { "case": "admin Save", "result": "passed after fix", "observation": "Unchanged list saved through durable queue; modal closed and Home displayed Designated admins saved; no access expanded" },
+    { "case": "season preview Cancel", "result": "passed", "observation": "Sandbox verification interval November 29–30 showed two active entries, zero archived entries and zero pending drafts; Cancel left it open" },
+    { "case": "season lock", "result": "passed", "observation": "Fresh preview and explicit reason produced locked Home outcome" },
+    { "case": "second-actor locked Modify denial", "result": "passed", "observation": "Existing summary Modify returned The season is locked; no proposed values saved" },
+    { "case": "explicit unlock", "result": "passed", "observation": "Fresh preview and restoration reason produced open Home outcome; original open state restored" },
+    { "case": "exact-minute AO draft and Cancel", "result": "passed", "observation": "Typed 5:31 AM, confirmed the time picker with Enter, used Done and reopened AO editor; 5:31 AM round-tripped in private draft. Cancel/Leave discarded it; active schedule stayed 05:30" },
+    { "case": "invalid scoring gap", "result": "passed", "observation": "-40..119 table displayed exact missing 120°F gap and retained entered text" },
+    { "case": "scoring preview Cancel", "result": "passed", "observation": "Corrected -40..120=1 table queued a private impact preview; inspected proposed-only impact and cancelled it" },
+    { "case": "scoring Keep proposal", "result": "passed", "observation": "Second identical candidate preview retained through durable review; Home explicitly stated applied policies and entry scores had not changed" }
+  ],
+  "preliminary_defect": {
+    "observation": "First same-list admin Save committed one audit but its final modal was overwritten by deferred loading acknowledgement",
+    "resolution": "Admin, season and scoring submissions now atomically queue durable requests and acknowledge clear; workers publish durable outcomes to Home",
+    "verification": "Actual signed Bolt HTTP regressions with processBeforeResponse true plus genuine sandbox admin Save retest passed"
+  },
+  "readback": {
+    "configurationRevision": 3,
+    "appliedScoringPolicyRevision": 1,
+    "configuredPrimaryAoMondayTimes": ["05:30"],
+    "adminAuditCount": 2,
+    "adminAccessChanges": "none; both saves retained the same sole admin",
+    "seasonRequestStatuses": ["saved", "saved"],
+    "lockedSeasonCountAfterRestoration": 0,
+    "entries": [
+      { "temperatureF": 10, "pointsPerPax": 4, "version": 8, "status": "active" },
+      { "temperatureF": 20, "pointsPerPax": 2, "version": 1, "status": "active" }
+    ],
+    "scoringPreviewStatuses": ["cancelled", "reviewed"],
+    "scoringRequestStatuses": ["succeeded", "succeeded", "succeeded"]
+  },
+  "limits": "This is direct UI evidence, not a claim that the standalone npm run test:slack command was executed. Negative races, role revocation, archived/locked impact and large pagination use isolated automated fixtures. No production data, new channel posts, fake humans or live clock mutations were used."
+}

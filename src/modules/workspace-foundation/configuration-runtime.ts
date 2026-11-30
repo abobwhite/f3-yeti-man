@@ -1,10 +1,11 @@
 import type { App } from '@slack/bolt';
+import type { Block } from '@slack/types';
 import type { Db } from 'mongodb';
 import type { createConfigurationProvider } from './configuration.ts';
 import { createWizardRepository } from './configuration-wizard/repository.ts';
 import { createWizardService } from './configuration-wizard/service.ts';
 import type { AdminBackend } from './configuration-wizard/types.ts';
-import type { createWorkspaceContextProvider } from './context.ts';
+import type { createWorkspaceContextProvider, WorkspaceContext } from './context.ts';
 import type { HandlerResult } from './dispatcher.ts';
 import type { createOperationRepository, Operation } from './operations.ts';
 import { registerSetupHandlers } from './setup-handlers.ts';
@@ -19,6 +20,7 @@ export function registerConfigurationRuntime(options: {
   backend: AdminBackend;
   tenantSlack: ReturnType<typeof createTenantSlackClients>;
   operations: ReturnType<typeof createOperationRepository>;
+  adminPanels?: (context: WorkspaceContext) => Promise<Block[]>;
 }) {
   const { app, contexts, configuration, tenantSlack } = options;
   const drafts = createWizardRepository(options.db);
@@ -57,6 +59,7 @@ export function registerConfigurationRuntime(options: {
             true,
             draft.status === 'saved' ? 'Configuration saved.' : draft.error,
             draft.status === 'editing' ? draft._id : undefined,
+            await options.adminPanels?.(context),
           ),
         });
       } catch {

@@ -124,6 +124,7 @@ const slackValue = z.object({
   selected_channel: text.nullable().optional(),
   selected_user: text.nullable().optional(),
   selected_date: text.nullable().optional(),
+  selected_time: text.nullable().optional(),
   selected_option: z.object({ value: text }).nullable().optional(),
 });
 export function mergeWizardValues(before: Wizard, raw: unknown): Wizard {
@@ -136,6 +137,7 @@ export function mergeWizardValues(before: Wizard, raw: unknown): Wizard {
           v.selected_channel ??
           v.selected_user ??
           v.selected_date ??
+          v.selected_time ??
           v.value ??
           '')
       : undefined;
@@ -164,8 +166,8 @@ export function mergeWizardValues(before: Wizard, raw: unknown): Wizard {
         w.day = d;
       }
       if (t !== undefined) {
-        if (!quarterHours.some((x) => x.value === t) && t !== w.time)
-          throw new Error('Quarter-hour start time required.');
+        if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(t))
+          throw new Error('Choose a valid HH:mm start time.');
         w.time = t;
       }
     }

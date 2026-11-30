@@ -351,6 +351,90 @@ test('local signed HTTP flow confirms setup, private Save/Modify/Cancel and real
     await s.command('UADMIN', 'CAO');
     await eventually(() => !!modal() && modal()?.id !== expiring.id);
     assert.match(JSON.stringify(modal()), /Workout date/);
+    // With processBeforeResponse enabled, submission acks are applied after the listener
+    // returns. Queue + clear must win; workers publish outcomes to Home, never a modal
+    // that a delayed loading acknowledgement can overwrite.
+    const latestView = (callback: string) =>
+      [...s.views.values()].findLast((v) => v.callback_id === callback);
+    await s.payload('block_actions', 'UADMIN', {
+      actions: [{ type: 'button', action_id: 'yeti_admins_open' }],
+    });
+    await eventually(() => !!latestView('yeti_admins_save'));
+    const adminModal = latestView('yeti_admins_save');
+    assert.ok(adminModal);
+    const adminSave = await s.payload('view_submission', 'UADMIN', {
+      view: {
+        ...adminModal,
+        state: { values: { admins: { value: { selected_users: ['UADMIN'] } } } },
+      },
+    });
+    assert.deepEqual(await adminSave.json(), { response_action: 'clear' });
+    await eventually(
+      async () => (await db.collection('adminSettingsAudit').countDocuments({})) === 1,
+    );
+    assert.deepEqual((await db.collection('regions').findOne({ teamId: 'TLOCAL' }))?.adminUserIds, [
+      'UADMIN',
+    ]);
+    await eventually(() =>
+      [...s.views.values()].some(
+        (v) => v.type === 'home' && /admin.*saved/i.test(JSON.stringify(v)),
+      ),
+    );
+
+    const configuredSeason = await db.collection('seasons').findOne({ teamId: 'TLOCAL' });
+    assert.ok(configuredSeason);
+    for (const locked of [true, false]) {
+      const oldId = latestView('yeti_season_confirm')?.id;
+      await s.payload('block_actions', 'UADMIN', {
+        actions: [
+          {
+            type: 'external_select',
+            action_id: 'yeti_season_preview',
+            selected_option: { value: configuredSeason.seasonId },
+          },
+        ],
+      });
+      await eventually(
+        () =>
+          !!latestView('yeti_season_confirm') && latestView('yeti_season_confirm')?.id !== oldId,
+      );
+      const preview = latestView('yeti_season_confirm');
+      assert.ok(preview);
+      const response = await s.payload('view_submission', 'UADMIN', {
+        view: { ...preview, state: { values: { reason: field('Isolated HTTP lifecycle check') } } },
+      });
+      assert.deepEqual(await response.json(), { response_action: 'clear' });
+      await eventually(
+        async () =>
+          (await db.collection('seasons').findOne({ seasonId: configuredSeason.seasonId }))
+            ?.locked === locked,
+      );
+    }
+
+    const oldScoringPolicy = configuration.scoringPolicyId;
+    await s.payload('block_actions', 'UADMIN', {
+      actions: [{ type: 'button', action_id: 'yeti_scoring_open' }],
+    });
+    await eventually(() => !!latestView('yeti_scoring_propose'));
+    const scoringForm = latestView('yeti_scoring_propose');
+    assert.ok(scoringForm);
+    const proposed = await s.payload('view_submission', 'UADMIN', {
+      view: { ...scoringForm, state: { values: { bands0: field('-40, 120, 2') } } },
+    });
+    assert.deepEqual(await proposed.json(), { response_action: 'clear' });
+    await eventually(
+      async () =>
+        (await db.collection('scoringPreviews').countDocuments({ teamId: 'TLOCAL' })) === 1,
+    );
+    assert.equal(
+      (await db.collection('regionConfigurations').findOne({ teamId: 'TLOCAL' }))?.scoringPolicyId,
+      oldScoringPolicy,
+    );
+    assert.equal(
+      (await db.collection('entries').findOne({ entryId: saved.entryId }))?.pointsPerPax,
+      5,
+    );
+    assert.equal(s.messages.size, 1);
     assert.ok(s.methods.every((method) => !method.startsWith('f3.')));
   } finally {
     await s.close();

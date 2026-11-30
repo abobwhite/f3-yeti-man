@@ -1,4 +1,5 @@
 import type { App, BlockAction } from '@slack/bolt';
+import type { Block } from '@slack/types';
 import { z } from 'zod';
 import { plainText, sectionBlock } from '../../shared/slack-blocks.ts';
 import type { createConfigurationProvider } from './configuration.ts';
@@ -33,6 +34,7 @@ export function registerSetupHandlers(options: {
   contexts: ReturnType<typeof createWorkspaceContextProvider>;
   configuration: ReturnType<typeof createConfigurationProvider>;
   wizard: WizardService;
+  adminPanels?: (context: WorkspaceContext) => Promise<Block[]>;
 }) {
   const { app, contexts, configuration, wizard } = options;
   const resolve = (teamId: string, actorUserId: string) =>
@@ -88,6 +90,7 @@ export function registerSetupHandlers(options: {
         isAdmin,
         notice,
         last?.status === 'editing' ? last._id : undefined,
+        isAdmin ? await options.adminPanels?.(context) : undefined,
       ),
     });
   });
