@@ -15,6 +15,14 @@ Tested locally with Node.js 26.13.1, npm 12.2.3, Slack CLI 4.14.0, TypeScript 7.
 
 An isolated Slack installation and a reachable HTTPS endpoint are required for an end-to-end Slack smoke test. The placeholder manifest URLs are intentionally not a deployable endpoint.
 
+## Admin configuration
+
+The app Home tab opens a guided Region → AOs → Seasons → Scoring → Integrations → Review wizard. Region name uses a practical example, and the timezone picker defaults to Central Time (Chicago). AOs use channel pickers and individual weekday/quarter-hour workout controls. Seasons use labels and date pickers; scoring uses editable three-column ranges with add/remove controls. Automatic Backblast replies use an On/Off button, with a user picker for the F3 Nation app account when enabled.
+
+Back and Next retain private draft changes. Cancel leaves saved settings unchanged. Confirm queues a durable save and closes the modal; App Home shows the outcome and offers Continue draft after a validation failure. Regional settings and all season changes commit together. Admins can reopen configuration after setup. Unused unlocked seasons can be removed; seasons with entries or locks are protected. Removed AOs remain inactive in recorded history and can be restored. Admins may choose any local public channel for an AO; no naming prefix is required. The app must belong to every supported channel. If invitations are missing, setup names the affected channels and keeps the draft for retry after the app is invited.
+
+Once any entries exist, scoring and timezone are read-only, and existing AO channel mappings cannot be relocated through this wizard. Names, schedules and other eligible settings remain editable. Reviewed scoring recalculation remains a planned follow-up. See the [configuration wizard verification guide](docs/verification/admin-wizard.md) for controls, safeguards and tests.
+
 ## Workspace OAuth and token keys
 
 Configure Slack OAuth v2 with an allowed redirect URL of `https://<your-host>/slack/oauth_redirect`, then open `https://<your-host>/slack/install` to install into each workspace. The Express receiver verifies OAuth state, and MongoDB consumes it once within ten minutes. The app accepts individual workspace installs only, checks the Slack app ID and required bot scopes, and stores each workspace's bot token encrypted under its team ID. Reinstall replaces installation credentials while leaving other tenant records intact. `app_uninstalled` and bot `tokens_revoked` events deactivate the matching installation and remove its stored token; retain competition history separately.

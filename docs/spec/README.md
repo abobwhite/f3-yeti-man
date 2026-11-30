@@ -111,7 +111,7 @@ Admins review these seeded defaults before activation and may replace them with 
 ## V1 acceptance walkthrough
 
 1. Install into two isolated workspaces. Before setup, verify `/yeti log`, reports and help return missing-settings errors while `/yeti configure` works. Admins then confirm different regions, AO schedules, dates and scoring. The examples below use the default dates/table.
-2. Receive a trusted Backblast in a configured `ao-` channel. Post one thread form with known AO, date, matching Preblast time or schedule fallback, blank temperature and editable Backblast PAX.
+2. Receive a trusted Backblast in a configured public AO channel. Post one thread form with known AO, date, matching Preblast time or schedule fallback, blank temperature and editable Backblast PAX.
 3. Save an entry for a 20°F workout with two attendees. Each earns 2 points, the AO earns 4, and each PAX gains one qualifying day.
 4. Save an entry for another 20°F workout that day at a different AO for one attendee. He now has 4 points and one qualifying day.
 5. Modify either a manual or Backblast-linked entry in a private editor while the public summary stays visible. Save replaces its totals; Cancel changes no saved/public state. Manual initial capture stays private and posts its saved summary only in the selected AO channel.
