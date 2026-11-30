@@ -50,3 +50,10 @@ export const textInputBlock = (
   },
   ...(optional ? { optional: true } : {}),
 });
+
+/** Long plain-text notices retain every channel while staying within Slack section limits. */
+export const plainTextSections = (message: string) =>
+  Array.from({ length: Math.ceil(message.length / 2500) }, (_, i) => ({
+    type: 'section' as const,
+    text: plainText(message.slice(i * 2500, (i + 1) * 2500)),
+  }));

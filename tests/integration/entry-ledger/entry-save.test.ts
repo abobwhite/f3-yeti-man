@@ -189,7 +189,8 @@ test('atomic saves converge, bind retries and preserve authoritative history on 
     }
     assert.equal(results[0].entryId, results[1].entryId);
     assert.equal(results.filter((r) => r.outcome === 'saved').length, 1);
-    const saved = results.find((r) => r.outcome === 'saved')!;
+    const saved = results.find((r) => r.outcome === 'saved');
+    assert.ok(saved);
     const entry = await p.getEntry(c, saved.entryId);
     assert.equal(entry.version, 1);
     assert.equal(entry.pointsPerPax, 2);

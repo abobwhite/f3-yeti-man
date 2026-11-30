@@ -27,6 +27,7 @@ const env = () => ({
   SLACK_SMOKE_BASE_URL: 'https://yeti-test.example.net',
   SLACK_SMOKE_DATE: '2026-11-28',
   SLACK_SMOKE_TIME: '05:30',
+  SLACK_SMOKE_TIMEZONE: 'UTC',
 });
 const now = new Date('2026-11-29T12:00:00Z');
 const config = () => smokeConfig(['--workspace', 'sandbox'], env(), now);
@@ -303,5 +304,57 @@ test('negative-case snapshots detect off-slot and block-only public output in ei
       'BBOT',
     ),
     snapshot,
+  );
+});
+
+test('live smoke reads configured regional timezones and rejects mismatched summary timezones', () => {
+  const c = smokeConfig(
+    ['--workspace', 'sandbox'],
+    { ...env(), SLACK_SMOKE_TIMEZONE: 'America/Chicago' },
+    now,
+  );
+  assert.equal(c.timezone, 'America/Chicago');
+  const defaults = env();
+  delete defaults.SLACK_SMOKE_TIMEZONE;
+  assert.equal(smokeConfig(['--workspace', 'sandbox'], defaults, now).timezone, 'America/Chicago');
+  const text = `Yeti Man entry\nSmoke AO · ${c.date} · ${c.time} America/Chicago\nActual starting temperature: 20°F · 2 points per PAX\nAttendance: <@UALPHA>\nSubmitted by <@UALPHA> · now\nLast modified by <@UBETA> · now\nEntry ID: ${crypto.randomUUID()} · command`;
+  const message = { app_id: 'ATEST', bot_id: 'BBOT', text, ts: '100.100' };
+  assert.equal(summaries([message], c, 'BBOT').length, 1);
+  const unrelated = {
+    ...message,
+    text: text.replace(c.date, '2025-01-01').replace('America/Chicago', 'UTC'),
+    ts: '90.90',
+  };
+  assert.equal(summaries([unrelated, message], c, 'BBOT').length, 1);
+  assert.equal(summaries([unrelated], c, 'BBOT').length, 0);
+  assert.throws(
+    () => summaries([{ ...message, text: text.replace('America/Chicago', 'UTC') }], c, 'BBOT'),
+    /SUMMARY_TIMEZONE/,
+  );
+  assert.throws(
+    () =>
+      smokeConfig(
+        ['--workspace', 'sandbox'],
+        { ...env(), SLACK_SMOKE_TIMEZONE: 'Not/A_Zone' },
+        now,
+      ),
+    /SMOKE_TIMEZONE/,
+  );
+  assert.equal(
+    smokeConfig(
+      ['--workspace', 'sandbox'],
+      { ...env(), SLACK_SMOKE_TIMEZONE: 'America/Chicago', SLACK_SMOKE_DATE: '2026-11-27' },
+      new Date('2026-11-29T01:00:00Z'),
+    ).timezone,
+    'America/Chicago',
+  );
+  assert.throws(
+    () =>
+      smokeConfig(
+        ['--workspace', 'sandbox'],
+        { ...env(), SLACK_SMOKE_TIMEZONE: 'America/Chicago', SLACK_SMOKE_DATE: '2026-11-28' },
+        new Date('2026-11-29T01:00:00Z'),
+      ),
+    /SMOKE_PAST/,
   );
 });

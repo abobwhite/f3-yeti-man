@@ -72,6 +72,7 @@ export function smokeConfig(args, env, now = new Date()) {
       SLACK_SMOKE_BASE_URL: z.string(),
       SLACK_SMOKE_DATE: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
       SLACK_SMOKE_TIME: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/),
+      SLACK_SMOKE_TIMEZONE: z.string().default('America/Chicago'),
     }),
     env,
     'SMOKE_CONFIGURATION_REQUIRED: see docs/verification/manual-entry.md',
@@ -81,12 +82,23 @@ export function smokeConfig(args, env, now = new Date()) {
       raw.SLACK_SMOKE_ACTOR_A !== raw.SLACK_SMOKE_ACTOR_B,
     'SMOKE_DISTINCT_CHANNELS_AND_ACTORS_REQUIRED',
   );
+  let regionalToday;
+  try {
+    regionalToday = new Intl.DateTimeFormat('en-CA', {
+      timeZone: raw.SLACK_SMOKE_TIMEZONE,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(now);
+  } catch {
+    throw new SmokeFailure('SMOKE_TIMEZONE_INVALID');
+  }
   const date = new Date(`${raw.SLACK_SMOKE_DATE}T00:00:00Z`);
   requireSmoke(
     Number.isFinite(date.getTime()) &&
       date.toISOString().slice(0, 10) === raw.SLACK_SMOKE_DATE &&
-      raw.SLACK_SMOKE_DATE < now.toISOString().slice(0, 10),
-    'SMOKE_PAST_UTC_DATE_REQUIRED',
+      raw.SLACK_SMOKE_DATE < regionalToday,
+    'SMOKE_PAST_REGION_DATE_REQUIRED',
   );
   const [hour, minute] = raw.SLACK_SMOKE_TIME.split(':').map(Number);
   const next = (hour * 60 + minute + 1) % 1440;
@@ -102,6 +114,7 @@ export function smokeConfig(args, env, now = new Date()) {
     baseUrl: origin(raw.SLACK_SMOKE_BASE_URL),
     date: raw.SLACK_SMOKE_DATE,
     time: raw.SLACK_SMOKE_TIME,
+    timezone: raw.SLACK_SMOKE_TIMEZONE,
     secondaryTime: `${String(Math.floor(next / 60)).padStart(2, '0')}:${String(next % 60).padStart(2, '0')}`,
   };
 }
@@ -264,40 +277,41 @@ export function summaries(messages, config, botId) {
         message.bot_id === botId &&
         message.text?.startsWith('Yeti Man entry'),
     )
-    .map((message) => {
+    .flatMap((message) => {
       const text = message.text;
-      const reference = /· (\d{4}-\d{2}-\d{2}) · (\d{2}:\d{2}) UTC/.exec(text);
+      const reference = /· (\d{4}-\d{2}-\d{2}) · (\d{2}:\d{2}) ([^\n]+)/.exec(text);
+      requireSmoke(reference, 'SUMMARY_SHAPE');
+      if (
+        reference[1] !== config.date ||
+        ![config.time, config.secondaryTime].includes(reference[2])
+      )
+        return [];
       const score = /Actual starting temperature: (-?\d+)°F · (\d+) points per PAX/.exec(text);
       const id = /Entry ID: ([0-9a-f-]{36})/.exec(text)?.[1];
       const createdBy = /Submitted by <@([A-Z0-9]+)>/.exec(text)?.[1];
       const updatedBy = /Last modified by <@([A-Z0-9]+)>/.exec(text)?.[1];
       const attendance = /Attendance: ([^\n]+)/.exec(text)?.[1];
       requireSmoke(
-        reference &&
-          score &&
-          z.uuid().safeParse(id).success &&
-          createdBy &&
-          updatedBy &&
-          attendance,
+        score && z.uuid().safeParse(id).success && createdBy && updatedBy && attendance,
         'SUMMARY_SHAPE',
       );
-      return {
-        entryId: id,
-        date: reference[1],
-        time: reference[2],
-        temperature: Number(score[1]),
-        points: Number(score[2]),
-        createdBy,
-        updatedBy,
-        pax: [...attendance.matchAll(/<@([A-Z0-9]+)>/g)].map((match) => match[1]),
-        text,
-        ts: message.ts,
-      };
-    })
-    .filter(
-      (entry) =>
-        entry.date === config.date && [config.time, config.secondaryTime].includes(entry.time),
-    );
+      requireSmoke(reference[3] === config.timezone, 'SUMMARY_TIMEZONE');
+      return [
+        {
+          entryId: id,
+          date: reference[1],
+          time: reference[2],
+          timezone: reference[3],
+          temperature: Number(score[1]),
+          points: Number(score[2]),
+          createdBy,
+          updatedBy,
+          pax: [...attendance.matchAll(/<@([A-Z0-9]+)>/g)].map((match) => match[1]),
+          text,
+          ts: message.ts,
+        },
+      ];
+    });
 }
 export function verifySummary(entries, expected) {
   const matches = entries.filter((entry) => entry.time === expected.time);

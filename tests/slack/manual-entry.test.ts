@@ -80,13 +80,13 @@ scenario('preflight', async () => {
 });
 scenario('setup', async () => {
   await confirm(
-    `As actor A (designated admin), use the app Home Configure setup flow. Confirm a dedicated test region in UTC, default scoring bands, automatic replies OFF, only the AO channel configured, and a season covering ${config.date} through tomorrow. Set every weekday's unique AO time to 05:30. Confirm Home reports setup complete. As actor B, verify /yeti configure gives admin-only guidance.`,
+    `As actor A (designated admin), use the app Home Configure setup flow. Confirm the dedicated test region in ${config.timezone}, default scoring bands, automatic replies OFF, the selected AO channel configured (other existing AOs may remain), and a season covering ${config.date} through tomorrow. Set every weekday's unique AO time to 05:30. Confirm Home reports setup complete. As actor B, verify /yeti configure gives admin-only guidance.`,
   );
 });
 scenario('ao_cancel', async () => {
   const before = await snapshot();
   await confirm(
-    'As actor A in the AO channel, run /yeti log. Verify a private modal, fixed AO, today in UTC and the 05:30 schedule default. Fill synthetic values, then Cancel. Verify no public form or summary appears.',
+    `As actor A in the AO channel, run /yeti log. Verify a private modal, fixed AO, today in ${config.timezone} and the 05:30 schedule default. Fill synthetic values, then Cancel. Verify no public form or summary appears.`,
   );
   requireSmoke((await snapshot()) === before, 'CANCEL_CHANGED_PUBLIC_STATE');
 });

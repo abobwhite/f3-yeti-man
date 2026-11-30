@@ -5,6 +5,7 @@ import { createManualCapture } from './modules/entry-capture/manual-command.ts';
 import { registerManualCapture } from './modules/entry-capture/manual-runtime.ts';
 import { provisionMessageViewIndexes } from './modules/entry-capture/message-views.ts';
 import { createSummaryRuntime } from './modules/entry-capture/summary-runtime.ts';
+import { createAdminConfiguration } from './modules/entry-ledger/admin-configuration.ts';
 import { createEntryProvider } from './modules/entry-ledger/entries.ts';
 import { provisionEntryIndexes } from './modules/entry-ledger/indexes.ts';
 import { provisionSeasonIndexes } from './modules/entry-ledger/season-repository.ts';
@@ -17,6 +18,7 @@ import {
   createConfigurationProvider,
   provisionConfigurationIndexes,
 } from './modules/workspace-foundation/configuration.ts';
+import { registerConfigurationRuntime } from './modules/workspace-foundation/configuration-runtime.ts';
 import { createWorkspaceContextProvider } from './modules/workspace-foundation/context.ts';
 import {
   connectDatabase,
@@ -43,7 +45,6 @@ import {
   createOperationRepository,
   provisionOperationIndexes,
 } from './modules/workspace-foundation/operations.ts';
-import { registerSetupHandlers } from './modules/workspace-foundation/setup-handlers.ts';
 import { createTenantSlackClients } from './modules/workspace-foundation/tenant-slack.ts';
 import { createTokenCipher } from './modules/workspace-foundation/token-crypto.ts';
 import { readRuntimeConfig } from './shared/runtime-config.ts';
@@ -171,7 +172,16 @@ process.once('SIGTERM', () => {
   void stopApp().catch((error: unknown) => app.logger.error('Failed to stop the app.', error));
 });
 
-registerSetupHandlers({ app, appId, contexts: workspaceContexts, configuration, seasons });
+operationHandlers['configuration-save'] = registerConfigurationRuntime({
+  app,
+  appId,
+  db: database.db,
+  contexts: workspaceContexts,
+  configuration,
+  backend: createAdminConfiguration(database.db, workspaceContexts, configuration, seasons),
+  tenantSlack,
+  operations,
+});
 registerInstallationHandlers(app, database.db, appId);
 
 try {

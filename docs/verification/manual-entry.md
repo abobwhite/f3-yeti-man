@@ -2,11 +2,11 @@
 
 ## Scope and current result
 
-Baseline: PR #80 merged as `046834f`. This checkpoint verifies manual capture and private corrections. It does not enable priority-2 features, production setup bypasses, or a production rollout.
+Baseline: admin wizard PR #84 merged as `2b7e110`, incorporating the manual-entry changes through PR #80. This checkpoint verifies manual capture and private corrections. It does not enable priority-2 features, production setup bypasses, or a production rollout.
 
-The local HTTP smoke runs the actual app composition, signed ingress, OAuth installation, admin setup handler, durable Save worker, ledger transactions and summary outbox against a real isolated MongoDB replica set. Only the Slack Web API is a loopback fixture. `npm run test:local` starts and stops this local app automatically; no Slack credentials, deployment or public tunnel are needed. This proves the local application path, not rendering in Slack's desktop/mobile clients.
+The local HTTP smoke runs the actual app composition, signed ingress, OAuth installation, the six-step setup wizard and its final durable confirmation/Home receipt, durable Save worker, ledger transactions and summary outbox against a real isolated MongoDB replica set. Only the Slack Web API is a loopback fixture. `npm run test:local` starts and stops this local app automatically; no Slack credentials, deployment or public tunnel are needed. This proves the local application path, not rendering in Slack's desktop/mobile clients.
 
-Live Slack evidence is **blocked / not yet run**: no sandbox app or reachable endpoint has been configured. The earlier sandbox authorization covered private open/Cancel, not synthetic public Save/Modify summaries. The harness must not turn a missing prerequisite, partial run or operator omission into a passing result. A local mock run is not a replacement for the live acceptance gate; #16 stays open until that gate is reviewed.
+Live Slack verification has resumed after the admin wizard merged. The sandbox app, local endpoint, ngrok tunnel and OAuth installation are configured. The user authorized synthetic Save/Modify summaries in the sandbox AO channel (formerly #general, now #ao-general) and a non-AO origin in #watercooler. Only one usable human login is currently available; second-actor attribution/concurrency remains an external prerequisite. Single-actor observations are partial evidence and cannot produce a passing complete milestone. The harness must not turn a missing prerequisite, partial run or operator omission into a passing result. A local mock run is not a replacement for the live acceptance gate; #16 stays open until that gate is reviewed.
 
 Early managed hosting and checked-main delivery are tracked in [#81](https://github.com/abobwhite/f3-yeti-man/issues/81), reusing the necessary slices of #47–#49. A tunnel to the local app can supply the live endpoint before managed hosting exists.
 
@@ -80,11 +80,12 @@ SLACK_SMOKE_ACTOR_B=
 SLACK_SMOKE_BASE_URL=
 SLACK_SMOKE_DATE=
 SLACK_SMOKE_TIME=
+SLACK_SMOKE_TIMEZONE=America/Chicago
 ```
 
 The two acknowledgments mean the operator has confirmed both isolation and authorization for synthetic Save/Modify summaries. Do not set them based only on permission to open/Cancel private forms. The harness cannot infer sandbox safety from a domain name; it requires that explicit operator confirmation, then verifies the token's exact workspace URL/team, bot/app identity, both actors and both public local channels. The reader uses only `auth.test`, `bots.info`, `users.info`, `conversations.info` and `conversations.history` with the manifest's existing scopes. It cannot post, delete, invite or alter Slack configuration.
 
-Use the installed **bot** token privately for readback; this does not change the app's per-workspace OAuth token handling. `SLACK_SMOKE_WORKSPACE_URL` is the exact individual workspace URL returned by Slack authentication. `SLACK_SMOKE_BASE_URL` is the public HTTPS app origin. Use a real past UTC date and a previously unused time for this isolated test region. The second capture uses the next minute; do not reuse existing entry references. The configured test season must include that date and tomorrow so future-start validation is tested independently of season membership. Use the default scoring bands, UTC, replies OFF and one AO with a unique 05:30 default on every weekday.
+Use the installed **bot** token privately for readback; this does not change the app's per-workspace OAuth token handling. `SLACK_SMOKE_WORKSPACE_URL` is the exact individual workspace URL returned by Slack authentication. `SLACK_SMOKE_BASE_URL` is the public HTTPS app origin. Use a real past date in the selected regional timezone and a previously unused time for this isolated test region. The second capture uses the next minute; do not reuse existing entry references. The configured test season must include that date and tomorrow so future-start validation is tested independently of season membership. Use the default scoring bands, the configured timezone (America/Chicago by default), replies OFF and the selected AO with a unique 05:30 default on every weekday. Other existing AOs may remain. The parser verifies the exact timezone in saved summaries; dates must precede today in that timezone.
 
 ```sh
 npm run test:slack -- --workspace sandbox
@@ -98,4 +99,4 @@ The CLI prints a private temporary JSON evidence path. Evidence contains only ru
 
 ## Remaining milestone gate
 
-A passing local or CI run does not close the live gate. Record the actual opted-in Slack result once a tunnel or #81 supplies an endpoint and the sandbox installation/write authorization is available. Review #16 before selecting priority-2 work; do not weaken setup, tenant, version, scoring or lock rules to obtain a passing milestone.
+A passing local or CI run does not close the live gate. Record the actual opted-in Slack result once all required human UI cases can be performed. The endpoint, sandbox installation and write authorization are now available; a second usable human login remains required for a full run. Keep partial observations explicitly incomplete; do not use a fake template user ID as evidence that a second person logged in. Review #16 before selecting priority-2 work; do not weaken setup, tenant, version, scoring or lock rules to obtain a passing milestone.

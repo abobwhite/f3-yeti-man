@@ -26,38 +26,111 @@ test('local signed HTTP flow confirms setup, private Save/Modify/Cancel and real
     await eventually(() =>
       [...s.views.values()].some((view) => view.callback_id === 'yeti_setup_submit'),
     );
-    const setup = [...s.views.values()].find((view) => view.callback_id === 'yeti_setup_submit');
+    let setup = [...s.views.values()].find((view) => view.callback_id === 'yeti_setup_submit');
     assert.ok(setup);
-    const configured = await s.payload('view_submission', 'UADMIN', {
-      view: {
-        ...setup,
-        state: {
-          values: {
-            region: field('Synthetic C1 region'),
-            timezone: field('UTC'),
-            aos: field(
-              'Smoke AO | CAO | mon=05:30;tue=05:30;wed=05:30;thu=05:30;fri=05:30;sat=05:30;sun=05:30',
-            ),
-            season: field(`smoke | Smoke | ${yesterday} | ${tomorrow}`),
-            bands: field('-40:0:5\n1:10:4\n11:18:3\n19:25:2\n26:32:1\n33:120:0'),
-            replies: field('OFF'),
-            source: field(''),
-          },
-        },
-      },
+    const setupViewId = String(setup.id);
+    const setupDraftId = JSON.parse(String(setup.private_metadata)).id;
+    const elements = () =>
+      setup?.blocks as { block_id?: string; elements?: { action_id?: string; value?: string }[] }[];
+    async function submitSetup(values: Record<string, unknown> = {}) {
+      assert.ok(setup);
+      const response = await s.payload('view_submission', 'UADMIN', {
+        view: { ...setup, state: { values } },
+      });
+      assert.equal(response.status, 200);
+      const ack = await response.json();
+      if (ack.response_action === 'update')
+        setup = { ...ack.view, id: setupViewId, hash: setup.hash };
+      return ack;
+    }
+    async function setupAction(
+      action: string,
+      value?: string,
+      values: Record<string, unknown> = {},
+    ) {
+      assert.ok(setup);
+      const version = JSON.parse(String(setup.private_metadata)).version;
+      const response = await s.payload('block_actions', 'UADMIN', {
+        view: { ...setup, state: { values } },
+        actions: [{ type: 'button', action_id: `wizard_${action}`, ...(value ? { value } : {}) }],
+      });
+      assert.equal(response.status, 200);
+      await eventually(() => {
+        const latest = s.views.get(setupViewId);
+        return (
+          latest?.callback_id === 'yeti_setup_submit' &&
+          JSON.parse(String(latest.private_metadata)).version > version
+        );
+      });
+      setup = s.views.get(setupViewId);
+      assert.ok(setup);
+    }
+    await submitSetup({
+      region_name: field('Synthetic C1 region'),
+      timezone: { value: { selected_option: { value: 'America/Chicago' } } },
     });
-    assert.equal(configured.status, 200);
-    assert.equal(await configured.text(), '');
-    await eventually(async () => (await db.collection('seasons').countDocuments({})) === 1);
-    assert.equal(
-      (await db.collection('regionConfigurations').findOne({ teamId: 'TLOCAL' }))?.confirmedBy,
-      'UADMIN',
+    await setupAction('add_ao');
+    let workoutValues: Record<string, unknown> = {
+      ao_name: field('Smoke AO'),
+      ao_channel: { value: { selected_channel: 'CAO' } },
+    };
+    for (const day of ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun']) {
+      await setupAction('add_workout', undefined, workoutValues);
+      const workout = elements().findLast((block) =>
+        block.block_id?.startsWith('workout:'),
+      )?.block_id;
+      assert.ok(workout);
+      workoutValues = {
+        [workout]: {
+          wizard_field_day: { selected_option: { value: day } },
+          wizard_field_time: { selected_option: { value: '05:30' } },
+        },
+      };
+    }
+    await submitSetup(workoutValues); // AO editor -> AO list.
+    await submitSetup(); // AO list -> seasons.
+    const seasonId = elements()
+      .flatMap((block) => block.elements ?? [])
+      .find((e) => e.action_id === 'wizard_edit_season')?.value;
+    assert.ok(seasonId);
+    await setupAction('edit_season', seasonId);
+    await submitSetup({
+      season_label: field('Smoke'),
+      season_start: { value: { selected_date: yesterday } },
+      season_end: { value: { selected_date: tomorrow } },
+    });
+    await submitSetup(); // Seasons -> scoring.
+    assert.match(JSON.stringify(setup), /number_input/);
+    await submitSetup(); // Scoring -> integrations.
+    await setupAction('toggle_replies');
+    assert.match(JSON.stringify(setup), /Turn On/); // Replies are now Off.
+    await submitSetup(); // Integrations -> Review.
+    assert.match(JSON.stringify(setup), /Confirm configuration/);
+    assert.equal(await db.collection('regionConfigurations').countDocuments({}), 0);
+    assert.equal(await db.collection('seasons').countDocuments({}), 0);
+    assert.equal(await db.collection('entries').countDocuments({}), 0);
+    assert.deepEqual(await submitSetup(), { response_action: 'clear' });
+    await eventually(
+      async () =>
+        (await db.collection('configurationDrafts').findOne({ _id: setupDraftId }))?.status ===
+        'saved',
+    );
+    assert.equal(await db.collection('seasons').countDocuments({}), 1);
+    const configuration = await db.collection('regionConfigurations').findOne({ teamId: 'TLOCAL' });
+    assert.equal(configuration?.confirmedBy, 'UADMIN');
+    assert.equal(configuration?.timezone, 'America/Chicago');
+    assert.equal(await db.collection('configurationRevisions').countDocuments({}), 1);
+    await eventually(() =>
+      [...s.views.values()].some(
+        (view) => view.type === 'home' && JSON.stringify(view).includes('Configuration saved.'),
+      ),
     );
     await s.command('UADMIN', 'CAO');
     await eventually(() => !!modal());
     const initial = modal();
     assert.ok(initial);
     assert.match(JSON.stringify(initial), /AO: Smoke AO/);
+    assert.match(JSON.stringify(initial), /"initial_time":"05:30"/);
     assert.equal(s.messages.size, 0);
     await s.payload('view_closed', 'UADMIN', { view: initial });
     const initialId = JSON.parse(String(initial.private_metadata)).id;

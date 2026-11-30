@@ -2,6 +2,7 @@ import type { ClientSession } from 'mongodb';
 import type { WorkspaceContext } from './context.ts';
 
 export interface SetupStatus {
+  warnings?: string[];
   ready: boolean;
   missingSettings: string[];
   configurationRevision?: number;
