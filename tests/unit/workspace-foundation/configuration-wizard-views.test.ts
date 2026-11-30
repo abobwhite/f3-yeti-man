@@ -144,3 +144,52 @@ test('scoring add appends a required inline row, preserves proposals and navigat
   d.content.bands = [];
   assert.match(JSON.stringify(wizardView(d)), /wizard_add_band/);
 });
+
+test('list add buttons follow the items on their own row and every remove button uses danger styling', () => {
+  let d = initial();
+  d = { ...d, ...applyWizardAction({ ...d, route: { step: 'aos', page: 0 } }, 'add_ao') };
+  d = { ...d, ...applyWizardAction(d, 'add_workout') };
+  const aoId = d.content.aos[0].id;
+  for (const [route, addId, removeId, addLabel] of [
+    [{ step: 'aos', page: 0 }, 'wizard_add_ao', 'wizard_remove_ao', 'Add AO'],
+    [
+      { step: 'ao-editor', page: 0, id: aoId },
+      'wizard_add_workout',
+      'wizard_remove_workout',
+      'Add workout',
+    ],
+    [{ step: 'seasons', page: 0 }, 'wizard_add_season', 'wizard_remove_season', 'Add season'],
+    [{ step: 'scoring', page: 0 }, 'wizard_add_band', 'wizard_remove_band', 'Add Range'],
+  ] as const) {
+    const blocks = wizardView({ ...d, route }).blocks;
+    const addIndex = blocks.findIndex(
+      (b) =>
+        b.type === 'actions' && b.elements.some((e) => 'action_id' in e && e.action_id === addId),
+    );
+    assert.ok(addIndex >= 0, addId);
+    const addBlock = blocks[addIndex];
+    assert.equal(addBlock.type, 'actions');
+    if (addBlock.type !== 'actions') throw new Error('Expected add action');
+    assert.equal(addBlock.elements.length, 1);
+    assert.equal(JSON.stringify(addBlock.elements[0]).includes(addLabel), true);
+    const removes = blocks.flatMap((b, i) =>
+      b.type === 'actions'
+        ? b.elements
+            .filter((e) => 'action_id' in e && e.action_id === removeId)
+            .map((e) => ({ e, i }))
+        : [],
+    );
+    assert.ok(removes.length > 0, removeId);
+    for (const { e, i } of removes) {
+      assert.ok(i < addIndex, `${addId} must follow all removals`);
+      assert.ok('style' in e && e.style === 'danger');
+      if (removeId === 'wizard_remove_band')
+        assert.ok('text' in e && e.text.text === 'Remove Range');
+    }
+  }
+  d.route = { step: 'aos', page: 0 };
+  d.content.aos[0].active = false;
+  const inactive = JSON.stringify(wizardView(d));
+  assert.match(inactive, /Restore AO/);
+  assert.equal(inactive.includes('danger'), false);
+});

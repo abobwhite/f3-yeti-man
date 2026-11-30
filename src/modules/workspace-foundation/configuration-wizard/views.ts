@@ -21,6 +21,10 @@ import type { ConfigurationDraft } from './repository.ts';
 
 const btn = (label: string, action: string, value?: string) =>
   button(label, `wizard_${action}`, value);
+const removeBtn = (label: string, action: string, value: string) => ({
+  ...btn(label, action, value),
+  style: 'danger' as const,
+});
 const text = (value: string) => escapeSlackText(value);
 const find = <T extends { id: string }>(items: T[], id: string | undefined): T => {
   const v = items.find((x) => x.id === id);
@@ -91,7 +95,6 @@ export function wizardView(d: ConfigurationDraft): ModalView {
       sectionBlock(
         'Each AO has its own public channel and workout schedule. Removed AOs stay available to recorded history.',
       ),
-      actionBlock(btn('Add AO', 'add_ao')),
     );
     const page = Math.min(r.page, Math.max(0, Math.ceil(c.aos.length / pageSize) - 1));
     for (const a of c.aos.slice(page * pageSize, (page + 1) * pageSize))
@@ -101,10 +104,13 @@ export function wizardView(d: ConfigurationDraft): ModalView {
         ),
         actionBlock(
           btn('Edit AO', 'edit_ao', a.id),
-          a.active ? btn('Remove AO', 'remove_ao', a.id) : btn('Restore AO', 'restore_ao', a.id),
+          a.active
+            ? removeBtn('Remove AO', 'remove_ao', a.id)
+            : btn('Restore AO', 'restore_ao', a.id),
         ),
       );
     paging(blocks, c.aos.length, page);
+    blocks.push(actionBlock(btn('Add AO', 'add_ao')));
   }
   if (r.step === 'ao-editor') {
     const a = find(c.aos, r.id);
@@ -127,7 +133,6 @@ export function wizardView(d: ConfigurationDraft): ModalView {
       sectionBlock(
         'Choose a public channel beginning with ao- and invite Yeti Man into it. Add a workout for each day and start time.',
       ),
-      actionBlock(btn('Add workout', 'add_workout')),
       sectionBlock('*Day of week* · *Start time*'),
     );
     const page = Math.min(r.page, Math.max(0, Math.ceil(a.workouts.length / pageSize) - 1));
@@ -143,19 +148,19 @@ export function wizardView(d: ConfigurationDraft): ModalView {
             w.day,
           ),
           selectMenu('wizard_field_time', times, w.time),
-          btn('Remove workout', 'remove_workout', w.id),
+          removeBtn('Remove workout', 'remove_workout', w.id),
         ),
         block_id: `workout:${w.id}`,
       });
     }
     paging(blocks, a.workouts.length, page);
+    blocks.push(actionBlock(btn('Add workout', 'add_workout')));
   }
   if (r.step === 'seasons') {
     blocks.push(
       sectionBlock(
         'Seasons cannot overlap. Seasons with recorded entries or a lock cannot be removed.',
       ),
-      actionBlock(btn('Add season', 'add_season')),
     );
     const page = Math.min(r.page, Math.max(0, Math.ceil(c.seasons.length / pageSize) - 1));
     for (const season of c.seasons.slice(page * pageSize, (page + 1) * pageSize))
@@ -165,10 +170,11 @@ export function wizardView(d: ConfigurationDraft): ModalView {
         ),
         actionBlock(
           btn('Edit season', 'edit_season', season.id),
-          ...(!season.locked ? [btn('Remove season', 'remove_season', season.id)] : []),
+          ...(!season.locked ? [removeBtn('Remove season', 'remove_season', season.id)] : []),
         ),
       );
     paging(blocks, c.seasons.length, page);
+    blocks.push(actionBlock(btn('Add season', 'add_season')));
   }
   if (r.step === 'season-editor') {
     const s = find(c.seasons, r.id);
@@ -204,14 +210,13 @@ export function wizardView(d: ConfigurationDraft): ModalView {
       `${b.minF || '…'} to ${b.maxF || '…'}°F · ${b.points || '…'} points`;
     if (d.scoringReadOnly) blocks.push(sectionBlock(bands.map(rangeText).join('\n')));
     else {
-      const add = { ...btn('+', 'add_band'), accessibility_label: 'Add scoring range' };
-      for (const [i, b] of bands.entries()) {
+      for (const b of bands) {
         const fallback = {
           ...sectionBlock(rangeText(b)),
           accessory: btn('Edit range', 'edit_band', b.id),
         };
         const remove = {
-          ...btn('×', 'remove_band', b.id),
+          ...removeBtn('Remove Range', 'remove_band', b.id),
           accessibility_label: 'Remove scoring range',
         };
         blocks.push(
@@ -226,12 +231,15 @@ export function wizardView(d: ConfigurationDraft): ModalView {
             ],
             [fallback],
           ),
-          actionBlock(remove, ...(i === bands.length - 1 ? [add] : [])),
+          actionBlock(remove),
         );
       }
-      if (bands.length === 0) blocks.push(actionBlock(add));
     }
     paging(blocks, c.bands.length, page);
+    if (!d.scoringReadOnly)
+      blocks.push(
+        formActions({ ...btn('Add Range', 'add_band'), accessibility_label: 'Add scoring range' }),
+      );
   }
   if (r.step === 'band-editor') {
     const b = find(c.bands, r.id);
