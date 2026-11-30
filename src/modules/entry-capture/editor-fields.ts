@@ -50,7 +50,18 @@ export function editorErrorMessage(code: string, entryId?: string): string {
   if (/LOCKED/.test(code)) return 'The season is locked. Your proposed values have not been saved.';
   if (/eligible local|FORBIDDEN/.test(code))
     return 'Verify the AO, local PAX membership and channel access. No entry was saved.';
-  if (/future|workout|WORKOUT|date|time|offset/i.test(code))
+  if (/future/i.test(code))
+    return 'Workout start cannot be in the future. Choose a date and time at or before now in your region.';
+  if (/workout|WORKOUT|date|time|offset/i.test(code))
     return 'Review the workout date/time and season. If the local time repeats at DST, enter its UTC offset.';
   return 'Review the required fields, whole temperature (-40 to 120°F), and local PAX. No entry was saved.';
+}
+
+export function editorSubmissionErrors(code: string): Record<string, string> {
+  const field = /offset/i.test(code)
+    ? 'offset'
+    : /future|workout|date|time/i.test(code)
+      ? 'date'
+      : 'temperature';
+  return { [field]: editorErrorMessage(code) };
 }

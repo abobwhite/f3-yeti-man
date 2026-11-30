@@ -200,7 +200,7 @@ test('editor uses private modal widgets, fixed text and finite configured option
   assert.match(editorErrorMessage('SEASON_LOCKED'), /locked/);
   assert.match(editorErrorMessage('DRAFT_EXPIRED'), /expired/);
   assert.match(editorErrorMessage('NOT_FOUND_OR_FORBIDDEN'), /membership/);
-  assert.match(editorErrorMessage('future workout'), /date\/time/);
+  assert.match(editorErrorMessage('future workout'), /cannot be in the future/);
   assert.equal('submit' in privateStatusView('Saved'), false);
 });
 

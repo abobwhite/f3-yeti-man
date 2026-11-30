@@ -15,6 +15,7 @@ function setup() {
   let ready = true;
   let admin = true;
   let failure = false;
+  let submissionError = '';
   let pending = false;
   let duplicate = false;
   let archived = false;
@@ -75,6 +76,7 @@ function setup() {
     async submit(_context: unknown, _id: string, _v: number, raw: unknown, viewId: string) {
       assert.deepEqual(raw, f.state(f.values));
       assert.equal(viewId, 'VONE');
+      if (submissionError) throw new Error(submissionError);
       if (failure) throw new Error('DRAFT_EXPIRED');
       calls.push('submit');
     },
@@ -199,6 +201,9 @@ function setup() {
     },
     setAdmin(value: boolean) {
       admin = value;
+    },
+    setSubmissionError(value: string) {
+      submissionError = value;
     },
     setFailure(value: boolean) {
       failure = value;
@@ -339,4 +344,37 @@ test('time option requests return quarter hours and precise searches only for a 
   h.expire();
   await h.invoke('options:manual_field', { body });
   assert.deepEqual(h.responses.at(-1), { options: [] });
+});
+
+test('future workout submission returns an actionable inline date error without replacing the form', async () => {
+  const h = setup();
+  h.setSubmissionError('Workout start cannot be in the future.');
+  await h.invoke('yeti_manual_submit:view_submission');
+  assert.deepEqual(h.responses.at(-1), {
+    response_action: 'errors',
+    errors: {
+      date: 'Workout start cannot be in the future. Choose a date and time at or before now in your region.',
+    },
+  });
+  assert.equal(h.updated.length, 0);
+  assert.ok(!h.calls.includes('submit'));
+});
+
+test('synchronous workout-reference errors highlight workout inputs rather than valid temperature', async () => {
+  for (const [code, field] of [
+    ['Select the UTC offset for this ambiguous workout start time.', 'offset'],
+    ['Workout start time does not exist in this timezone.', 'date'],
+    ['Enter a real workout date.', 'date'],
+  ]) {
+    const h = setup();
+    h.setSubmissionError(code);
+    await h.invoke('yeti_manual_submit:view_submission');
+    const response = h.responses.at(-1) as {
+      response_action: string;
+      errors: Record<string, string>;
+    };
+    assert.equal(response.response_action, 'errors');
+    assert.deepEqual(Object.keys(response.errors), [field]);
+    assert.match(response.errors[field], /workout date\/time/);
+  }
 });

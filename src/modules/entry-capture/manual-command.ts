@@ -1,5 +1,6 @@
 import type { ClientSession } from 'mongodb';
 import type { createEntryProvider, SaveReceipt } from '../entry-ledger/entries.ts';
+import { validateWorkoutReference } from '../entry-ledger/workout-reference.ts';
 import {
   type ChannelClient,
   requirePublicLocalDestination,
@@ -169,8 +170,24 @@ export function createManualCapture(options: {
       const values = readEditorValues(raw, draft);
       assertEditOrigin(draft, config);
       // A stale configuration must reach the private review path even if it invalidates the proposed AO.
-      if (config.revision === draft.configurationRevision)
+      if (config.revision === draft.configurationRevision) {
         validateSubmission(values, draft, config);
+        // Pure reference checks run before the modal is replaced by the save receipt.
+        // The ledger repeats these checks with authoritative membership and commit fences.
+        validateWorkoutReference(
+          {
+            aoId: values.aoId,
+            localDate: values.localDate,
+            localStartTime: values.localStartTime,
+            timezone: config.timezone,
+            paxUserIds: values.paxUserIds,
+            ...(values.offset ? { offset: values.offset } : {}),
+          },
+          new Set([values.aoId]),
+          new Set(values.paxUserIds),
+          now(),
+        );
+      }
       const operationKey = `manual:${draft._id}:${draft.version}`;
       const queued: EntryDraft = {
         ...draft,

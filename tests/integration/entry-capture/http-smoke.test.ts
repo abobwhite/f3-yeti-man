@@ -209,6 +209,31 @@ test('local signed HTTP flow confirms setup, private Save/Modify/Cancel and real
       pax: { value: { selected_users: ['UPAX'] } },
       offset: field(''),
     };
+    const future = await s.payload('view_submission', 'UADMIN', {
+      view: {
+        ...draft,
+        state: { values: { ...values, date: { manual_field: { selected_date: tomorrow } } } },
+      },
+    });
+    assert.equal(future.status, 200);
+    assert.deepEqual(await future.json(), {
+      response_action: 'errors',
+      errors: {
+        date: 'Workout start cannot be in the future. Choose a date and time at or before now in your region.',
+      },
+    });
+    const futureDraftId = JSON.parse(String(draft.private_metadata)).id;
+    assert.equal(
+      await db.collection('operationalJobs').countDocuments({ payloadRef: futureDraftId }),
+      0,
+    );
+    assert.equal(
+      (await db.collection('entryDrafts').findOne({ _id: futureDraftId }))?.status,
+      'editing',
+    );
+    assert.equal(await db.collection('entries').countDocuments({}), 0);
+    assert.equal(s.messages.size, 0);
+
     const accepted = await s.payload('view_submission', 'UADMIN', {
       view: { ...draft, state: { values } },
     });
