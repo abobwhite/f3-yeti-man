@@ -62,14 +62,13 @@ test('summary includes complete fallback content and safe Modify identity', () =
   const summary = renderSummary(state);
   for (const text of [
     'AO &lt;test&gt;',
-    '2026-10-01',
+    '10-01-2026',
     '05:30 UTC',
     '20°F',
-    '2 points per PAX',
+    '2 points',
     '<@UPAX>',
     '<@UORIGINAL>',
     '<@UMODIFIER>',
-    'Source Qs: <@UQ>',
     'Unresolved &lt;name&gt;',
   ])
     assert.ok(summary.text.includes(text), text);
@@ -357,4 +356,33 @@ test('failed historical redirect stays retryable without making a known canonica
   assert.equal(h.calls.filter((call) => call.startsWith('post')).length, 1);
   assert.deepEqual(h.view().pendingRedirects, []);
   assert.deepEqual(h.outcomes, ['pending', 'succeeded']);
+});
+
+test('summary uses concise bold labels, MM-DD-YYYY and region-local audit timestamps across DST', () => {
+  const state = summaryFixture();
+  state.aoName = 'Colosseum';
+  state.warnings = [];
+  state.entry.workoutReference = {
+    ...state.entry.workoutReference,
+    localDate: '2026-11-29',
+    localStartTime: '05:31',
+    timezone: 'America/Chicago',
+  };
+  state.entry.createdAt = new Date('2026-11-30T16:14:57.552Z');
+  state.entry.updatedAt = new Date('2026-07-01T05:04:03Z');
+  const result = renderSummary(state);
+  assert.deepEqual(
+    result.blocks.filter((b) => b.type === 'section').map((b) => b.text.text),
+    [
+      '*Colosseum* · 11-29-2026 · 05:31 America/Chicago',
+      '*Temperature*: 20°F (2 points)',
+      '*PAX*: <@UPAX>',
+      '*Created by*: <@UORIGINAL> · 11-30-2026 @ 10:14:57 America/Chicago',
+      '*Last modified by*: <@UMODIFIER> · 07-01-2026 @ 00:04:03 America/Chicago',
+      `*Entry ID*: ${state.entry.entryId}`,
+    ],
+  );
+  assert.equal(result.text.includes('Source Qs'), false);
+  assert.equal(result.text.includes('/yeti edit'), false);
+  assert.equal(state.entry.sourceQUserIds[0], 'UQ');
 });

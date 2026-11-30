@@ -184,7 +184,7 @@ test('editor uses private modal widgets, fixed text and finite configured option
   for (const widget of [
     'static_select',
     'datepicker',
-    'timepicker',
+    'external_select',
     'plain_text_input',
     'multi_users_select',
   ])
@@ -202,4 +202,22 @@ test('editor uses private modal widgets, fixed text and finite configured option
   assert.match(editorErrorMessage('NOT_FOUND_OR_FORBIDDEN'), /membership/);
   assert.match(editorErrorMessage('future workout'), /date\/time/);
   assert.equal('submit' in privateStatusView('Saved'), false);
+});
+
+test('capture time menu supports quarter-hour suggestions and temperature has a practical placeholder', () => {
+  const f = manualFixture();
+  const view = editorView(f.draft, f.config);
+  const body = JSON.stringify(view);
+  assert.match(body, /external_select/);
+  assert.match(body, /Temperature at the start of the workout/);
+  const values = readEditorValues(
+    { time_0: { manual_field: { selected_option: { value: '05:31' } } } },
+    f.draft,
+  );
+  assert.equal(values.localStartTime, '05:31');
+  assert.equal(
+    readEditorValues({ time_0: { manual_field: { selected_option: null } } }, f.draft)
+      .localStartTime,
+    '',
+  );
 });

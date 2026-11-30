@@ -1,3 +1,7 @@
+import { quarterHours } from '../../../shared/clock-times.ts';
+
+export { quarterHours };
+
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { validateScoringBands } from '../../../shared/scoring-bands.ts';
@@ -27,14 +31,6 @@ export const timezones = [
   { value: 'Pacific/Guam', label: 'Chamorro Time (Guam)' },
   { value: 'Pacific/Pago_Pago', label: 'Samoa Time (American Samoa)' },
 ];
-export const quarterHours = Array.from({ length: 96 }, (_, i) => {
-  const h = Math.floor(i / 4),
-    m = (i % 4) * 15;
-  return {
-    value: `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`,
-    label: `${h % 12 || 12}:${String(m).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}`,
-  };
-});
 const text = z.string().max(3000);
 const workoutSchema = z.object({ id: z.uuid(), day: text, time: text });
 export const wizardSchema = z.object({

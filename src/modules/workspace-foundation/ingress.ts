@@ -15,6 +15,7 @@ export function createSlackIngressRouter(db: Db, signingSecret: string): Router 
           timestamp: request.header('x-slack-request-timestamp'),
           signature: request.header('x-slack-signature'),
           signingSecret,
+          contentType: request.header('content-type'),
           db,
         });
         Object.assign(request, { rawBody: request.body });
@@ -29,11 +30,31 @@ export function createSlackIngressRouter(db: Db, signingSecret: string): Router 
   return router;
 }
 
+function isOptionsRead(rawBody: Buffer, contentType: string | undefined): boolean {
+  if (contentType !== 'application/x-www-form-urlencoded') return false;
+  try {
+    const form = new URLSearchParams(rawBody.toString('utf8'));
+    if (form.size !== 1) return false;
+    const payloads = form.getAll('payload');
+    if (payloads.length !== 1) return false;
+    const body: unknown = JSON.parse(payloads[0]);
+    return (
+      typeof body === 'object' &&
+      body !== null &&
+      'type' in body &&
+      body.type === 'block_suggestion'
+    );
+  } catch {
+    return false;
+  }
+}
+
 export async function verifySignedSlackRequest(options: {
   rawBody: Buffer;
   timestamp: string | undefined;
   signature: string | undefined;
   signingSecret: string;
+  contentType?: string;
   db: Db;
   now?: Date;
 }): Promise<void> {
@@ -57,6 +78,9 @@ export async function verifySignedSlackRequest(options: {
     .digest();
   const actual = Buffer.from(signature.slice(3), 'hex');
   if (!timingSafeEqual(actual, expected)) throw new Error('Invalid Slack request signature.');
+  // Slack may repeat identical options reads; handlers recheck the current actor-bound draft.
+  // Signatures/freshness above still apply, and mutations retain the receipt fence below.
+  if (isOptionsRead(rawBody, options.contentType)) return;
   const digest = createHash('sha256').update(signature).digest('hex');
   try {
     await db.collection<{ _id: string; expiresAt: Date }>('slackRequestReceipts').insertOne({

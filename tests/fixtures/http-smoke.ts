@@ -169,9 +169,8 @@ export async function httpSmoke() {
     await dispose();
     throw error;
   }
-  async function send(body: URLSearchParams) {
+  async function send(body: URLSearchParams, timestamp = String(Math.floor(Date.now() / 1000))) {
     const raw = body.toString();
-    const timestamp = String(Math.floor(Date.now() / 1000));
     const signature = `v0=${createHmac('sha256', settings.SLACK_SIGNING_SECRET).update(`v0:${timestamp}:${raw}`).digest('hex')}`;
     return fetch(`${base}/slack/events`, {
       method: 'POST',

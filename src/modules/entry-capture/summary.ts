@@ -1,4 +1,5 @@
-import { actionBlock, button, headerBlock, sectionBlock } from '../../shared/slack-blocks.ts';
+import { displayRegionalTimestamp, displayWorkoutDate } from '../../shared/date-format.ts';
+import { actionBlock, button, sectionBlock } from '../../shared/slack-blocks.ts';
 import type { Entry } from '../entry-ledger/entries.ts';
 
 export interface SummaryState {
@@ -14,13 +15,12 @@ const escapeSlackText = (text: string) =>
 export function renderSummary({ entry, aoName, locked, warnings }: SummaryState) {
   const reference = entry.workoutReference;
   const lines = [
-    `${escapeSlackText(aoName)} · ${reference.localDate} · ${reference.localStartTime} ${escapeSlackText(reference.timezone)}`,
-    `Actual starting temperature: ${entry.temperatureF}°F · ${entry.pointsPerPax} points per PAX`,
-    `Attendance: ${entry.paxUserIds.map((id) => `<@${id}>`).join(', ')}`,
-    `Submitted by <@${entry.createdBy}> · ${entry.createdAt.toISOString()}`,
-    `Last modified by <@${entry.updatedBy}> · ${entry.updatedAt.toISOString()}`,
-    `Entry ID: ${entry.entryId} · Correct the AO privately with /yeti edit ${entry.entryId} outside an AO channel.`,
-    `Source Qs: ${entry.sourceQUserIds.length ? entry.sourceQUserIds.map((id) => `<@${id}>`).join(', ') : 'None recorded'}`,
+    `*${escapeSlackText(aoName)}* · ${displayWorkoutDate(reference.localDate)} · ${reference.localStartTime} ${escapeSlackText(reference.timezone)}`,
+    `*Temperature*: ${entry.temperatureF}°F (${entry.pointsPerPax} points)`,
+    `*PAX*: ${entry.paxUserIds.map((id) => `<@${id}>`).join(', ')}`,
+    `*Created by*: <@${entry.createdBy}> · ${displayRegionalTimestamp(entry.createdAt, reference.timezone)}`,
+    `*Last modified by*: <@${entry.updatedBy}> · ${displayRegionalTimestamp(entry.updatedAt, reference.timezone)}`,
+    `*Entry ID*: ${entry.entryId}`,
     ...warnings.map((warning) => `Warning: ${escapeSlackText(warning)}`),
     ...(entry.status === 'archived' ? ['Archived — excluded from competition credit.'] : []),
     ...(locked ? ['Season locked — modifications unavailable.'] : []),
@@ -46,7 +46,6 @@ export function renderSummary({ entry, aoName, locked, warnings }: SummaryState)
   return {
     text: ['Yeti Man entry', ...lines].join('\n'),
     blocks: [
-      headerBlock('Yeti Man entry'),
       ...sections.map(sectionBlock),
       ...(entry.status === 'active' && !locked
         ? [actionBlock(button('Modify', 'yeti_entry_modify', entry.entryId))]

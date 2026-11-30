@@ -1,4 +1,5 @@
 import type { App } from '@slack/bolt';
+import { timeSuggestions } from '../../shared/clock-times.ts';
 import type { createConfigurationProvider } from '../workspace-foundation/configuration.ts';
 import type {
   createWorkspaceContextProvider,
@@ -86,6 +87,26 @@ export function registerManualCapture(options: {
         ),
       });
     }
+  });
+  app.options('manual_field', async ({ ack, body }) => {
+    let choices: ReturnType<typeof timeSuggestions> = [];
+    try {
+      if (body.type === 'block_suggestion' && body.team?.id && body.view) {
+        const context = await resolve(body.team.id, body.user.id);
+        const meta = readMetadata(body.view.private_metadata);
+        const draft = await options.drafts.get(context, meta.id);
+        if (
+          draft.status === 'editing' &&
+          draft.version === meta.version &&
+          draft.expiresAt > new Date() &&
+          body.block_id === `time_${draft.timeGeneration}`
+        )
+          choices = timeSuggestions(body.value, draft.values.localStartTime);
+      }
+    } catch {
+      /* Expired, stale and unavailable forms receive no suggestions. */
+    }
+    await ack({ options: choices });
   });
   app.action('manual_field', async ({ ack, body, client }) => {
     await ack();

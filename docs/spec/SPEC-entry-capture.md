@@ -18,14 +18,14 @@ CAPTURE-02: Initial Backblast-triggered capture remains a single app-owned inlin
 | AO | Fixed configured AO from channel; labeled read-only text | Required select of active AOs configured for this region |
 | Workout date | Backblast date, otherwise region-local today; editable | Region-local today; editable |
 | Workout start time | Matched source time, then weekday schedule candidate; editable | Selected AO's weekday schedule; editable |
-| Actual temperature °F | Required plain-text integer input, blank on initial capture | Same |
+| Actual temperature °F | Required plain-text integer input, blank on initial capture; placeholder “Temperature at the start of the workout” | Same |
 | PAX attendance | Editable multi-user select prefilled from Backblast | Required multi-user select, initially empty |
 
 There is no read-only flag in Slack's plain-text input schema. Represent AO as a labeled section/text value and enforce immutability server-side; do not fake a disabled input. Message input blocks and plain-text inputs are supported in current Slack documentation. Use plain-text rather than modal-only number input for temperature in the message. [Block Kit surface matrix](https://docs.slack.dev/reference/block-kit/), [input schema](https://docs.slack.dev/reference/block-kit/blocks/input-block/), [plain-text input schema](https://docs.slack.dev/reference/block-kit/block-elements/plain-text-input-element/)
 
-CAPTURE-03: Use `datepicker` for local date, `timepicker` for `HH:mm`, and `multi_users_select` with `initial_users` for known attendance. Use `static_select` for finite AO options within Slack's current limits; switch to a tenant-scoped external select over the same finite configured list if the list exceeds those limits. That is not arbitrary channel selection. [Date picker](https://docs.slack.dev/reference/block-kit/block-elements/date-picker-element/), [time picker](https://docs.slack.dev/reference/block-kit/block-elements/time-picker-element/), [multi-select](https://docs.slack.dev/reference/block-kit/block-elements/multi-select-menu-element/), [select menus](https://docs.slack.dev/reference/block-kit/block-elements/select-menu-element/)
+CAPTURE-03: Use `datepicker` for local date. Private manual/Modify forms use a searchable `external_select` with all quarter hours and valid precise typed times such as 05:31; preserve non-quarter-hour saved values. Any retained inline collection surface may use `timepicker` for `HH:mm`. Use `multi_users_select` with `initial_users` for known attendance. Use `static_select` for finite AO options within Slack's current limits; switch to a tenant-scoped external select over the same finite configured list if the list exceeds those limits. That is not arbitrary channel selection. [Date picker](https://docs.slack.dev/reference/block-kit/block-elements/date-picker-element/), [time picker](https://docs.slack.dev/reference/block-kit/block-elements/time-picker-element/), [multi-select](https://docs.slack.dev/reference/block-kit/block-elements/multi-select-menu-element/), [select menus](https://docs.slack.dev/reference/block-kit/block-elements/select-menu-element/)
 
-Render form/summary headings as “Yeti Man entry” or “Edit Yeti Man entry.” Field labels may say “Workout date” and “Workout start time” because they describe the reference, not an app-owned workout. Saving confirms an entry and never implies a workout was created or synchronized in F3 Nation.
+Render form headings as “Yeti Man entry” or “Edit Yeti Man entry.” Saved summaries begin with the bold AO name. Field labels may say “Workout date” and “Workout start time” because they describe the reference, not an app-owned workout. Saving confirms an entry and never implies a workout was created or synchronized in F3 Nation.
 
 CAPTURE-04: Input changes may refresh time defaults only while the time remains an untouched default. A user-edited time must not be silently replaced when AO/date changes. If new AO/day has zero or several candidate times, ask the user to confirm a time. Label fallback origin: matched Preblast, AO schedule or user entry. Never prefill the Backblast posting timestamp as start time.
 
@@ -44,16 +44,17 @@ Private Cancel: discard unsaved input; public committed summary stays unchanged
 
 CAPTURE-07: Initial Save validates required setup, AO/PAX IDs, actual workout start not later than now, configured date interval and reviewed configuration/scoring revision, then commits through the ledger. Missing setup or changed settings reject stale forms with actionable guidance. Backblast replies OFF never rejects an otherwise valid manual Save. For an inline message, read the submitting actor's complete `state.values`; for a private modal, read `view.state.values` from its submission. Do not combine another actor's field events or reuse cleared values. Input dispatch events alone award no points. [Block action state](https://docs.slack.dev/reference/interaction-payloads/block_actions-payload/), [modal lifecycle](https://docs.slack.dev/surfaces/modals/)
 
-CAPTURE-08: For initial inline Backblast capture, replace the collection message in place with a saved textual summary. For manual capture, publish a new app-owned summary in the selected AO's public channel and return private confirmation/link; never try to convert an ephemeral response into a public message. Summaries show AO, region-local date/time/timezone, temperature, points per PAX, credited roster, any unresolved-attendance warning, original submitting actor and latest modifier/time. Display source Qs separately. Include Modify while open and a locked-season notice without Modify when locked. Maintain accessible fallback text. Each message view refers to the same stable entry ID; private inputs never appear as a shared draft summary.
+CAPTURE-08: For initial inline Backblast capture, replace the collection message in place with a saved textual summary. For manual capture, publish a new app-owned summary in the selected AO's public channel and return private confirmation/link; never try to convert an ephemeral response into a public message. Summaries show AO, region-local date/time/timezone, temperature, points per PAX, credited roster, any unresolved-attendance warning, original submitting actor and latest modifier/time. Retain source Qs in stored history without an extra public summary row. Use bold Temperature, PAX, Created by, Last modified by and Entry ID labels; display dates as MM-DD-YYYY and audit timestamps as MM-DD-YYYY @ HH:mm:ss in the recorded regional timezone. Keep the normal Entry ID row concise, without command instructions. Include Modify while open and a locked-season notice without Modify when locked. Maintain accessible fallback text. Each message view refers to the same stable entry ID; private inputs never appear as a shared draft summary.
 
 Example summary content:
 
 ```text
-Yeti Man entry
-Chuckletown · Dec 4, 2026 · 05:30 America/Chicago
-Actual starting temperature: 20°F · 2 points per PAX
-Attendance: @PAX A, @PAX B
-Submitted by @Recorder · Last modified by @Recorder
+*Chuckletown* · 12-04-2026 · 05:30 America/Chicago
+*Temperature*: 20°F (2 points)
+*PAX*: @PAX A, @PAX B
+*Created by*: @Recorder · 12-04-2026 @ 06:00:00 America/Chicago
+*Last modified by*: @Recorder · 12-04-2026 @ 06:00:00 America/Chicago
+*Entry ID*: <entry ID>
 [Modify]
 ```
 
@@ -151,3 +152,5 @@ See [the complete issue index](implementation-tasks.md) and [execution plan](../
 | [T39 #45](https://github.com/abobwhite/f3-yeti-man/issues/45) | Complete command help, season selectors and report discoverability | CAPTURE-01 |
 | [T40 #46](https://github.com/abobwhite/f3-yeti-man/issues/46) | Expose privacy-safe operational health and actionable failures | CAPTURE-12, CAPTURE-13 |
 | [C5 #52](https://github.com/abobwhite/f3-yeti-man/issues/52) | Verify the complete non-scheduled V1 feature set | CAPTURE-A8, CAPTURE-A14 |
+
+Manual start-time menus offer every quarter hour and accept precise typed times such as 05:31 via signed external-select suggestions. Current saved non-quarter-hour times remain selectable; opening suggestions does not mutate or extend a draft. Configure Select Menus → Options Load URL to the signed `/slack/events` receiver.

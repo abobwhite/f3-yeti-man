@@ -11,6 +11,7 @@ function setup() {
   const calls: string[] = [];
   const responses: unknown[] = [];
   const updated: unknown[] = [];
+  let expired = false;
   let ready = true;
   let admin = true;
   let failure = false;
@@ -40,6 +41,9 @@ function setup() {
     logger: { info() {} },
     command(name: string, listener: Listener) {
       listeners.set(name, listener);
+    },
+    options(name: string, listener: Listener) {
+      listeners.set(`options:${name}`, listener);
     },
     action(name: string, listener: Listener) {
       listeners.set(name, listener);
@@ -112,7 +116,12 @@ function setup() {
         return 'UADMIN';
       },
       async get() {
-        return { ...f.draft, status, viewId: 'VONE' };
+        return {
+          ...f.draft,
+          status,
+          viewId: 'VONE',
+          expiresAt: new Date(expired ? 0 : Date.now() + 60_000),
+        };
       },
     } as never,
     tenantSlack: {
@@ -182,6 +191,9 @@ function setup() {
     updated,
     invoke,
     handle,
+    expire() {
+      expired = true;
+    },
     setReady(value: boolean) {
       ready = value;
     },
@@ -296,4 +308,35 @@ test('slash edit opens the saved-entry path and rejects invalid IDs privately', 
     command: { team_id: 'TONE', user_id: 'UADMIN', text: 'edit invalid' },
   });
   assert.match(JSON.stringify(h.responses), /Find the ID/);
+});
+
+test('time option requests return quarter hours and precise searches only for a current editing form', async () => {
+  const h = setup();
+  const body = {
+    type: 'block_suggestion',
+    team: { id: 'TONE' },
+    user: { id: 'UADMIN' },
+    block_id: 'time_0',
+    value: '',
+    view: { private_metadata: JSON.stringify({ id: h.draft._id, version: h.draft.version }) },
+  };
+  await h.invoke('options:manual_field', { body });
+  assert.equal((h.responses.at(-1) as { options: unknown[] }).options.length, 96);
+  await h.invoke('options:manual_field', { body: { ...body, value: '05:31' } });
+  assert.equal((h.responses.at(-1) as { options: { value: string }[] }).options[0].value, '05:31');
+  for (const bad of [
+    { ...body, block_id: 'time_99' },
+    { ...body, view: { private_metadata: 'bad' } },
+    { ...body, view: { private_metadata: JSON.stringify({ id: h.draft._id, version: 99 }) } },
+  ]) {
+    await h.invoke('options:manual_field', { body: bad });
+    assert.deepEqual(h.responses.at(-1), { options: [] });
+  }
+  h.setStatus('saved');
+  await h.invoke('options:manual_field', { body });
+  assert.deepEqual(h.responses.at(-1), { options: [] });
+  h.setStatus('editing');
+  h.expire();
+  await h.invoke('options:manual_field', { body });
+  assert.deepEqual(h.responses.at(-1), { options: [] });
 });

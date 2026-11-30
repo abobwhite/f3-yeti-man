@@ -358,3 +358,34 @@ test('live smoke reads configured regional timezones and rejects mismatched summ
     /SMOKE_PAST/,
   );
 });
+
+test('readback handles Slack-flattened fallback text and the concise regional summary format', () => {
+  const c = config();
+  const rows = [
+    `*AO* · 11-28-2026 · ${c.time} UTC`,
+    '*Temperature*: 20°F (2 points)',
+    '*PAX*: <@UALPHA>',
+    '*Created by*: <@UALPHA> · 11-29-2026 @ 12:00:00 UTC',
+    '*Last modified by*: <@UBETA> · 11-29-2026 @ 12:00:00 UTC',
+    `*Entry ID*: ${crypto.randomUUID()}`,
+  ];
+  const message = {
+    app_id: 'ATEST',
+    bot_id: 'BBOT',
+    ts: '1.1',
+    text: ['Yeti Man entry', ...rows].join(' '),
+    blocks: rows.map((text) => ({ type: 'section', text: { type: 'mrkdwn', text } })),
+  };
+  for (const candidate of [message, { ...message, blocks: undefined }]) {
+    const entries = summaries([candidate], c, 'BBOT');
+    assert.equal(entries.length, 1);
+    verifySummary(entries, {
+      time: c.time,
+      temperature: 20,
+      points: 2,
+      pax: ['UALPHA'],
+      createdBy: 'UALPHA',
+      updatedBy: 'UBETA',
+    });
+  }
+});

@@ -130,8 +130,54 @@ test('local signed HTTP flow confirms setup, private Save/Modify/Cancel and real
     const initial = modal();
     assert.ok(initial);
     assert.match(JSON.stringify(initial), /AO: Smoke AO/);
-    assert.match(JSON.stringify(initial), /"initial_time":"05:30"/);
+    assert.match(
+      JSON.stringify(initial),
+      /"initial_option":\{"text":\{"type":"plain_text","text":"5:30 AM"\},"value":"05:30"\}/,
+    );
     assert.equal(s.messages.size, 0);
+    const suggestions = await s.payload('block_suggestion', 'UADMIN', {
+      action_id: 'manual_field',
+      block_id: 'time_0',
+      value: '',
+      view: initial,
+    });
+    const suggestionBody = await suggestions.json();
+    assert.equal(suggestionBody.options.length, 96);
+    assert.ok(suggestionBody.options.some((o: { value: string }) => o.value === '05:15'));
+    const repeatedRead = new URLSearchParams({
+      payload: JSON.stringify({
+        type: 'block_suggestion',
+        api_app_id: 'ALOCAL',
+        team: { id: 'TLOCAL' },
+        user: { id: 'UADMIN' },
+        container: { type: 'view', view_id: initial.id },
+        action_id: 'manual_field',
+        block_id: 'time_0',
+        value: '',
+        view: initial,
+      }),
+    });
+    const readTimestamp = String(Math.floor(Date.now() / 1000));
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const result = await s.send(repeatedRead, readTimestamp);
+      assert.equal(result.status, 200);
+      assert.equal((await result.json()).options.length, 96);
+    }
+
+    const custom = await s.payload('block_suggestion', 'UADMIN', {
+      action_id: 'manual_field',
+      block_id: 'time_0',
+      value: '05:31',
+      view: initial,
+    });
+    assert.equal((await custom.json()).options[0].value, '05:31');
+    const foreign = await s.payload('block_suggestion', 'UOTHER', {
+      action_id: 'manual_field',
+      block_id: 'time_0',
+      value: '',
+      view: initial,
+    });
+    assert.deepEqual(await foreign.json(), { options: [] });
     await s.payload('view_closed', 'UADMIN', { view: initial });
     const initialId = JSON.parse(String(initial.private_metadata)).id;
     await eventually(
@@ -158,7 +204,7 @@ test('local signed HTTP flow confirms setup, private Save/Modify/Cancel and real
     const values = {
       ao: { manual_field: { selected_option: { value: aoId } } },
       date: { manual_field: { selected_date: yesterday } },
-      time_0: { manual_field: { selected_time: '05:30' } },
+      time_0: { manual_field: { selected_option: { value: '05:30' } } },
       temperature: field('20'),
       pax: { value: { selected_users: ['UPAX'] } },
       offset: field(''),
@@ -176,8 +222,8 @@ test('local signed HTTP flow confirms setup, private Save/Modify/Cancel and real
     assert.ok(saved);
     const summary = [...s.messages.values()][0];
     assert.equal(summary.channel, 'CAO');
-    assert.match(summary.text, /Submitted by <@UADMIN>/);
-    assert.match(summary.text, /2 points per PAX/);
+    assert.match(summary.text, /Created by\*: <@UADMIN>/);
+    assert.match(summary.text, /2 points/);
     assert.equal(saved.version, 1);
     assert.deepEqual(saved.paxUserIds, ['UPAX']);
 
@@ -230,9 +276,9 @@ test('local signed HTTP flow confirms setup, private Save/Modify/Cancel and real
     });
     assert.equal(modify.status, 200);
     assert.match(await modify.text(), /Save accepted/);
-    await eventually(() => summary.text.includes('Last modified by <@UOTHER>'));
-    assert.match(summary.text, /Submitted by <@UADMIN>/);
-    assert.match(summary.text, /5 points per PAX/);
+    await eventually(() => summary.text.includes('*Last modified by*: <@UOTHER>'));
+    assert.match(summary.text, /Created by\*: <@UADMIN>/);
+    assert.match(summary.text, /5 points/);
     const current = await db.collection('entries').findOne({ entryId: saved.entryId });
     assert.equal(current?.version, 2);
     assert.deepEqual(new Set(current?.paxUserIds), new Set(['UPAX', 'UOTHER']));

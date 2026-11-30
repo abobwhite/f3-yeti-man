@@ -199,7 +199,7 @@ test('outbox renders latest committed state after restart without crediting twic
     s.advance();
     await s.delivery.deliver(s.context, 'edit');
     assert.equal(s.sent.filter((send) => send.mode === 'post').length, 1);
-    assert.ok(s.sent.every((send) => send.text.includes('5 points per PAX')));
+    assert.ok(s.sent.every((send) => send.text.includes('5 points')));
     assert.equal((await s.views.get(s.context, edit.entryId))?.version, 2);
     assert.equal(await s.db.collection('entries').countDocuments({}), 1);
     assert.equal(await s.db.collection('entryRevisions').countDocuments({}), 2);
@@ -393,7 +393,7 @@ test('runtime uses tenant installation credentials and validates the selected pu
           async postMessage(args: { channel: string; token: string; text: string }) {
             assert.equal(args.token, 'xoxb-test-only');
             assert.equal(args.channel, 'CAO');
-            assert.match(args.text, /2 points per PAX/);
+            assert.match(args.text, /2 points/);
             posted++;
             return { ok: true, channel: 'CAO', ts: '123.456' };
           },

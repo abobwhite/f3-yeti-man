@@ -269,6 +269,18 @@ export async function history(api, channel) {
   }
   throw new SmokeFailure('HISTORY_LIMIT_REACHED: use an isolated low-volume sandbox channel');
 }
+function summaryBody(message) {
+  const sections = (message.blocks ?? []).flatMap((block) => {
+    const parsed = z
+      .object({
+        type: z.literal('section'),
+        text: z.object({ type: z.enum(['mrkdwn', 'plain_text']), text: z.string() }),
+      })
+      .safeParse(block);
+    return parsed.success ? [parsed.data.text.text] : [];
+  });
+  return sections.length ? sections.join('\n') : message.text;
+}
 export function summaries(messages, config, botId) {
   return messages
     .filter(
@@ -278,19 +290,26 @@ export function summaries(messages, config, botId) {
         message.text?.startsWith('Yeti Man entry'),
     )
     .flatMap((message) => {
-      const text = message.text;
-      const reference = /· (\d{4}-\d{2}-\d{2}) · (\d{2}:\d{2}) ([^\n]+)/.exec(text);
+      const text = summaryBody(message);
+      const reference =
+        /· (\d{4}-\d{2}-\d{2}|\d{2}-\d{2}-\d{4}) · (\d{2}:\d{2}) ([A-Za-z0-9_+/-]+)/.exec(text);
       requireSmoke(reference, 'SUMMARY_SHAPE');
-      if (
-        reference[1] !== config.date ||
-        ![config.time, config.secondaryTime].includes(reference[2])
-      )
+      const date = /^\d{2}-/.test(reference[1])
+        ? reference[1].replace(/^(\d{2})-(\d{2})-(\d{4})$/, '$3-$1-$2')
+        : reference[1];
+      if (date !== config.date || ![config.time, config.secondaryTime].includes(reference[2]))
         return [];
-      const score = /Actual starting temperature: (-?\d+)°F · (\d+) points per PAX/.exec(text);
-      const id = /Entry ID: ([0-9a-f-]{36})/.exec(text)?.[1];
-      const createdBy = /Submitted by <@([A-Z0-9]+)>/.exec(text)?.[1];
-      const updatedBy = /Last modified by <@([A-Z0-9]+)>/.exec(text)?.[1];
-      const attendance = /Attendance: ([^\n]+)/.exec(text)?.[1];
+      const score =
+        /\*Temperature\*: (-?\d+)°F \((\d+) points\)/.exec(text) ??
+        /Actual starting temperature: (-?\d+)°F · (\d+) points per PAX/.exec(text);
+      const id = /Entry ID\*?: ([0-9a-f-]{36})/.exec(text)?.[1];
+      const createdBy =
+        /Created by\*: <@([A-Z0-9]+)>/.exec(text)?.[1] ??
+        /Submitted by <@([A-Z0-9]+)>/.exec(text)?.[1];
+      const updatedBy = /Last modified by(?:\*:)? <@([A-Z0-9]+)>/.exec(text)?.[1];
+      const attendance =
+        /PAX\*: ((?:<@[A-Z0-9]+>(?:, )?)+)/.exec(text)?.[1] ??
+        /Attendance: ((?:<@[A-Z0-9]+>(?:, )?)+)/.exec(text)?.[1];
       requireSmoke(
         score && z.uuid().safeParse(id).success && createdBy && updatedBy && attendance,
         'SUMMARY_SHAPE',
@@ -299,7 +318,7 @@ export function summaries(messages, config, botId) {
       return [
         {
           entryId: id,
-          date: reference[1],
+          date,
           time: reference[2],
           timezone: reference[3],
           temperature: Number(score[1]),

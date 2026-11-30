@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { timeOption } from '../../shared/clock-times.ts';
 import {
   actionBlock,
   button,
@@ -87,9 +88,12 @@ export function readEditorValues(raw: unknown, draft: EntryDraft): EditorValues 
         ? ''
         : (field('date')?.selected_date ?? draft.values.localDate),
     localStartTime:
+      field(`time_${draft.timeGeneration}`)?.selected_option === null ||
       field(`time_${draft.timeGeneration}`)?.selected_time === null
         ? ''
-        : (field(`time_${draft.timeGeneration}`)?.selected_time ?? draft.values.localStartTime),
+        : (field(`time_${draft.timeGeneration}`)?.selected_option?.value ??
+          field(`time_${draft.timeGeneration}`)?.selected_time ??
+          draft.values.localStartTime),
     temperatureF: field('temperature')?.value ?? '',
     paxUserIds: [...new Set([...(field('pax')?.selected_users ?? []), ...retained])],
     offset: field('offset')?.value ?? '',
@@ -237,9 +241,13 @@ export function editorView(draft: EntryDraft, config: ReadyConfiguration) {
         `time_${draft.timeGeneration}`,
         'Workout start time',
         {
-          type: 'timepicker' as const,
+          type: 'external_select' as const,
+          min_query_length: 0,
+          placeholder: plainText('Choose a time or type HH:mm'),
           action_id: 'manual_field',
-          ...(draft.values.localStartTime ? { initial_time: draft.values.localStartTime } : {}),
+          ...(timeOption(draft.values.localStartTime)
+            ? { initial_option: timeOption(draft.values.localStartTime) }
+            : {}),
         },
         true,
       ),
@@ -250,11 +258,12 @@ export function editorView(draft: EntryDraft, config: ReadyConfiguration) {
             ? 'Time: user entry; retained across AO/date changes.'
             : 'No unique schedule default. Choose and confirm the workout start time.',
       ),
-      textInputBlock(
-        'temperature',
-        'Actual starting temperature °F (-40 to 120)',
-        draft.values.temperatureF,
-      ),
+      input('temperature', 'Actual starting temperature °F (-40 to 120)', {
+        type: 'plain_text_input' as const,
+        action_id: 'value',
+        initial_value: draft.values.temperatureF,
+        placeholder: plainText('Temperature at the start of the workout'),
+      }),
       ...historicalPaxBlocks(draft),
       {
         ...input('pax', draft.entryId ? 'Add PAX attendance' : 'PAX attendance', {
