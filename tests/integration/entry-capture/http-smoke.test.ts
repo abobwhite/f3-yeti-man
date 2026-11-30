@@ -339,6 +339,8 @@ test('local signed HTTP flow confirms setup, private Save/Modify/Cancel and real
     assert.ok(notice.view.blocks.every((block: { type: string }) => block.type !== 'input'));
     assert.match(JSON.stringify(notice.view), /expired/);
     assert.match(JSON.stringify(notice.view), /No entry was saved/);
+    assert.equal(notice.view.blocks[0].type, 'alert');
+    assert.equal(notice.view.blocks[0].level, 'error');
     assert.equal(
       await db.collection('operationalJobs').countDocuments({ payloadRef: expiringId }),
       0,

@@ -241,6 +241,7 @@ test('slash handler acknowledges promptly, gates all capture/help paths, and ope
   h.setFailure(true);
   await h.invoke('/yeti');
   assert.match(JSON.stringify(h.updated.at(-1)), /No entry was saved/);
+  assert.match(JSON.stringify(h.updated.at(-1)), /"level":"error"/);
 });
 
 test('submission queues complete state and replaces expired forms with a form-level notice', async () => {
@@ -256,6 +257,8 @@ test('submission queues complete state and replaces expired forms with a form-le
   };
   assert.equal(expired.response_action, 'update');
   assert.match(JSON.stringify(expired.view), /expired/);
+  assert.match(JSON.stringify(expired.view), /"type":"alert"/);
+  assert.match(JSON.stringify(expired.view), /"level":"error"/);
   assert.equal(expired.view.submit, undefined);
   assert.ok(expired.view.blocks.every((block) => block.type !== 'input'));
   assert.equal('errors' in expired, false);

@@ -57,3 +57,10 @@ export const plainTextSections = (message: string) =>
     type: 'section' as const,
     text: plainText(message.slice(i * 2500, (i + 1) * 2500)),
   }));
+
+/** Slack alert blocks are modal-only and support at most 500 characters. */
+export function modalErrorBlock(text: string) {
+  if (!text || text.length > 500)
+    throw new RangeError('Modal error text must be 1–500 characters.');
+  return { type: 'alert' as const, level: 'error' as const, text: markdownText(text) };
+}

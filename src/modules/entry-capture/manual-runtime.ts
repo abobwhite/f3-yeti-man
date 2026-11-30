@@ -89,6 +89,7 @@ export function registerManualCapture(options: {
         view_id: opened.view.id,
         view: privateStatusView(
           editorErrorMessage(error instanceof Error ? error.message : 'OPEN_FAILED'),
+          'error',
         ),
       });
     }
@@ -238,6 +239,7 @@ export function registerManualCapture(options: {
           draft.viewId,
           privateStatusView(
             'Setup changed or is incomplete. Your proposed values are retained privately; open /yeti configure before retrying.',
+            'error',
           ),
         );
       }

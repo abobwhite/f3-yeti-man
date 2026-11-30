@@ -4,6 +4,7 @@ import {
   actionBlock,
   button,
   inputBlock as input,
+  modalErrorBlock,
   plainText,
   sectionBlock,
   textInputBlock,
@@ -190,7 +191,7 @@ export function editorView(draft: EntryDraft, config: ReadyConfiguration) {
       ),
       ...(draft.errorCode
         ? [
-            sectionBlock(editorErrorMessage(draft.errorCode, draft.entryId)),
+            modalErrorBlock(editorErrorMessage(draft.errorCode, draft.entryId)),
             ...(draft.conflictLink
               ? [sectionBlock(`<${draft.conflictLink}|View existing entry>`)]
               : []),
@@ -297,13 +298,13 @@ export function editorView(draft: EntryDraft, config: ReadyConfiguration) {
     ],
   };
 }
-export function privateStatusView(text: string) {
+export function privateStatusView(text: string, level?: 'error') {
   return {
     type: 'modal' as const,
     callback_id: 'yeti_manual_status',
     title: plainText('Yeti Man entry'),
     close: plainText('Close'),
-    blocks: [sectionBlock(text)],
+    blocks: [level === 'error' ? modalErrorBlock(text) : sectionBlock(text)],
   };
 }
 
@@ -315,7 +316,7 @@ export function editorSubmissionResponse(code: string) {
         : '*This private form is no longer current*\nThis Save attempt was not accepted. Another submission may already be processing. Check the saved summary, or close this window and reopen the entry.';
     return {
       response_action: 'update' as const,
-      view: privateStatusView(message),
+      view: privateStatusView(message, 'error'),
     };
   }
   return { response_action: 'errors' as const, errors: editorSubmissionErrors(code) };

@@ -221,3 +221,25 @@ test('capture time menu supports quarter-hour suggestions and temperature has a 
     '',
   );
 });
+
+test('form-wide failures use error alerts while retaining proposals and review controls', () => {
+  const f = manualFixture();
+  for (const errorCode of [
+    'ENTRY_VERSION_CONFLICT',
+    'CONFIGURATION_REVISION_CONFLICT',
+    'SEASON_LOCKED',
+    'NOT_FOUND_OR_FORBIDDEN',
+  ]) {
+    const view = editorView(
+      { ...f.draft, errorCode, values: { ...f.values, temperatureF: '-10' } },
+      f.config,
+    );
+    const alert = view.blocks.find((block) => block.type === 'alert');
+    assert.ok(alert);
+    assert.equal(alert.level, 'error');
+    assert.equal(alert.text.text, editorErrorMessage(errorCode));
+    assert.match(JSON.stringify(view), /yeti_manual_review/);
+    assert.match(JSON.stringify(view), /"initial_value":"-10"/);
+  }
+  assert.ok(privateStatusView('Saved.').blocks.every((block) => String(block.type) !== 'alert'));
+});
