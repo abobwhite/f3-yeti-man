@@ -132,11 +132,15 @@ export function createWorkspaceContextProvider(db: Db, client: MongoClient, appI
     async withAdminCommit<T>(
       context: WorkspaceContext,
       action: (session: ClientSession) => Promise<T>,
+      limits?: { maxAttempts: number; deadline: number },
     ): Promise<T> {
       assertWorkspaceContext(context);
       const session = client.startSession();
+      let attempts = 0;
       try {
         return await session.withTransaction(async () => {
+          if (limits && (++attempts > limits.maxAttempts || Date.now() > limits.deadline))
+            throw new Error('ADMIN_TRANSACTION_RETRY_EXHAUSTED');
           const installation = await installations.updateOne(
             { _id: context.teamId, teamId: context.teamId, appId, active: true },
             { $inc: { authorizationFence: 1 } },

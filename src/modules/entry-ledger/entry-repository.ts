@@ -1,6 +1,7 @@
 import type { ClientSession, Db } from 'mongodb';
 import { z } from 'zod';
 import { assertWorkspaceContext, type WorkspaceContext } from '../workspace-foundation/context.ts';
+import { publishedEntry } from './published-scores.ts';
 import { temperatureSchema, workoutReferenceSchema } from './types.ts';
 
 const id = z.string().regex(/^[A-Z][A-Z0-9]+$/);
@@ -75,7 +76,8 @@ export const outboxSchema = z.object({
   operationKey: z.string().min(1),
   entryId: z.uuid(),
   desiredRevision: z.number().int().positive(),
-  destination: id,
+  desiredGenerationId: z.string().min(1).optional(),
+  destination: id.optional(),
   kind: z.literal('entry-summary'),
   status: z.literal('pending'),
   createdAt: z.date(),
@@ -87,10 +89,11 @@ export function createEntryRepository(db: Db) {
     assertWorkspaceContext(context);
     return { teamId: context.teamId, regionId: context.regionId };
   };
-  const decode = (value: unknown) => (value === null ? null : entrySchema.parse(value));
+  const decode = async (value: unknown, session?: ClientSession) =>
+    value === null ? null : publishedEntry(db, entrySchema.parse(value), session);
   return {
     async get(context: WorkspaceContext, entryId: string, session?: ClientSession) {
-      return decode(await entries.findOne({ ...scope(context), entryId }, { session }));
+      return decode(await entries.findOne({ ...scope(context), entryId }, { session }), session);
     },
     async byReference(
       context: WorkspaceContext,
@@ -107,6 +110,7 @@ export function createEntryRepository(db: Db) {
           },
           { session },
         ),
+        session,
       );
     },
     async bySource(
@@ -124,6 +128,7 @@ export function createEntryRepository(db: Db) {
       const link = sourceSchema.extend({ entryId: z.uuid() }).parse(raw);
       return decode(
         await entries.findOne({ ...scope(context), entryId: link.entryId }, { session }),
+        session,
       );
     },
     async receipt(context: WorkspaceContext, operationKey: string, session?: ClientSession) {
@@ -205,6 +210,7 @@ export function createEntryRepository(db: Db) {
           operationKey: receipt.operationKey,
           entryId: after.entryId,
           desiredRevision: after.version,
+          desiredGenerationId: after.generationId,
           destination,
           kind: 'entry-summary',
           status: 'pending',

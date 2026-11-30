@@ -168,8 +168,9 @@ function harness() {
       previous: MessageView['previous'],
       version: number,
       pendingRedirects: MessageView['pendingRedirects'] = [],
+      generationId?: string,
     ) {
-      Object.assign(view, { canonical, previous, version, pendingRedirects });
+      Object.assign(view, { canonical, previous, version, pendingRedirects, generationId });
     },
     async release(_c: unknown, original: MessageView, status: MessageView['status']) {
       if (view.leaseId === original.leaseId) {
@@ -385,4 +386,22 @@ test('summary uses concise bold labels, MM-DD-YYYY and region-local audit timest
   assert.equal(result.text.includes('Source Qs'), false);
   assert.equal(result.text.includes('/yeti edit'), false);
   assert.equal(state.entry.sourceQUserIds[0], 'UQ');
+});
+
+test('same fact version with a new scoring generation requires a summary refresh before a current link is offered', async () => {
+  const h = harness();
+  await h.delivery.deliver(h.context, 'initial');
+  assert.ok(await h.delivery.currentLink(h.context, entryId));
+  h.state.entry.generationId = 'new-generation';
+  h.state.entry.pointsPerPax = 4;
+  assert.equal(await h.delivery.currentLink(h.context, entryId), undefined);
+  assert.match((await h.delivery.confirmation(h.context, entryId)).text, /update pending/);
+  await h.delivery.deliver(h.context, 'scoring-change');
+  assert.equal(h.view().generationId, 'new-generation');
+  assert.equal(h.view().version, 2);
+  assert.ok(await h.delivery.currentLink(h.context, entryId));
+  // A delayed older outbox intent reloads the same newest generation; it cannot roll scores back.
+  await h.delivery.deliver(h.context, 'old-save');
+  assert.equal(h.view().generationId, 'new-generation');
+  assert.equal(h.calls.filter((call) => call.startsWith('post')).length, 1);
 });

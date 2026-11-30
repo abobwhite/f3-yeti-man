@@ -1,0 +1,40 @@
+# T19B scoring publication
+
+Issue [#22](https://github.com/abobwhite/f3-yeti-man/issues/22), following merged T19A PR #86 (`c085c63`). Contracts: CONFIG-15/16, LEDGER-04/21, REPORT-13 and COMMON transaction/tenant rules.
+
+## Publication and recovery
+
+`createGenerationPublication().publishNext(context, operationId)` is an admin provider, exported by app composition for T20. It publishes at most one complete season per transaction. It checks the original configuration revision/policy/operation, writes the catalog seal, compares the entire open-season set, checks all captured season versions/mutation fences and verifies already published pointers. Before changing a pointer it validates exact retained-fact/projection/audit counts, identity coverage, fact versions and the full recomputed scoring/audit intent, including archived entries.
+
+Validation reads are bounded by T18's reviewed-preview limit of 10,000 retained entries; bulk projection resolution avoids a query per entry. Publication writes only pointers, seals, operation checkpoints, publication audit and refresh/invalidation intent. It never rewrites all source facts. Larger histories still require the existing capacity-error path and a future larger-preview design; this slice does not remove that limit.
+
+Each season pointer becomes visible with its audit and refresh intent atomically. All affected seasons remain fenced and labeled pending until every open season has published. The final transaction activates the canonical regional policy through foundation, appends its configuration revision, releases season/catalog fences and marks the operation completed. Locked seasons and immutable fact/scoring history are retained. Replays of completed operations return the existing result. Failed publication retains fences and records an error; T19A `resume` selects staging, staged or publishing from the durable checkpoints, with the same operation ID and existing five-retry budget.
+
+Scoring coordinator transaction limits now start before authorization-fence writes, via the optional foundation admin-transaction limits. The guard bounds retries of those writes too; it does not rely on the installed driver's deprecated, ineffective `timeoutMS` option. No existing default for unrelated callers changes.
+
+## Reader and summary contracts
+
+Entry getters, reference/source lookup, summaries, scoring previews and later recalculation baselines resolve scores through `publishedScoring`, using the same snapshot/session as their facts. A pointer requires an immutable projection matching tenant, entry, season, current fact version, generation and policy; a missing projection fails closed. Seasons without a pointer retain their original recorded scores. New/modified entries after release write projections in the destination season's published generation. Their audit baseline reflects published scores, even when physical cached score fields on the old fact still contain an earlier value.
+
+`entries.readPublishedPage` returns a tenant/actor-bound opaque cursor, `readId`, generation, explicit pending warning and `shareable` flag. Pages share a captured season version, mutation fence and generation; later changes reject continuation with `READ_REFRESH_REQUIRED`. Receipts expire after fifteen minutes and publication deletes affected receipts. A read can race publication and still return its earlier snapshot, so future reporting must retain `readId` on disposable caches/unshared snapshots and call `entries.assertCurrentRead(context, readId)` before treating them as current or sharing. The guard rejects pending, expired or changed receipts. Reporting/cache storage and Share are later tasks; this repository has no reporting cache collections to invalidate directly. This is a read-validation primitive, not an atomic Share command: T21/T23 must coordinate revalidation and Share outbox intent with the publication fence in a shared transaction before wiring a delivery path. Historical shared snapshots remain separate historical artifacts.
+
+Publication enqueues unique per-season refresh manifests transactionally. The summary runtime expands one manifest in batches of 1–500, with cursor and outbox intents committed together. Entry-summary jobs carry desired fact revision and generation as hints, and delivery always reloads current authoritative state. A completion refresh removes pending labels for earlier published seasons. Summary view checkpoints/current-link checks include generation as well as fact version, preventing a same-version policy change from appearing already delivered. Legacy views acquire a generation checkpoint on their next successful delivery.
+
+## Acceptance evidence
+
+`tests/integration/entry-ledger/generation-publication.test.ts` uses isolated real replica sets and verifies:
+
+- Multiple pages before/after publication, stale/expired/other-actor cursors, pending Share denial and invalidation after a fact edit.
+- Full rollback on incomplete/wrong-version projection; retained fences/error, same-operation resume and no cached-score fallback after projection loss.
+- Concurrent publication versus season creation, reopen and configuration activation; omitted season, configuration revision, mutation-fence and published-pointer changes reject publication.
+- Per-season progress remains regionally pending; empty/all-locked catalogs, locked-state preservation, admin revocation/foreign-tenant denial and bounded authorization retries.
+- Subsequent Modify/new Save/source lookup and a second scoring migration use published scores/generations; immutable entry facts/revisions stay intact through scoring.
+- Published 39/40-point patch changes, positive versus zero-point qualifying days, and archived attendance exclusion.
+- Concurrent bounded refresh continuation produces one intent per entry/phase with matching generation/fact-version hints.
+- Actual child-worker SIGKILL after transactional writes but before commit, and immediately after commit. Before-commit visibility stays old/pending; post-commit visibility stays new/complete; restart/replay creates exactly one publication and one configuration revision. The test explicitly expires only the killed worker's server session and waits for its transaction cleanup, avoiding the server's default orphan-transaction delay; see [MongoDB killSessions](https://www.mongodb.com/docs/manual/reference/command/killsessions/). Concurrent resumes may hit the explicit retry budget; a later same-operation replay succeeds.
+
+Runtime verification uses Node 26.13.1, MongoDB driver 7.9.1 and real MongoDB 8.0.30 replica sets. Index declarations use `createIndexes` with explicit key/options documents, checked against the installed driver declarations and [MongoDB index guidance](https://www.mongodb.com/docs/drivers/node/current/indexes/).
+
+Pure unit coverage checks publication completeness, exact published resolution, recomputed immutable scoring/audit intent, tenant-bound refresh job transformations and same-fact-version summary refreshes. Existing staging, scoring, duplicate, tenant and lock assertions remain enabled. T20's admin application UI, activation worker and unlock catch-up are not wired here. No live Slack messages or production data were used.
+
+Final verification: `npm run test:module -- entry-ledger` exit 0 (74 tests, `/tmp/yeti-t19b-module-final.log`); `npm run check` exit 0 (156 unit / 86 integration tests; 99.29% lines / 92.05% branches; `/tmp/yeti-t19b-check-final.log`). Checked source/test snapshot SHA-256: `3dc0dfee3a3eae2d78427afb2b431101774444751140408e521c1c1bcb1d96c4`, based on merged `c085c63`. The final HTTP test waits for its scoring-preview worker acknowledgement before closing fake Slack; the focused cleanup check also passed (`/tmp/yeti-t19b-http-cleanup.log`). No thresholds or assertions were relaxed. Only verification/handoff documentation changed after the checked snapshot.

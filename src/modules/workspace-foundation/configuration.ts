@@ -16,6 +16,7 @@ import {
 import { configurationChange, establishesMapping } from './configuration-rules.ts';
 import { assertWorkspaceContext, type WorkspaceContext } from './context.ts';
 import { requireMember } from './members.ts';
+import { proposedPolicySchema } from './scoring-policies.ts';
 
 const slackId = z.string().regex(/^[A-Z][A-Z0-9]+$/);
 const slot = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/);
@@ -55,7 +56,7 @@ const configurationSchema = setupInputSchema.extend({
       operationId: z.uuid(),
       desiredPolicyId: z.uuid(),
       desiredPolicyRevision: z.number().int().positive(),
-      status: z.enum(['staging', 'staged', 'error']),
+      status: z.enum(['staging', 'staged', 'publishing', 'error']),
     })
     .optional(),
 });
@@ -380,7 +381,7 @@ export function createConfigurationProvider(db: Db, admin: AdminBoundary, now = 
     async setScoringUpdateStatus(
       context: WorkspaceContext,
       operationId: string,
-      status: 'staging' | 'staged' | 'error',
+      status: 'staging' | 'staged' | 'publishing' | 'error',
       session: ClientSession,
     ) {
       await admin.requireAdmin(context, session);
@@ -396,8 +397,88 @@ export function createConfigurationProvider(db: Db, admin: AdminBoundary, now = 
       );
       if (result.matchedCount !== 1) throw new Error('SCORING_UPDATE_OPERATION_CONFLICT');
     },
+    async completeScoringUpdate(
+      context: WorkspaceContext,
+      operationId: string,
+      expectedRevision: number,
+      rawPolicy: unknown,
+      session: ClientSession,
+    ) {
+      await admin.requireAdmin(context, session);
+      const policy = proposedPolicySchema.parse(rawPolicy);
+      const prior = await rawConfiguration(context, session);
+      if (
+        !prior ||
+        prior.revision !== expectedRevision ||
+        prior.scoringUpdate?.operationId !== operationId ||
+        prior.scoringUpdate.desiredPolicyId !== policy._id ||
+        prior.scoringUpdate.desiredPolicyRevision !== policy.revision ||
+        policy.teamId !== context.teamId ||
+        policy.regionId !== context.regionId ||
+        policy.basePolicyId !== prior.scoringPolicyId ||
+        policy.basePolicyRevision !== prior.scoringPolicyRevision
+      )
+        throw new Error('SCORING_UPDATE_OPERATION_CONFLICT');
+      validateScoringBands(policy.bands);
+      const { scoringUpdate: _pending, ...base } = prior;
+      const timestamp = now();
+      const next = configurationSchema.parse({
+        ...base,
+        scoringBands: policy.bands,
+        scoringPolicyId: policy._id,
+        scoringPolicyRevision: policy.revision,
+        revision: prior.revision + 1,
+        fence: prior.fence + 1,
+        confirmedBy: context.actorUserId,
+        confirmedAt: timestamp,
+      });
+      await policies.insertOne(
+        {
+          _id: policy._id,
+          teamId: context.teamId,
+          regionId: context.regionId,
+          revision: policy.revision,
+          bands: policy.bands,
+          confirmedBy: context.actorUserId,
+          confirmedAt: timestamp,
+        },
+        { session },
+      );
+      const result = await configs.replaceOne(
+        {
+          _id: context.teamId,
+          teamId: context.teamId,
+          regionId: context.regionId,
+          revision: expectedRevision,
+          'scoringUpdate.operationId': operationId,
+        },
+        next,
+        { session },
+      );
+      if (result.matchedCount !== 1) throw new Error('SCORING_UPDATE_OPERATION_CONFLICT');
+      await db.collection('configurationRevisions').insertOne(
+        configurationRevisionSchema.parse({
+          teamId: context.teamId,
+          regionId: context.regionId,
+          revision: next.revision,
+          actorUserId: context.actorUserId,
+          committedAt: timestamp,
+          before: prior,
+          after: next,
+        }),
+        { session },
+      );
+      return next;
+    },
     rawConfiguration,
     getSetupStatus: status,
+    async readConfigured(context: WorkspaceContext, session: ClientSession) {
+      const result = await status(context, session);
+      if (!result.ready) throw new Error(`SETUP_REQUIRED:${result.missingSettings.join('|')}`);
+      const config = await rawConfiguration(context, session);
+      if (!config) throw new Error('SETUP_REQUIRED');
+      return config;
+    },
     async assertConfigured(
       context: WorkspaceContext,
       expectedRevision?: number,

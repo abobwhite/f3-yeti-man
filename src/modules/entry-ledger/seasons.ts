@@ -188,18 +188,22 @@ export function createSeasonProvider(db: Db, admin: AdminBoundary, now = () => n
           const configuration = await readConfiguration?.(context, session);
           const outdated =
             configuration &&
-            (await db.collection('entries').findOne(
-              {
-                teamId: context.teamId,
-                regionId: context.regionId,
-                seasonId: before.seasonId,
-                $or: [
-                  { scoringPolicyId: { $ne: configuration.scoringPolicyId } },
-                  { scoringPolicyRevision: { $ne: configuration.scoringPolicyRevision } },
-                ],
-              },
-              { session, projection: { _id: 1 } },
-            ));
+            (before.publishedScoring
+              ? before.publishedScoring.scoringPolicyId !== configuration.scoringPolicyId ||
+                before.publishedScoring.scoringPolicyRevision !==
+                  configuration.scoringPolicyRevision
+              : await db.collection('entries').findOne(
+                  {
+                    teamId: context.teamId,
+                    regionId: context.regionId,
+                    seasonId: before.seasonId,
+                    $or: [
+                      { scoringPolicyId: { $ne: configuration.scoringPolicyId } },
+                      { scoringPolicyRevision: { $ne: configuration.scoringPolicyRevision } },
+                    ],
+                  },
+                  { session, projection: { _id: 1 } },
+                ));
           if (outdated) {
             if (!unlockCatchup) throw new Error('SEASON_POLICY_CATCHUP_REQUIRED');
             await unlockCatchup(context, before, session);

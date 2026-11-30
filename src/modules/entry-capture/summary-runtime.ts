@@ -94,6 +94,17 @@ export function createSummaryRuntime(options: {
   return {
     delivery,
     async runOnce() {
+      const refresh = await options.entries.nextPublicationRefresh();
+      if (refresh) {
+        const context = await options.contexts.resolveWorkspaceContext({
+          teamId: refresh.teamId,
+          actorUserId: refresh.actorUserId,
+          appId: options.appId,
+        });
+        if (context.regionId !== refresh.regionId)
+          throw new Error('SUMMARY_TENANT_MAPPING_CHANGED');
+        await options.entries.queuePublicationRefresh(context, refresh);
+      }
       const next = await outbox.next();
       if (!next) return;
       const context = await options.contexts.resolveWorkspaceContext({
