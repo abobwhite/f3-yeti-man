@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "runId": "06eb1630-af4f-4cce-ae37-083774495653",
   "startedAt": "2026-11-30T04:49:24.884Z",
-  "completedAt": "2026-11-30T16:36:53.518Z",
+  "completedAt": "2026-11-30T18:12:22.167Z",
   "node": "v26.13.1",
   "workspace": "sandbox",
   "status": "incomplete",
@@ -29,12 +29,12 @@
     },
     {
       "id": "non_ao_cancel",
-      "status": "not_run",
+      "status": "passed",
       "evidence": "readback_and_operator"
     },
     {
       "id": "non_ao_save",
-      "status": "not_run",
+      "status": "passed",
       "evidence": "readback_and_operator"
     },
     {
@@ -49,7 +49,7 @@
     },
     {
       "id": "duplicate",
-      "status": "not_run",
+      "status": "passed",
       "evidence": "readback_and_operator"
     },
     {
