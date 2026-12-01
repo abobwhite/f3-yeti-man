@@ -4,6 +4,7 @@ import { validateScoringBands } from '../../shared/scoring-bands.ts';
 import { assertWorkspaceContext, type WorkspaceContext } from '../workspace-foundation/context.ts';
 import { proposedPolicySchema } from '../workspace-foundation/scoring-policies.ts';
 import { entrySchema } from './entry-repository.ts';
+import { publishedEntries } from './published-scores.ts';
 import { stagedRevisionSchema, stagedScoreSchema } from './recalculation-batches.ts';
 export const seasonProgressSchema = z.object({
   seasonId: z.uuid(),
@@ -13,7 +14,7 @@ export const seasonProgressSchema = z.object({
   expectedCount: z.number().int().nonnegative(),
   stagedCount: z.number().int().nonnegative(),
   cursor: z.string().optional(),
-  status: z.enum(['pending', 'staged']),
+  status: z.enum(['pending', 'staged', 'published']),
 });
 export const recalculationSchema = z
   .object({
@@ -29,7 +30,9 @@ export const recalculationSchema = z
     desiredPolicy: proposedPolicySchema,
     configurationRevision: z.number().int().positive(),
     seasons: z.array(seasonProgressSchema),
-    status: z.enum(['staging', 'staged', 'error']),
+    status: z.enum(['staging', 'staged', 'publishing', 'completed', 'error']),
+    completedAt: z.date().optional(),
+    completedBy: z.string().optional(),
     version: z.number().int().positive(),
     retryCount: z.number().int().nonnegative().max(5),
     errorCode: z.string().max(100).optional(),
@@ -53,6 +56,28 @@ export async function provisionScoreGenerationIndexes(db: Db) {
   await db
     .collection('scoringRecalculations')
     .createIndexes([{ key: { teamId: 1, regionId: 1, operationKey: 1 }, unique: true }]);
+  await db
+    .collection('scoreSummaryRefreshes')
+    .createIndexes([
+      { key: { teamId: 1, regionId: 1, operationId: 1, seasonId: 1, phase: 1 }, unique: true },
+    ]);
+  await db
+    .collection('ledgerReadCursors')
+    .createIndexes([
+      { key: { expiresAt: 1 }, expireAfterSeconds: 0 },
+      { key: { teamId: 1, regionId: 1, seasonId: 1 } },
+    ]);
+  await db
+    .collection('scoreSummaryRefreshes')
+    .createIndexes([{ key: { status: 1, createdAt: 1 } }]);
+  await db
+    .collection('scoringPublications')
+    .createIndexes([
+      { key: { teamId: 1, regionId: 1, operationId: 1, seasonId: 1 }, unique: true },
+    ]);
+  await db
+    .collection('entryScoreGenerations')
+    .createIndexes([{ key: { teamId: 1, regionId: 1, generationId: 1, entryId: 1 } }]);
   await db
     .collection('entries')
     .createIndexes([{ key: { teamId: 1, regionId: 1, seasonId: 1, entryId: 1 } }]);
@@ -170,17 +195,20 @@ export function createScoreGenerationRepository(db: Db) {
       limit: number,
       session: ClientSession,
     ) {
-      return (
-        await db
-          .collection('entries')
-          .find(
-            { ...scope(c), seasonId, ...(cursor ? { entryId: { $gt: cursor } } : {}) },
-            { session },
-          )
-          .sort({ entryId: 1 })
-          .limit(limit)
-          .toArray()
-      ).map((raw) => entrySchema.parse(raw));
+      const raw = await db
+        .collection('entries')
+        .find(
+          { ...scope(c), seasonId, ...(cursor ? { entryId: { $gt: cursor } } : {}) },
+          { session },
+        )
+        .sort({ entryId: 1 })
+        .limit(limit)
+        .toArray();
+      return publishedEntries(
+        db,
+        raw.map((value) => entrySchema.parse(value)),
+        session,
+      );
     },
     async stage(
       c: WorkspaceContext,

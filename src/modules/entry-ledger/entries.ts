@@ -18,6 +18,8 @@ import {
   duplicateEntry,
   parseSaveCommand,
 } from './entry-rules.ts';
+import { createGenerationRefreshes } from './generation-refreshes.ts';
+import { createPublishedReads } from './published-reads.ts';
 import { fenceOpenSeasons } from './season-fence.ts';
 import { createSeasonRepository } from './season-repository.ts';
 import { workoutReferenceInputSchema } from './types.ts';
@@ -31,6 +33,7 @@ type Dependencies = {
   foundation: {
     assertActive(context: WorkspaceContext, session?: ClientSession): Promise<unknown>;
     fenceActive(context: WorkspaceContext, session: ClientSession): Promise<void>;
+    readConfigured?(context: WorkspaceContext, session: ClientSession): Promise<ReadyConfiguration>;
     assertConfigured(
       context: WorkspaceContext,
       revision?: number,
@@ -56,7 +59,42 @@ export function createEntryProvider({
     await requireMember(context, context.actorUserId, client, foundation.assertActive);
     return client;
   }
+  const refreshes = createGenerationRefreshes(db, client, foundation.fenceActive);
+  const reads = createPublishedReads(
+    db,
+    client,
+    async (context, session) => {
+      await foundation.assertActive(context, session);
+      if (session && foundation.readConfigured) await foundation.readConfigured(context, session);
+      else await foundation.assertConfigured(context, undefined, session);
+    },
+    now,
+  );
+  async function snapshot<T>(action: (session: ClientSession) => Promise<T>) {
+    const session = client.startSession();
+    try {
+      return await session.withTransaction(() => action(session), {
+        readConcern: { level: 'snapshot' },
+        maxCommitTimeMS: 5000,
+      });
+    } finally {
+      await session.endSession();
+    }
+  }
   return {
+    nextPublicationRefresh: refreshes.next,
+    queuePublicationRefresh: refreshes.queue,
+    async readPublishedPage(
+      context: WorkspaceContext,
+      input: { seasonId?: string; cursor?: string; limit?: number },
+    ) {
+      await authorize(context);
+      return reads.page(context, input);
+    },
+    async assertCurrentRead(context: WorkspaceContext, readId: string, forShare = true) {
+      await authorize(context);
+      return reads.assertCurrent(context, readId, forShare);
+    },
     async getSaveReceipt(context: WorkspaceContext, operationKey: string) {
       await authorize(context);
       z.string().min(1).max(200).parse(operationKey);
@@ -67,28 +105,33 @@ export function createEntryProvider({
     },
     async getSummaryState(context: WorkspaceContext, entryId: string) {
       assertWorkspaceContext(context);
-      const config = await foundation.assertConfigured(context);
-      const entry = await repository.get(context, z.uuid().parse(entryId));
-      if (!entry) throw new Error('NOT_FOUND_OR_FORBIDDEN');
-      const season = await seasons.get(context.teamId, context.regionId, entry.seasonId);
-      const ao = config.aos.find((item) => item.aoId === entry.workoutReference.aoId);
-      if (!season || !ao) throw new Error('SUMMARY_CONFIGURATION_UNAVAILABLE');
-      // Authoritative entry scores are published facts; staged projections are never queried here.
-      return {
-        entry,
-        aoName: ao.name,
-        channelId: ao.channelId,
-        locked: season.locked,
-        warnings: season.pendingScoringOperationId
-          ? [
-              `Scoring update ${season.pendingScoringOperationId} in progress — showing the last published scores.`,
-            ]
-          : [],
-      };
+      return snapshot(async (session) => {
+        const config = await (foundation.readConfigured
+          ? foundation.readConfigured(context, session)
+          : foundation.assertConfigured(context, undefined, session));
+        const entry = await repository.get(context, z.uuid().parse(entryId), session);
+        if (!entry) throw new Error('NOT_FOUND_OR_FORBIDDEN');
+        const season = await seasons.get(context.teamId, context.regionId, entry.seasonId, session);
+        const ao = config.aos.find((item) => item.aoId === entry.workoutReference.aoId);
+        if (!season || !ao) throw new Error('SUMMARY_CONFIGURATION_UNAVAILABLE');
+        return {
+          entry,
+          aoName: ao.name,
+          channelId: ao.channelId,
+          locked: season.locked,
+          warnings: season.pendingScoringOperationId
+            ? [
+                `Scoring update ${season.pendingScoringOperationId} in progress — showing the last published scores.`,
+              ]
+            : [],
+        };
+      });
     },
     async getEntry(context: WorkspaceContext, entryId: string) {
       await authorize(context);
-      const entry = await repository.get(context, z.uuid().parse(entryId));
+      const entry = await snapshot((session) =>
+        repository.get(context, z.uuid().parse(entryId), session),
+      );
       if (!entry) throw new Error('NOT_FOUND_OR_FORBIDDEN');
       return entry;
     },
@@ -97,16 +140,21 @@ export function createEntryProvider({
       reference: { aoId: string; localDate: string; localStartTime: string },
     ) {
       await authorize(context);
-      return repository.byReference(
-        context,
-        workoutReferenceInputSchema
-          .pick({ aoId: true, localDate: true, localStartTime: true })
-          .parse(reference),
+      return snapshot((session) =>
+        repository.byReference(
+          context,
+          workoutReferenceInputSchema
+            .pick({ aoId: true, localDate: true, localStartTime: true })
+            .parse(reference),
+          session,
+        ),
       );
     },
     async findBySource(context: WorkspaceContext, source: unknown) {
       await authorize(context);
-      return repository.bySource(context, sourceSchema.parse(source));
+      return snapshot((session) =>
+        repository.bySource(context, sourceSchema.parse(source), session),
+      );
     },
     async saveEntry(
       context: WorkspaceContext,
@@ -127,7 +175,10 @@ export function createEntryProvider({
         assertReceiptMatches(committed, context.actorUserId, payloadHash);
         return committed;
       }
-      const priorEntry = input.entryId ? await repository.get(context, input.entryId) : null;
+      const priorEntryId = input.entryId;
+      const priorEntry = priorEntryId
+        ? await snapshot((session) => repository.get(context, priorEntryId, session))
+        : null;
       await validateNewAttendees(
         context,
         input.reference.paxUserIds,
@@ -222,6 +273,14 @@ export function createEntryProvider({
               season.seasonId,
               timestamp,
             );
+            if (season.publishedScoring) {
+              if (
+                season.publishedScoring.scoringPolicyId !== config.scoringPolicyId ||
+                season.publishedScoring.scoringPolicyRevision !== config.scoringPolicyRevision
+              )
+                throw new Error('SEASON_POLICY_CATCHUP_REQUIRED');
+              after.generationId = season.publishedScoring.generationId;
+            }
             const entryId = after.entryId;
             const receipt: SaveReceipt = {
               teamId: context.teamId,

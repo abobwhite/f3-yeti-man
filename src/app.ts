@@ -9,6 +9,7 @@ import { createSummaryRuntime } from './modules/entry-capture/summary-runtime.ts
 import { createAdminConfiguration } from './modules/entry-ledger/admin-configuration.ts';
 import { createEntryProvider } from './modules/entry-ledger/entries.ts';
 import { provisionEntryIndexes } from './modules/entry-ledger/indexes.ts';
+import { createGenerationPublication } from './modules/entry-ledger/publish-generation.ts';
 import { provisionScoreGenerationIndexes } from './modules/entry-ledger/score-generations.ts';
 import {
   registerScoringHomeRuntime,
@@ -178,6 +179,11 @@ const scoring = createScoringPreviewProvider({
   contexts: workspaceContexts,
   configuration,
 });
+export const generationPublication = createGenerationPublication({
+  db: database.db,
+  contexts: workspaceContexts,
+  configuration,
+});
 export const recalculations = createScoringRecalculations({
   db: database.db,
   contexts: workspaceContexts,
@@ -265,6 +271,7 @@ export const entries = createEntryProvider({
     assertActive: workspaceContexts.assertActive,
     fenceActive: workspaceContexts.fenceActive,
     assertConfigured: configuration.assertConfigured,
+    readConfigured: configuration.readConfigured,
   },
   slack: tenantSlack.channels,
 });

@@ -4,6 +4,7 @@ import type { WorkspaceContext } from '../workspace-foundation/context.ts';
 import { assertWorkspaceContext } from '../workspace-foundation/context.ts';
 import { proposedPolicySchema } from '../workspace-foundation/scoring-policies.ts';
 import { entrySchema } from './entry-repository.ts';
+import { publishedEntries } from './published-scores.ts';
 import { createSeasonRepository } from './season-repository.ts';
 
 const metric = z.object({
@@ -116,7 +117,11 @@ export function createScoringPreviewRepository(db: Db) {
         .limit(10001)
         .toArray();
       if (raw.length > 10000) throw new Error('SCORING_PREVIEW_CAPACITY_EXCEEDED');
-      const entries = raw.map((x) => entrySchema.parse(x));
+      const entries = await publishedEntries(
+        db,
+        raw.map((x) => entrySchema.parse(x)),
+        session,
+      );
       const lockedCounts: Record<string, number> = {};
       for (const season of seasons.filter((s) => s.locked))
         lockedCounts[season.seasonId] = await db

@@ -37,14 +37,14 @@ export function createScoringRecalculations(options: {
     c: WorkspaceContext,
     action: (session: ClientSession) => Promise<T>,
   ) {
-    let attempts = 0;
-    const deadline = Date.now() + 10000;
-    return contexts.withAdminCommit(c, async (session) => {
-      if (++attempts > 3 || Date.now() > deadline)
-        throw new Error('RECALCULATION_TRANSACTION_RETRY_EXHAUSTED');
-      await contexts.requireAdmin(c, session);
-      return action(session);
-    });
+    return contexts.withAdminCommit(
+      c,
+      async (session) => {
+        await contexts.requireAdmin(c, session);
+        return action(session);
+      },
+      { maxAttempts: 3, deadline: Date.now() + 10000 },
+    );
   }
   async function assertOperation(c: WorkspaceContext, op: Recalculation, session: ClientSession) {
     const config = await configuration.rawConfiguration(c, session);
@@ -152,8 +152,8 @@ export function createScoringRecalculations(options: {
       try {
         return await transaction(c, async (session) => {
           const op = await repository.get(c, operationId, session);
+          if (['staged', 'publishing', 'completed'].includes(op.status)) return op;
           await assertOperation(c, op, session);
-          if (op.status === 'staged') return op;
           if (op.status === 'error') throw new Error('RECALCULATION_RESUME_REQUIRED');
           const index = op.seasons.findIndex((s) => s.status === 'pending'),
             progress = op.seasons[index];
@@ -207,7 +207,7 @@ export function createScoringRecalculations(options: {
         try {
           await transaction(c, async (session) => {
             const op = await repository.get(c, operationId, session);
-            if (op.status === 'staged' || op.status === 'error') return;
+            if (op.status !== 'staging') return;
             await repository.replace(
               c,
               op,
@@ -234,15 +234,18 @@ export function createScoringRecalculations(options: {
         await assertOperation(c, op, session);
         const retryCount = retryRecalculation(op.status, op.retryCount);
         const { errorCode: _error, ...previous } = op;
+        let status: 'staging' | 'staged' | 'publishing' = 'staged';
+        if (op.seasons.some((s) => s.status === 'pending')) status = 'staging';
+        else if (op.seasons.some((s) => s.status === 'published')) status = 'publishing';
         const next = recalculationSchema.parse({
           ...previous,
-          status: 'staging',
+          status,
           retryCount,
           version: op.version + 1,
           updatedAt: now(),
         });
         await repository.replace(c, op, next, session);
-        await configuration.setScoringUpdateStatus(c, operationId, 'staging', session);
+        await configuration.setScoringUpdateStatus(c, operationId, status, session);
         return next;
       });
     },

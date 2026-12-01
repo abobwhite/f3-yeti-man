@@ -24,6 +24,13 @@ export const seasonSchema = seasonInputSchema.safeExtend({
   version: z.number().int().positive(),
   mutationFence: z.number().int().nonnegative(),
   pendingScoringOperationId: z.uuid().optional(),
+  publishedScoring: z
+    .object({
+      generationId: z.string().min(1),
+      scoringPolicyId: z.uuid(),
+      scoringPolicyRevision: z.number().int().positive(),
+    })
+    .optional(),
   createdAt: z.date(),
   createdBy: z.string().min(1),
   updatedAt: z.date(),

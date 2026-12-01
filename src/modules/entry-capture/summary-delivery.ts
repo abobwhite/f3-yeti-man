@@ -45,7 +45,10 @@ export function createSummaryDelivery(options: {
   async function currentLink(context: WorkspaceContext, entryId: string) {
     const view = await options.views.get(context, entryId);
     const state = await options.loadState(context, entryId);
-    return view?.status === 'idle' && view.canonical && view.version >= state.entry.version
+    return view?.status === 'idle' &&
+      view.canonical &&
+      view.version >= state.entry.version &&
+      view.generationId === state.entry.generationId
       ? summaryLink(context.teamId, view.canonical.channelId, view.canonical.messageTs)
       : undefined;
   }
@@ -100,6 +103,7 @@ export function createSummaryDelivery(options: {
             previous,
             state.entry.version,
             pending,
+            state.entry.generationId,
           );
         }
         // Canonical delivery is now known. Redirects are idempotent and cannot make it uncertain.
@@ -122,9 +126,18 @@ export function createSummaryDelivery(options: {
             previous,
             state.entry.version,
             pending,
+            state.entry.generationId,
           );
         }
-        await options.views.checkpoint(context, view, canonical, previous, state.entry.version);
+        await options.views.checkpoint(
+          context,
+          view,
+          canonical,
+          previous,
+          state.entry.version,
+          [],
+          state.entry.generationId,
+        );
         await options.views.release(context, view, 'idle');
         sending = false;
         await options.outbox.finish(context, job, 'succeeded', now());

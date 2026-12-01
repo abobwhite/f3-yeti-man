@@ -19,6 +19,7 @@ const viewSchema = z.object({
   previous: z.array(ref).default([]),
   pendingRedirects: z.array(ref).optional(),
   version: z.number().int().nonnegative().default(0),
+  generationId: z.string().optional(),
   fixedChannelId: z.string().optional(),
 });
 export type MessageView = z.infer<typeof viewSchema>;
@@ -94,6 +95,7 @@ export function createMessageViews(db: Db) {
       previous: MessageReference[],
       version: number,
       pendingRedirects: MessageReference[] = [],
+      generationId?: string,
     ) {
       const result = await views.updateOne(
         { ...scope(context, view.entryId), leaseId: view.leaseId, status: 'sending' },
@@ -102,6 +104,7 @@ export function createMessageViews(db: Db) {
             canonical: ref.parse(canonical),
             previous: previous.map((item) => ref.parse(item)),
             version,
+            ...(generationId ? { generationId } : {}),
             pendingRedirects: pendingRedirects.map((item) => ref.parse(item)),
           },
         },
