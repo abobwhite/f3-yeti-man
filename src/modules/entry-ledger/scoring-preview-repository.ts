@@ -90,6 +90,15 @@ export function createScoringPreviewRepository(db: Db) {
       );
       return raw ? scoringPreviewSchema.parse(raw) : undefined;
     },
+    async noticeState(c: WorkspaceContext, id: string) {
+      const raw = await previews.findOne(
+        { ...scope(c), _id: z.uuid().parse(id), actorUserId: c.actorUserId },
+        { projection: { status: 1, expiresAt: 1 } },
+      );
+      return raw
+        ? z.object({ status: scoringPreviewSchema.shape.status, expiresAt: z.date() }).parse(raw)
+        : undefined;
+    },
     async markReviewedOperation(
       c: WorkspaceContext,
       id: string,

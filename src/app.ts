@@ -235,6 +235,7 @@ const scoringJobs = createScoringPreviewJobs({
   contexts: workspaceContexts,
   operations,
   scoring,
+  latestOperationUpdatedAt: async (context) => (await recalculations.latest(context))?.updatedAt,
   publishOutcome: publishAdminOutcome,
 });
 export const activationJobs = createScoringActivationJobs({
@@ -320,6 +321,7 @@ registerScoringHomeRuntime({
   scoring,
   jobs: scoringJobs,
   activation: activationJobs,
+  publishOutcome: publishAdminOutcome,
 });
 
 export const reportSnapshots = createReportSnapshots({

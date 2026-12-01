@@ -268,6 +268,7 @@ export function registerScoringHomeRuntime(options: {
   scoring: ReturnType<typeof createScoringPreviewProvider>;
   jobs: Pick<ScoringPreviewJobs, 'queueProposal' | 'queueReview'>;
   activation?: ScoringActivationControls;
+  publishOutcome?(c: WorkspaceContext, notice: string): Promise<void>;
 }) {
   const { app, contexts, configuration, scoring, jobs } = options;
   const resolve = (teamId: string, actorUserId: string) =>
@@ -498,9 +499,11 @@ export function registerScoringHomeRuntime(options: {
     async ({ ack, body, view }) => {
       await ack();
       try {
-        await scoring.cancel(
-          await resolve(body.team?.id ?? '', body.user.id),
-          z.uuid().parse(view.private_metadata),
+        const c = await resolve(body.team?.id ?? '', body.user.id);
+        await scoring.cancel(c, z.uuid().parse(view.private_metadata));
+        await options.publishOutcome?.(
+          c,
+          'Scoring preview cancelled. Reopen scoring configuration for a new proposal.',
         );
       } catch {
         app.logger.info('Stale scoring preview close ignored.');

@@ -468,6 +468,13 @@ test('local signed HTTP flow confirms setup, private Save/Modify/Cancel and real
         (await db.collection('scoringPreviews').findOne({ _id: cancelledPreview.private_metadata }))
           ?.status === 'cancelled',
     );
+    await eventually(() =>
+      [...s.views.values()].some(
+        (view) => view.type === 'home' && /Scoring preview cancelled/.test(JSON.stringify(view)),
+      ),
+    );
+    const cancelledHome = [...s.views.values()].findLast((view) => view.type === 'home');
+    assert.doesNotMatch(JSON.stringify(cancelledHome), /Scoring preview is ready/);
     assert.equal(await db.collection('scoringRecalculations').countDocuments({}), 0);
     assert.equal(
       (await db.collection('regionConfigurations').findOne({ teamId: 'TLOCAL' }))?.scoringPolicyId,
