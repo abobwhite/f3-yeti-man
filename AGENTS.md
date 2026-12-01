@@ -44,6 +44,13 @@ Use the installed toolchain from `package.json` and `package-lock.json` (Node 26
 - For the MongoDB Node.js driver 7.9+, avoid the deprecated two-argument `createIndex(indexSpec, options)` overload. Use `createIndexes([{ key: indexSpec, ...indexOptions }])` or the three-argument `createIndex(indexSpec, indexOptions, commandOptions)` overload. Check the installed driver's declarations and current MongoDB guidance before changing index code.
 - Keep secrets, database data, build output, coverage output and verbose logs out of tracked files.
 
+## Local sandbox configuration
+
+- Use `npm run dev -- --seed` (memory) or `npm run dev:docker-db -- --seed` (persistent Docker) with ignored `.dev-seed.json`; custom profiles use `--seed <path>` or `DEV_SEED_FILE`. See `config/dev-seed.example.json` and README. Seeding requires normal OAuth and invited public channels; existing configuration/catalog/history is preserved, never reset or overwritten.
+- The default profile has General AO on the existing `#general` channel: Mon 05:15 / Wed 05:30 (2/week); Random AO on existing `#random`: Tue 05:30 / Thu 06:30 / Fri 05:15 (3/week). Times are region-local (`America/Chicago` by default). Bind verified channel IDs; handle renamed/missing channels explicitly rather than creating or guessing channels.
+- The local sandbox profile contains actual workspace/channel/admin IDs and standard scoring, replies OFF and an open testing season. Keep it ignored and out of PRs/logs. Inspect the local profile for current identifiers; do not hardcode sandbox IDs in application code. A fresh memory run needs normal installation again; Docker retains installation/data. Leave the running sandbox, credentials and tunnel intact unless the user requests changes.
+- Seeded smoke tests must account for the actual weekday/time defaults. Both `#general` and `#random` are AOs; choose another explicitly verified unconfigured channel for non-AO capture tests. Do not overwrite the seed schedule to satisfy older smoke assumptions of daily 05:30 workouts.
+
 ## Handoff and efficiency
 
 - Update only the current handoff in `PROGRESS.md` at a batch boundary: task/requirement IDs, changed files, verification commands/results, blockers and next step. Record the checked revision and any later edits; never claim checks cover newer code.

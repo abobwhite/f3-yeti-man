@@ -5,12 +5,20 @@ import type { createAdminConfiguration } from '../modules/entry-ledger/admin-con
 import { defaultScoringBands } from '../modules/entry-ledger/scoring.ts';
 import { seasonInputSchema } from '../modules/entry-ledger/season-repository.ts';
 import type { ChannelClient } from '../modules/workspace-foundation/channels.ts';
-import { setupInputSchema, validateSetup } from '../modules/workspace-foundation/configuration.ts';
+import {
+  type SetupInput,
+  setupInputSchema,
+  validateSetup,
+} from '../modules/workspace-foundation/configuration.ts';
 import type {
   createWorkspaceContextProvider,
   WorkspaceContext,
 } from '../modules/workspace-foundation/context.ts';
 
+const defaultSchedules: SetupInput['aos'][number]['schedule'][] = [
+  { mon: ['05:15'], wed: ['05:30'] },
+  { tue: ['05:30'], thu: ['06:30'], fri: ['05:15'] },
+];
 const seedSchema = setupInputSchema
   .extend({
     teamId: z.string().regex(/^T[A-Z0-9]+$/),
@@ -26,15 +34,7 @@ const seedSchema = setupInputSchema
           .extend({
             aoId: z.uuid().optional(),
             active: z.boolean().default(true),
-            schedule: setupInputSchema.shape.aos.element.shape.schedule.default({
-              sun: ['05:30'],
-              mon: ['05:30'],
-              tue: ['05:30'],
-              wed: ['05:30'],
-              thu: ['05:30'],
-              fri: ['05:30'],
-              sat: ['05:30'],
-            }),
+            schedule: setupInputSchema.shape.aos.element.shape.schedule.optional(),
           })
           .strict(),
       )
@@ -84,7 +84,11 @@ export function buildDevSeed(input: unknown, now = new Date()) {
   const profile = seedSchema.parse(input);
   const configuration = validateSetup({
     ...profile,
-    aos: profile.aos.map((ao) => ({ ...ao, aoId: ao.aoId ?? randomUUID() })),
+    aos: profile.aos.map((ao, index) => ({
+      ...ao,
+      aoId: ao.aoId ?? randomUUID(),
+      schedule: ao.schedule ?? defaultSchedules[index === 0 ? 0 : 1],
+    })),
   });
   const parts = new Intl.DateTimeFormat('en-US', {
     timeZone: configuration.timezone,

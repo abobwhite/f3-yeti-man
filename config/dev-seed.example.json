@@ -4,8 +4,14 @@
   "timezone": "America/Chicago",
   "aos": [
     {
-      "name": "Sandbox AO",
-      "channelId": "C_REPLACE_WITH_SANDBOX_CHANNEL_ID"
+      "name": "General AO",
+      "channelId": "C_REPLACE_WITH_GENERAL_CHANNEL_ID",
+      "schedule": { "mon": ["05:15"], "wed": ["05:30"] }
+    },
+    {
+      "name": "Random AO",
+      "channelId": "C_REPLACE_WITH_RANDOM_CHANNEL_ID",
+      "schedule": { "tue": ["05:30"], "thu": ["06:30"], "fri": ["05:15"] }
     }
   ],
   "automaticBackblastRepliesEnabled": false

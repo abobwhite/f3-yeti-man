@@ -55,7 +55,11 @@ npm run dev -- --seed .dev-seed.scoring.json
 
 Alternatively set `DEV_SEED_FILE=.dev-seed.json` in your ignored `.env`. Without a profile, development startup behaves as before. Seeding is rejected in production, external database mode, or for a non-loopback MongoDB target.
 
-The minimal profile needs only `teamId` and at least one AO's `name` and `channelId`. Defaults are region name “Yeti Man sandbox”, `America/Chicago`, 05:30 on every weekday for each AO, the six standard scoring bands, automatic Backblast replies **OFF**, and an open `sandbox` season spanning 90 days before/after startup's region-local date. This keeps a fresh memory run usable without editing dates each time. IDs are real Slack IDs, not channel names; Slack Connect/private/unavailable channels are rejected and the bot must already be invited.
+The default example has two AOs mapped to your workspace's `#general` and `#random` channel IDs. General AO has Monday 05:15 and Wednesday 05:30 (two workouts/week); Random AO has Tuesday 05:30, Thursday 06:30 and Friday 05:15 (three workouts/week). When a profile omits schedules, the first AO gets the two-workout schedule and subsequent AOs get the three-workout schedule. Custom schedules remain supported. Channel IDs preserve identity if a channel has been renamed; channels are never created, renamed or joined automatically.
+
+A custom minimal profile needs `teamId` and at least one AO's `name` and `channelId`. Other defaults are region name “Yeti Man sandbox”, `America/Chicago`, the six standard scoring bands, automatic Backblast replies **OFF**, and an open `sandbox` season spanning 90 days before/after startup's region-local date. This keeps a fresh memory run usable without editing dates each time. IDs are real Slack IDs, not channel names; Slack Connect/private/unavailable channels are rejected and the bot must already be invited.
+
+For seeded sandbox smoke tests, use the configured weekdays/times rather than assuming daily 05:30 workouts. Both default channels are AOs; non-AO capture tests need a different verified unconfigured channel.
 
 You can override `regionName`, `timezone`, AO `aoId`/`active`/`schedule`, `scoringBands`, `automaticBackblastRepliesEnabled`, `trustedF3BotUserId`, and `seasons`. A schedule maps `sun`…`sat` to arrays of `HH:mm` times. Explicit seasons each require `selector`, `label`, `startDate` and `endDate` (inclusive ISO dates); they inherit the region timezone and start open. For example:
 
