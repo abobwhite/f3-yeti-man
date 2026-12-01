@@ -397,6 +397,65 @@ export function createConfigurationProvider(db: Db, admin: AdminBoundary, now = 
       );
       if (result.matchedCount !== 1) throw new Error('SCORING_UPDATE_OPERATION_CONFLICT');
     },
+    async completeScoringCatchup(
+      context: WorkspaceContext,
+      operationId: string,
+      expectedRevision: number,
+      rawPolicy: unknown,
+      session: ClientSession,
+    ) {
+      await admin.requireAdmin(context, session);
+      const policy = proposedPolicySchema.parse(rawPolicy);
+      const prior = await rawConfiguration(context, session);
+      if (
+        !prior ||
+        prior.revision !== expectedRevision ||
+        prior.scoringPolicyId !== policy._id ||
+        prior.scoringPolicyRevision !== policy.revision ||
+        policy.teamId !== context.teamId ||
+        policy.regionId !== context.regionId ||
+        JSON.stringify(validateScoringBands(policy.bands)) !==
+          JSON.stringify(validateScoringBands(prior.scoringBands)) ||
+        prior.scoringUpdate?.operationId !== operationId ||
+        prior.scoringUpdate.desiredPolicyId !== policy._id ||
+        prior.scoringUpdate.desiredPolicyRevision !== policy.revision
+      )
+        throw new Error('SCORING_UPDATE_OPERATION_CONFLICT');
+      const { scoringUpdate: _pending, ...base } = prior;
+      const timestamp = now();
+      const next = configurationSchema.parse({
+        ...base,
+        revision: prior.revision + 1,
+        fence: prior.fence + 1,
+        confirmedBy: context.actorUserId,
+        confirmedAt: timestamp,
+      });
+      const result = await configs.replaceOne(
+        {
+          _id: context.teamId,
+          teamId: context.teamId,
+          regionId: context.regionId,
+          revision: expectedRevision,
+          'scoringUpdate.operationId': operationId,
+        },
+        next,
+        { session },
+      );
+      if (result.matchedCount !== 1) throw new Error('SCORING_UPDATE_OPERATION_CONFLICT');
+      await db.collection('configurationRevisions').insertOne(
+        configurationRevisionSchema.parse({
+          teamId: context.teamId,
+          regionId: context.regionId,
+          revision: next.revision,
+          actorUserId: context.actorUserId,
+          committedAt: timestamp,
+          before: prior,
+          after: next,
+        }),
+        { session },
+      );
+      return next;
+    },
     async completeScoringUpdate(
       context: WorkspaceContext,
       operationId: string,

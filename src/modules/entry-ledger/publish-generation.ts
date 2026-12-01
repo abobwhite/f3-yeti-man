@@ -37,7 +37,10 @@ export function createGenerationPublication(options: {
   >;
   configuration: Pick<
     ReturnType<typeof createConfigurationProvider>,
-    'rawConfiguration' | 'setScoringUpdateStatus' | 'completeScoringUpdate'
+    | 'rawConfiguration'
+    | 'setScoringUpdateStatus'
+    | 'completeScoringUpdate'
+    | 'completeScoringCatchup'
   >;
   now?: () => Date;
 }) {
@@ -90,7 +93,11 @@ export function createGenerationPublication(options: {
             { session },
           );
           if (catalog.matchedCount !== 1) throw new Error('RECALCULATION_CATALOG_CHANGED');
-          const open = (await seasons.list(c.teamId, c.regionId, session)).filter((s) => !s.locked);
+          const open = (await seasons.list(c.teamId, c.regionId, session)).filter(
+            (s) =>
+              !s.locked &&
+              (op.kind !== 'unlock-catchup' || op.seasons.some((p) => p.seasonId === s.seasonId)),
+          );
           if (
             open.length !== op.seasons.length ||
             open.some((s) => !op.seasons.some((p) => p.seasonId === s.seasonId))
@@ -192,7 +199,9 @@ export function createGenerationPublication(options: {
             progress.mutationFence = published.mutationFence;
           }
           if (next.seasons.every((s) => s.status === 'published')) {
-            await configuration.completeScoringUpdate(
+            await (op.kind === 'unlock-catchup'
+              ? configuration.completeScoringCatchup
+              : configuration.completeScoringUpdate)(
               c,
               operationId,
               op.configurationRevision,

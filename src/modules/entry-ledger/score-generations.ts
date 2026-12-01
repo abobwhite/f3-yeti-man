@@ -22,6 +22,7 @@ export const recalculationSchema = z
     teamId: z.string(),
     regionId: z.uuid(),
     operationKey: z.string().min(1).max(200),
+    kind: z.enum(['policy', 'unlock-catchup']).optional(),
     previewId: z.uuid(),
     confirmedBy: z.string(),
     reason: z.string().trim().min(1).max(500),

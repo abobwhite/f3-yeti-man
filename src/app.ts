@@ -10,7 +10,12 @@ import { createAdminConfiguration } from './modules/entry-ledger/admin-configura
 import { createEntryProvider } from './modules/entry-ledger/entries.ts';
 import { provisionEntryIndexes } from './modules/entry-ledger/indexes.ts';
 import { createGenerationPublication } from './modules/entry-ledger/publish-generation.ts';
+import { createLedgerReportReads } from './modules/entry-ledger/report-reads.ts';
 import { provisionScoreGenerationIndexes } from './modules/entry-ledger/score-generations.ts';
+import {
+  createScoringActivationJobs,
+  provisionScoringActivationJobIndexes,
+} from './modules/entry-ledger/scoring-activation-jobs.ts';
 import {
   registerScoringHomeRuntime,
   scoringAdminHomeBlocks,
@@ -33,6 +38,8 @@ import {
   registerSeasonAdminPanel,
   type SeasonAdminPanel,
 } from './modules/entry-ledger/seasons.ts';
+import { createSlackReportLabelLookup } from './modules/reporting/labels.ts';
+import { createReportSnapshots, provisionReportIndexes } from './modules/reporting/snapshots.ts';
 import {
   adminSettingsHomeBlocks,
   registerAdminSettingsRuntime,
@@ -68,6 +75,7 @@ import {
   createOAuthStateStore,
   provisionOAuthIndexes,
 } from './modules/workspace-foundation/installations.ts';
+import { requireMember } from './modules/workspace-foundation/members.ts';
 import type { Operation } from './modules/workspace-foundation/operations.ts';
 import {
   createOperationRepository,
@@ -103,6 +111,8 @@ try {
   await provisionScoringProposalIndexes(database.db);
   await provisionScoringPreviewIndexes(database.db);
   await provisionScoringPreviewJobIndexes(database.db);
+  await provisionScoringActivationJobIndexes(database.db);
+  await provisionReportIndexes(database.db);
   await provisionEntryIndexes(database.db);
   await provisionScoreGenerationIndexes(database.db);
   await provisionMessageViewIndexes(database.db);
@@ -198,12 +208,28 @@ const scoringJobs = createScoringPreviewJobs({
   scoring,
   publishOutcome: publishAdminOutcome,
 });
+export const activationJobs = createScoringActivationJobs({
+  db: database.db,
+  appId,
+  contexts: workspaceContexts,
+  operations,
+  previews: scoring,
+  recalculations,
+  publication: generationPublication,
+  publishOutcome: publishAdminOutcome,
+});
+seasons.registerUnlockCatchup(async (context, season, session, reason, key) => {
+  const operation = await recalculations.startUnlockCatchup(context, season, session, reason, key);
+  await activationJobs.enqueueOperation(context, operation, session);
+  return operation._id;
+});
 async function adminPanelBlocks(context: WorkspaceContext) {
-  const [adminNotice, catalog, seasonRequest, scoringNotice] = await Promise.all([
+  const [adminNotice, catalog, seasonRequest, scoringNotice, activationNotice] = await Promise.all([
     settings.latestOutcome(context),
     seasons.listSeasons(context),
     seasons.latestSeasonLockRequest(context),
     scoringJobs.latestOutcome(context),
+    activationJobs.latestOutcome(context),
   ]);
   const seasonNotice =
     seasonRequest?.status === 'failed'
@@ -216,6 +242,7 @@ async function adminPanelBlocks(context: WorkspaceContext) {
     ...(seasonNotice ? plainTextSections(seasonNotice) : []),
     ...scoringAdminHomeBlocks(),
     ...(scoringNotice ? plainTextSections(scoringNotice) : []),
+    ...(activationNotice ? plainTextSections(activationNotice) : []),
   ];
 }
 async function publishAdminOutcome(context: WorkspaceContext, notice: string) {
@@ -255,6 +282,7 @@ operationHandlers['season-lock'] = registerSeasonHomeRuntime({
   publishOutcome: publishAdminOutcome,
 });
 operationHandlers['scoring-preview'] = scoringJobs.worker;
+operationHandlers['scoring-activation'] = activationJobs.worker;
 registerScoringHomeRuntime({
   app,
   appId,
@@ -262,6 +290,25 @@ registerScoringHomeRuntime({
   configuration,
   scoring,
   jobs: scoringJobs,
+  activation: activationJobs,
+});
+
+export const reportSnapshots = createReportSnapshots({
+  db: database.db,
+  lookupLabels: createSlackReportLabelLookup(tenantSlack.channels),
+  ledger: createLedgerReportReads({
+    db: database.db,
+    client: database.client,
+    async authorize(context) {
+      await requireMember(
+        context,
+        context.actorUserId,
+        await tenantSlack.channels(context),
+        workspaceContexts.assertActive,
+      );
+    },
+    readConfigured: configuration.readConfigured,
+  }),
 });
 
 export const entries = createEntryProvider({

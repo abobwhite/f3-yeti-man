@@ -186,6 +186,13 @@ export function editorView(draft: EntryDraft, config: ReadyConfiguration) {
     submit: plainText('Save'),
     close: plainText('Cancel'),
     blocks: [
+      ...(config.scoringUpdate
+        ? [
+            sectionBlock(
+              'Scoring update in progress. Entry changes are fenced. Your private input is retained; review current policy and points after publication.',
+            ),
+          ]
+        : []),
       sectionBlock(
         `${config.regionName.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')} · ${config.timezone}\n${scoringPreview}`,
       ),

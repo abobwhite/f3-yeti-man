@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import test from 'node:test';
 import { fenceOpenSeasons } from '../../../src/modules/entry-ledger/season-fence.ts';
 import {
@@ -611,15 +612,40 @@ test('outdated locked-season policy fails closed until a transactional catch-up 
       'outdated-lock',
       'Lock',
     );
-    await db
-      .collection('regionConfigurations')
-      .insertOne({ ...scope, revision: 1, scoringPolicyId: 'new', scoringPolicyRevision: 2 });
+    await db.collection('regionConfigurations').insertOne({
+      ...scope,
+      revision: 1,
+      scoringPolicyId: randomUUID(),
+      scoringPolicyRevision: 2,
+      scoringBands: [{ minF: -40, maxF: 120, points: 3 }],
+    });
     await db.collection('entries').insertOne({
       ...scope,
       seasonId: season.seasonId,
       status: 'archived',
-      scoringPolicyId: 'old',
+      scoringPolicyId: randomUUID(),
       scoringPolicyRevision: 1,
+      _id: randomUUID(),
+      entryId: randomUUID(),
+      schemaVersion: 1,
+      temperatureF: 20,
+      paxUserIds: ['UPAX'],
+      sourceQUserIds: [],
+      pointsPerPax: 2,
+      generationId: 'legacy',
+      version: 1,
+      createdBy: 'UADMIN',
+      updatedBy: 'UADMIN',
+      createdAt: new Date(),
+      updatedAt: new Date(),
+      workoutReference: {
+        aoId: 'test-ao',
+        localDate: '2025-01-01',
+        localStartTime: '05:30',
+        timezone: 'UTC',
+        offset: '+00:00',
+        startAtUtc: new Date('2025-01-01T05:30:00Z'),
+      },
     });
     await assert.rejects(
       provider.setSeasonLock(
@@ -639,19 +665,16 @@ test('outdated locked-season policy fails closed until a transactional catch-up 
         .insertOne({ ...scope, seasonId: season.seasonId }, { session });
       throw new Error('CATCHUP_NOT_PUBLISHED');
     });
+    const catchupPreview = await provider.previewSeasonLock(context, season.seasonId, false);
     await assert.rejects(
-      provider.setSeasonLock(
-        context,
-        season.seasonId,
-        false,
-        locked.version,
-        'outdated-unlock',
-        'Unlock',
-      ),
+      provider.confirmSeasonLock(context, catchupPreview.previewId, 'Reviewed explicit unlock'),
       /CATCHUP_NOT_PUBLISHED/,
     );
     assert.equal(await db.collection('catchupRequests').countDocuments(), 0);
-    assert.throws(() => provider.registerUnlockCatchup(async () => {}), /already registered/);
+    assert.throws(
+      () => provider.registerUnlockCatchup(async () => randomUUID()),
+      /already registered/,
+    );
     assert.equal((await provider.getSeason(context, 'outdated'))?.locked, true);
   } finally {
     await state.harness.close();

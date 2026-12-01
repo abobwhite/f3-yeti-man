@@ -1,7 +1,11 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { ClientSession, Db } from 'mongodb';
 import { z } from 'zod';
+import type { ScoringBand } from '../../shared/scoring-bands.ts';
 import { assertWorkspaceContext, type WorkspaceContext } from '../workspace-foundation/context.ts';
+import { entrySchema } from './entry-repository.ts';
+import { publishedEntries } from './published-scores.ts';
+import { scoringImpact } from './scoring-preview-rules.ts';
 import {
   createSeasonRepository,
   type Season,
@@ -82,13 +86,59 @@ export function createSeasonProvider(db: Db, admin: AdminBoundary, now = () => n
         context: WorkspaceContext,
         session: ClientSession,
       ) => Promise<
-        { revision: number; scoringPolicyId: string; scoringPolicyRevision: number } | undefined
+        | {
+            revision: number;
+            scoringPolicyId: string;
+            scoringPolicyRevision: number;
+            scoringBands?: readonly ScoringBand[];
+            scoringUpdate?: { operationId: string };
+          }
+        | undefined
       >)
     | undefined;
   let unlockCatchup:
-    | ((context: WorkspaceContext, season: Season, session: ClientSession) => Promise<void>)
+    | ((
+        context: WorkspaceContext,
+        season: Season,
+        session: ClientSession,
+        reason: string,
+        operationKey: string,
+      ) => Promise<string>)
     | undefined;
 
+  async function catchupPreview(context: WorkspaceContext, season: Season, session: ClientSession) {
+    const config = await readConfiguration?.(context, session);
+    if (!config || !season.locked) return { catchupRequired: false };
+    const raw = await db
+      .collection('entries')
+      .find(
+        { teamId: context.teamId, regionId: context.regionId, seasonId: season.seasonId },
+        { session },
+      )
+      .limit(10001)
+      .toArray();
+    if (raw.length > 10000) throw new Error('SCORING_PREVIEW_CAPACITY_EXCEEDED');
+    const entries = await publishedEntries(
+      db,
+      raw.map((e) => entrySchema.parse(e)),
+      session,
+    );
+    const catchupRequired = season.publishedScoring
+      ? season.publishedScoring.scoringPolicyId !== config.scoringPolicyId ||
+        season.publishedScoring.scoringPolicyRevision !== config.scoringPolicyRevision
+      : entries.some(
+          (e) =>
+            e.scoringPolicyId !== config.scoringPolicyId ||
+            e.scoringPolicyRevision !== config.scoringPolicyRevision,
+        );
+    if (catchupRequired && !config.scoringBands) throw new Error('SEASON_POLICY_CATCHUP_REQUIRED');
+    return {
+      catchupRequired,
+      ...(catchupRequired && config.scoringBands
+        ? { catchupImpact: scoringImpact(entries, config.scoringBands) }
+        : {}),
+    };
+  }
   async function read(context: WorkspaceContext) {
     assertWorkspaceContext(context);
     await admin.assertActive(context);
@@ -184,6 +234,7 @@ export function createSeasonProvider(db: Db, admin: AdminBoundary, now = () => n
           )
             throw new Error('SEASON_PREVIEW_STALE');
         }
+        let needsCatchup = false;
         if (action === 'unlock' && before) {
           const configuration = await readConfiguration?.(context, session);
           const outdated =
@@ -205,8 +256,8 @@ export function createSeasonProvider(db: Db, admin: AdminBoundary, now = () => n
                   { session, projection: { _id: 1 } },
                 ));
           if (outdated) {
-            if (!unlockCatchup) throw new Error('SEASON_POLICY_CATCHUP_REQUIRED');
-            await unlockCatchup(context, before, session);
+            if (!unlockCatchup || !previewId) throw new Error('SEASON_POLICY_CATCHUP_REQUIRED');
+            needsCatchup = true;
           }
         }
         if (action === 'configure' && before?.locked) throw new Error('SEASON_LOCKED');
@@ -259,6 +310,31 @@ export function createSeasonProvider(db: Db, admin: AdminBoundary, now = () => n
         });
         if (before) await repository.update(before, after, session);
         else await repository.insert(after, session);
+        if (needsCatchup && unlockCatchup) {
+          const operationId = await unlockCatchup(
+            context,
+            after,
+            session,
+            validReason,
+            `unlock-catchup:${operationKey}`,
+          );
+          z.uuid().parse(operationId);
+          const fenced = await repository.get(
+            context.teamId,
+            context.regionId,
+            after.seasonId,
+            session,
+          );
+          const config = await readConfiguration?.(context, session);
+          if (
+            fenced?.pendingScoringOperationId !== operationId ||
+            fenced.mutationFence !== after.mutationFence + 1 ||
+            config?.scoringUpdate?.operationId !== operationId
+          )
+            throw new Error('SEASON_POLICY_CATCHUP_REQUIRED');
+          after.pendingScoringOperationId = operationId;
+          after.mutationFence++;
+        }
         await repository.audit(
           {
             teamId: context.teamId,
@@ -385,6 +461,9 @@ export function createSeasonProvider(db: Db, admin: AdminBoundary, now = () => n
           previewId: preview._id,
           season,
           locked,
+          ...(!locked
+            ? await catchupPreview(context, season, session)
+            : { catchupRequired: false }),
           ...(await repository.lockCounts(
             context.teamId,
             context.regionId,
@@ -392,6 +471,51 @@ export function createSeasonProvider(db: Db, admin: AdminBoundary, now = () => n
             now(),
             session,
           )),
+        };
+      });
+    },
+    async inspectSeasonLockPreview(context: WorkspaceContext, previewId: string) {
+      return admin.withAdminCommit(context, async (session) => {
+        const preview = previewSchema.parse(
+          await previews.findOne(
+            {
+              _id: z.uuid().parse(previewId),
+              teamId: context.teamId,
+              regionId: context.regionId,
+              actorUserId: context.actorUserId,
+            },
+            { session },
+          ),
+        );
+        const season = await repository.get(
+          context.teamId,
+          context.regionId,
+          preview.seasonId,
+          session,
+        );
+        const config = await readConfiguration?.(context, session);
+        if (
+          !season ||
+          preview.expiresAt <= now() ||
+          preview.version !== season.version ||
+          preview.mutationFence !== season.mutationFence ||
+          preview.configurationRevision !== (config?.revision ?? 0)
+        )
+          throw new Error('SEASON_PREVIEW_STALE');
+        return {
+          previewId,
+          season,
+          locked: preview.locked,
+          ...(await repository.lockCounts(
+            context.teamId,
+            context.regionId,
+            season,
+            now(),
+            session,
+          )),
+          ...(!preview.locked
+            ? await catchupPreview(context, season, session)
+            : { catchupRequired: false }),
         };
       });
     },

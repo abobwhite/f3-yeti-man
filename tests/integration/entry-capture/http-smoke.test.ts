@@ -446,6 +446,110 @@ test('local signed HTTP flow confirms setup, private Save/Modify/Cancel and real
     });
     assert.equal(s.messages.size, 1);
     assert.ok(s.methods.every((method) => !method.startsWith('f3.')));
+
+    // C2: review is separate from activation; cancelled previews cannot change competition data.
+    const openLatestPreview = async () => {
+      const before = latestView('yeti_scoring_review')?.id;
+      await s.payload('block_actions', 'UADMIN', {
+        actions: [{ type: 'button', action_id: 'yeti_scoring_latest' }],
+      });
+      await eventually(
+        () =>
+          !!latestView('yeti_scoring_review') && latestView('yeti_scoring_review')?.id !== before,
+      );
+      const view = latestView('yeti_scoring_review');
+      assert.ok(view);
+      return view;
+    };
+    const cancelledPreview = await openLatestPreview();
+    await s.payload('view_closed', 'UADMIN', { view: cancelledPreview });
+    await eventually(
+      async () =>
+        (await db.collection('scoringPreviews').findOne({ _id: cancelledPreview.private_metadata }))
+          ?.status === 'cancelled',
+    );
+    assert.equal(await db.collection('scoringRecalculations').countDocuments({}), 0);
+    assert.equal(
+      (await db.collection('regionConfigurations').findOne({ teamId: 'TLOCAL' }))?.scoringPolicyId,
+      oldScoringPolicy,
+    );
+
+    const oldFormId = latestView('yeti_scoring_propose')?.id;
+    await s.payload('block_actions', 'UADMIN', {
+      actions: [{ type: 'button', action_id: 'yeti_scoring_open' }],
+    });
+    await eventually(() => latestView('yeti_scoring_propose')?.id !== oldFormId);
+    const applyForm = latestView('yeti_scoring_propose');
+    assert.ok(applyForm);
+    const proposalAck = await s.payload('view_submission', 'UADMIN', {
+      view: { ...applyForm, state: { values: { bands0: field('-40, 120, 4') } } },
+    });
+    assert.deepEqual(await proposalAck.json(), { response_action: 'clear' });
+    await eventually(
+      async () =>
+        (await db.collection('scoringPreviews').countDocuments({ status: 'proposed' })) === 1,
+    );
+    const review = await openLatestPreview();
+    const reviewAck = await s.payload('view_submission', 'UADMIN', {
+      view: { ...review, state: { values: {} } },
+    });
+    assert.deepEqual(await reviewAck.json(), { response_action: 'clear' });
+    await eventually(
+      async () =>
+        (await db.collection('scoringPreviews').findOne({ _id: review.private_metadata }))
+          ?.status === 'reviewed',
+    );
+    assert.equal(await db.collection('scoringRecalculations').countDocuments({}), 0);
+    const confirmation = await openLatestPreview();
+    assert.match(JSON.stringify(confirmation), /Confirm and apply/);
+    const applyAck = await s.payload('view_submission', 'UADMIN', {
+      view: {
+        ...confirmation,
+        state: { values: { reason: field('Isolated scoring lifecycle smoke') } },
+      },
+    });
+    assert.deepEqual(await applyAck.json(), { response_action: 'clear' });
+    await eventually(
+      async () =>
+        (await db.collection('scoringRecalculations').countDocuments({ status: 'completed' })) ===
+        1,
+    );
+    const applied = await db.collection('regionConfigurations').findOne({ teamId: 'TLOCAL' });
+    assert.notEqual(applied?.scoringPolicyId, oldScoringPolicy);
+    assert.equal(applied?.scoringUpdate, undefined);
+    // Publication changes projections, preserving the original fact revision and score provenance.
+    assert.equal((await db.collection('entries').findOne({ entryId: saved.entryId }))?.version, 2);
+    assert.equal(
+      (await db.collection('entries').findOne({ entryId: saved.entryId }))?.pointsPerPax,
+      5,
+    );
+    await eventually(() => summary.text.includes('4 points'));
+    assert.equal(s.messages.size, 1);
+    const report = await s.runtime.reportSnapshots.create(
+      await (async () => {
+        const { createWorkspaceContextProvider } = await import(
+          '../../../src/modules/workspace-foundation/context.ts'
+        );
+        return createWorkspaceContextProvider(
+          db,
+          s.harness.connection.client,
+          'ALOCAL',
+        ).resolveWorkspaceContext({ teamId: 'TLOCAL', actorUserId: 'UADMIN', appId: 'ALOCAL' });
+      })(),
+    );
+    assert.equal(report.shareable, true);
+    assert.equal(report.context.pending, false);
+    assert.deepEqual(
+      report.rows.map((row) => row.points),
+      [4, 4],
+    );
+    await eventually(async () => {
+      const outstanding = await db.collection('operationalJobs').countDocuments({
+        type: 'scoring-activation',
+        status: { $in: ['pending', 'leased', 'sending'] },
+      });
+      return outstanding === 0;
+    });
   } finally {
     await s.close();
   }
