@@ -7,6 +7,7 @@ import {
 } from '@slack/oauth';
 import type { Db } from 'mongodb';
 import { z } from 'zod';
+import { isSlackWorkspaceAdmin, type SlackUserLookup } from './slack-roles.ts';
 import { encryptedTokenSchema, type TokenCipher } from './token-crypto.ts';
 
 export const BOT_SCOPES = [
@@ -86,6 +87,7 @@ export function createInstallationStore(
   db: Db,
   appId: string,
   cipher: TokenCipher,
+  lookupUser: SlackUserLookup,
 ): InstallationStore {
   if (!slackId.safeParse(appId).success) throw new Error('SLACK_APP_ID is invalid.');
   const collection = db.collection<z.infer<typeof installationDocumentSchema>>('installations');
@@ -106,6 +108,9 @@ export function createInstallationStore(
         throw new Error('Slack returned an unsupported or unverified workspace installation.');
       }
       const value = parsed.data;
+      const installer = await lookupUser(value.bot.token, value.user.id);
+      if (!isSlackWorkspaceAdmin(installer, value.team.id, value.user.id))
+        throw new Error('SLACK_WORKSPACE_ADMIN_REQUIRED');
       const now = new Date();
       await collection.updateOne(
         { _id: value.team.id },

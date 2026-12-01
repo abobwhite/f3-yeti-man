@@ -30,7 +30,7 @@ export function adminSettingsView(draft: AdminSettingsDraft, error?: string) {
     blocks: [
       ...(error ? [modalErrorBlock(error)] : []),
       sectionBlock(
-        'Choose designated local Yeti Man admins. At least one admin must remain. Workspace owners and reinstallers receive no additional rights.',
+        'Slack workspace owners and admins already have Yeti Man admin access. Designate other local members here, regardless of their Slack role. Keep at least one designated admin.',
       ),
       inputBlock('admins', 'Designated admins', {
         type: 'multi_users_select' as const,

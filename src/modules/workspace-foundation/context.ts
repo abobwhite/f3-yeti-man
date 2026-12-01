@@ -1,6 +1,9 @@
 import { randomUUID } from 'node:crypto';
+import { setTimeout as delay } from 'node:timers/promises';
 import type { ClientSession, Db, MongoClient } from 'mongodb';
 import { z } from 'zod';
+import { type AdminCommitLimits, adminRetryDelay, assertAdminAttempt } from './admin-retries.ts';
+import { isSlackWorkspaceAdmin } from './slack-roles.ts';
 
 const slackId = z.string().regex(/^[A-Z][A-Z0-9]+$/);
 const installationSchema = z.object({
@@ -40,7 +43,32 @@ export function assertWorkspaceContext(
   }
 }
 
-export function createWorkspaceContextProvider(db: Db, client: MongoClient, appId: string) {
+export function createWorkspaceContextProvider(
+  db: Db,
+  client: MongoClient,
+  appId: string,
+  roles?: { lookup(context: WorkspaceContext): Promise<unknown>; now?: () => number },
+) {
+  const now = roles?.now ?? Date.now;
+  const proofs = new WeakMap<ClientSession, { context: WorkspaceContext; expiresAt: number }>();
+  const refreshRole = new Error('REFRESH_ADMIN_ROLE');
+  function inheritedProof(context: WorkspaceContext, session: ClientSession) {
+    const proof = proofs.get(session);
+    if (!proof || proof.context !== context) throw new Error('NOT_FOUND_OR_FORBIDDEN');
+    if (now() >= proof.expiresAt) throw new Error('ADMIN_AUTHORIZATION_EXPIRED');
+  }
+  async function inheritedAccess(context: WorkspaceContext) {
+    if (!roles) return false;
+    try {
+      return isSlackWorkspaceAdmin(
+        await roles.lookup(context),
+        context.teamId,
+        context.actorUserId,
+      );
+    } catch {
+      throw new Error('NOT_FOUND_OR_FORBIDDEN');
+    }
+  }
   slackId.parse(appId);
   const installations = db.collection<{
     _id: string;
@@ -125,39 +153,68 @@ export function createWorkspaceContextProvider(db: Db, client: MongoClient, appI
     },
     async requireAdmin(context: WorkspaceContext, session?: ClientSession): Promise<void> {
       const region = await mappedRegion(context, session);
-      if (!region.adminUserIds.includes(context.actorUserId)) {
-        throw new Error('NOT_FOUND_OR_FORBIDDEN');
-      }
+      if (region.adminUserIds.includes(context.actorUserId)) return;
+      if (session) return inheritedProof(context, session);
+      if (!(await inheritedAccess(context))) throw new Error('NOT_FOUND_OR_FORBIDDEN');
     },
     async withAdminCommit<T>(
       context: WorkspaceContext,
       action: (session: ClientSession) => Promise<T>,
+      limits: AdminCommitLimits = { maxAttempts: 3, deadline: Date.now() + 10000 },
     ): Promise<T> {
       assertWorkspaceContext(context);
       const session = client.startSession();
       try {
-        return await session.withTransaction(async () => {
-          const installation = await installations.updateOne(
-            { _id: context.teamId, teamId: context.teamId, appId, active: true },
-            { $inc: { authorizationFence: 1 } },
-            { session },
-          );
-          if (installation.matchedCount !== 1)
-            throw new Error('No active installation exists for this workspace.');
-          // This write conflicts with concurrent admin-list changes on the same region.
-          const result = await regions.updateOne(
-            {
-              _id: context.teamId,
-              teamId: context.teamId,
-              regionId: context.regionId,
-              adminUserIds: context.actorUserId,
-            },
-            { $inc: { authorizationFence: 1 } },
-            { session },
-          );
-          if (result.matchedCount !== 1) throw new Error('NOT_FOUND_OR_FORBIDDEN');
-          return action(session);
-        });
+        for (let attempt = 1; ; attempt++) {
+          const wait = adminRetryDelay(attempt, limits, Date.now());
+          if (wait > 0) await delay(wait);
+          const region = await mappedRegion(context);
+          const inherited =
+            !region.adminUserIds.includes(context.actorUserId) && (await inheritedAccess(context));
+          if (!inherited && !region.adminUserIds.includes(context.actorUserId))
+            throw new Error('NOT_FOUND_OR_FORBIDDEN');
+          assertAdminAttempt(attempt, limits, Date.now());
+          if (inherited) proofs.set(session, { context, expiresAt: now() + 10000 });
+          let entered = false;
+          try {
+            return await session.withTransaction(
+              async () => {
+                // End the driver's immediate retry loop so fresh Slack role reads happen
+                // outside the next transaction, after bounded backoff.
+                if (entered) throw refreshRole;
+                entered = true;
+                if (inherited) inheritedProof(context, session);
+                const installation = await installations.updateOne(
+                  { _id: context.teamId, teamId: context.teamId, appId, active: true },
+                  { $inc: { authorizationFence: 1 } },
+                  { session },
+                );
+                if (installation.matchedCount !== 1)
+                  throw new Error('No active installation exists for this workspace.');
+                const result = await regions.updateOne(
+                  {
+                    _id: context.teamId,
+                    teamId: context.teamId,
+                    regionId: context.regionId,
+                    ...(inherited ? {} : { adminUserIds: context.actorUserId }),
+                  },
+                  { $inc: { authorizationFence: 1 } },
+                  { session },
+                );
+                if (result.matchedCount !== 1) throw new Error('NOT_FOUND_OR_FORBIDDEN');
+                const value = await action(session);
+                if (inherited) inheritedProof(context, session);
+                assertAdminAttempt(attempt, limits, Date.now());
+                return value;
+              },
+              { maxCommitTimeMS: 5000 },
+            );
+          } catch (error) {
+            if (error !== refreshRole) throw error;
+          } finally {
+            proofs.delete(session);
+          }
+        }
       } finally {
         await session.endSession();
       }
