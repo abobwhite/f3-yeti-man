@@ -43,7 +43,15 @@ test('two workspace installations remain encrypted and isolated through reinstal
   try {
     const { db } = harness.connection;
     await provisionOAuthIndexes(db);
-    const store = createInstallationStore(db, appId, cipher);
+    const store = createInstallationStore(db, appId, cipher, async (token, user) => ({
+      ok: true,
+      user: {
+        id: user,
+        team_id: token === 'xoxb-second' ? 'TTWO' : 'TONE',
+        deleted: false,
+        is_admin: true,
+      },
+    }));
     await store.storeInstallation(installation('TONE', 'xoxb-first'));
     await store.storeInstallation(installation('TTWO', 'xoxb-second'));
 
@@ -145,7 +153,9 @@ test('OAuth state is persisted, expires, and can be consumed only once', async (
 test('installation store rejects unverified app and org-wide installation', async () => {
   const harness = await openIntegrationDatabase();
   try {
-    const store = createInstallationStore(harness.connection.db, appId, cipher);
+    const store = createInstallationStore(harness.connection.db, appId, cipher, async () => {
+      throw new Error('Unverified payload must not reach Slack');
+    });
     await assert.rejects(
       store.storeInstallation({ ...installation('TONE', 'xoxb-token'), appId: 'AOTHER' }),
       /unsupported or unverified/,
@@ -163,6 +173,73 @@ test('installation store rejects unverified app and org-wide installation', asyn
       /workspace team ID/,
     );
     assert.equal(await harness.connection.db.collection('installations').countDocuments({}), 0);
+  } finally {
+    await harness.close();
+  }
+});
+
+test('only current local Slack workspace admins can install or reinstall; rejected attempts preserve active credentials', async () => {
+  const harness = await openIntegrationDatabase();
+  try {
+    const { db } = harness.connection;
+    let response: unknown = {
+      ok: true,
+      user: { id: 'UINSTALL1', team_id: 'TONE', deleted: false, is_admin: true },
+    };
+    const store = createInstallationStore(db, appId, cipher, async () => response);
+    response = {
+      ok: true,
+      user: { id: 'UINSTALL1', team_id: 'TONE', deleted: false, is_admin: false },
+    };
+    // Retained app designation alone cannot authorize installation after uninstall.
+    const retainedRegions = db.collection('regions');
+    await retainedRegions.insertOne({
+      _id: 'TONE',
+      teamId: 'TONE',
+      regionId: crypto.randomUUID(),
+      adminUserIds: ['UINSTALL1'],
+    });
+    await assert.rejects(
+      store.storeInstallation(installation('TONE', 'xoxb-rejected')),
+      /SLACK_WORKSPACE_ADMIN_REQUIRED/,
+    );
+    assert.equal(await db.collection('installations').countDocuments({}), 0);
+    response = {
+      ok: true,
+      user: { id: 'UINSTALL1', team_id: 'TONE', deleted: false, is_admin: true },
+    };
+    await store.storeInstallation(installation('TONE', 'xoxb-valid'));
+    const before = await db.collection('installations').findOne({ _id: 'TONE' });
+    for (response of [
+      { ok: true, user: { id: 'UINSTALL1', team_id: 'TONE', deleted: false, is_admin: false } },
+      { ok: true, user: { id: 'UINSTALL1', team_id: 'TTWO', deleted: false, is_admin: true } },
+      { ok: true, user: { id: 'UINSTALL1', team_id: 'TONE', deleted: true, is_admin: true } },
+      {
+        ok: true,
+        user: { id: 'UINSTALL1', team_id: 'TONE', deleted: false, is_admin: true, is_bot: true },
+      },
+      { ok: false },
+    ]) {
+      await assert.rejects(
+        store.storeInstallation(installation('TONE', 'xoxb-rejected')),
+        /SLACK_WORKSPACE_ADMIN_REQUIRED/,
+      );
+      assert.deepEqual(await db.collection('installations').findOne({ _id: 'TONE' }), before);
+    }
+    const failing = createInstallationStore(db, appId, cipher, async () => {
+      throw new Error('Role lookup unavailable');
+    });
+    await assert.rejects(
+      failing.storeInstallation(installation('TONE', 'xoxb-rejected')),
+      /unavailable/,
+    );
+    assert.deepEqual(await db.collection('installations').findOne({ _id: 'TONE' }), before);
+    response = {
+      ok: true,
+      user: { id: 'UOWNER', team_id: 'TONE', deleted: false, is_owner: true },
+    };
+    await store.storeInstallation(installation('TONE', 'xoxb-owner', 'UOWNER'));
+    assert.equal((await store.fetchInstallation(query('TONE'))).user.id, 'UOWNER');
   } finally {
     await harness.close();
   }

@@ -434,6 +434,16 @@ test('local signed HTTP flow confirms setup, private Save/Modify/Cancel and real
       (await db.collection('entries').findOne({ entryId: saved.entryId }))?.pointsPerPax,
       5,
     );
+    // Preview persistence precedes its Home callback and operational acknowledgement.
+    // Keep the fake Slack server/database alive until that final worker has drained.
+    await eventually(async () => {
+      const completed = await db.collection('operationalJobs').countDocuments({
+        teamId: 'TLOCAL',
+        operationKey: { $regex: '^scoring-preview:' },
+        status: 'succeeded',
+      });
+      return completed === 1;
+    });
     assert.equal(s.messages.size, 1);
     assert.ok(s.methods.every((method) => !method.startsWith('f3.')));
   } finally {

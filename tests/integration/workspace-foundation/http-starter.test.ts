@@ -33,6 +33,7 @@ function close(server: Server): Promise<void> {
 test('HTTP starter serves liveness and rejects an unsigned Slack request', async () => {
   const harness = await openIntegrationDatabase();
   let oauthExchanges = 0;
+  let installerAdmin = true;
   const slackApi = createServer((request, response) => {
     response.setHeader('content-type', 'application/json');
     if (request.url?.endsWith('/oauth.v2.access')) {
@@ -49,6 +50,15 @@ test('HTTP starter serves liveness and rejects an unsigned Slack request', async
           enterprise: null,
           is_enterprise_install: false,
           authed_user: { id: 'UINSTALL1' },
+        }),
+      );
+      return;
+    }
+    if (request.url?.endsWith('/users.info')) {
+      response.end(
+        JSON.stringify({
+          ok: true,
+          user: { id: 'UINSTALL1', team_id: 'TOAUTH', deleted: false, is_admin: installerAdmin },
         }),
       );
       return;
@@ -98,6 +108,10 @@ test('HTTP starter serves liveness and rejects an unsigned Slack request', async
       harness.connection.db,
       'AAPP1',
       createTokenCipher(process.env.TOKEN_ENCRYPTION_KEYS_JSON as string),
+      async (token, user) => ({
+        ok: true,
+        user: { id: user, team_id: token.slice('xoxb-'.length), deleted: false, is_admin: true },
+      }),
     );
     const baseUrl = `http://127.0.0.1:${appPort}`;
     assert.equal((await fetch(`${baseUrl}/health/live`)).status, 200);
@@ -118,6 +132,27 @@ test('HTTP starter serves liveness and rejects an unsigned Slack request', async
     );
     assert.equal((await fetch(callbackUrl, { headers: { cookie } })).status, 400);
     assert.equal(oauthExchanges, 1);
+    const retained = await harness.connection.db
+      .collection('installations')
+      .findOne({ teamId: 'TOAUTH' });
+    installerAdmin = false;
+    const secondInstall = await fetch(`${baseUrl}/slack/install`);
+    const secondPage = await secondInstall.text();
+    const secondState = /state=([0-9a-f]{64})/.exec(secondPage)?.[1];
+    const secondCookie = secondInstall.headers.get('set-cookie')?.split(';')[0];
+    assert.ok(secondState);
+    assert.ok(secondCookie);
+    const rejected = await fetch(
+      `${baseUrl}/slack/oauth_redirect?code=non-admin&state=${secondState}`,
+      { headers: { cookie: secondCookie } },
+    );
+    assert.equal(rejected.status, 403);
+    assert.match(await rejected.text(), /workspace owner or admin must install/);
+    assert.deepEqual(
+      await harness.connection.db.collection('installations').findOne({ teamId: 'TOAUTH' }),
+      retained,
+    );
+    installerAdmin = true;
     const unsigned = await fetch(`${baseUrl}/slack/events`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },

@@ -1,4 +1,5 @@
 import { App, ExpressReceiver } from '@slack/bolt';
+import { defaultCallbackFailure } from '@slack/oauth';
 import { config } from 'dotenv';
 import { createDraftRepository, provisionDraftIndexes } from './modules/entry-capture/drafts.ts';
 import { createManualCapture } from './modules/entry-capture/manual-command.ts';
@@ -109,8 +110,19 @@ try {
   await database.close();
   throw error;
 }
-const installationStore = createInstallationStore(database.db, appId, cipher);
-const workspaceContexts = createWorkspaceContextProvider(database.db, database.client, appId);
+const lookupSlackUser = (token: string, user: string) => app.client.users.info({ token, user });
+const installationStore = createInstallationStore(database.db, appId, cipher, lookupSlackUser);
+const workspaceContexts = createWorkspaceContextProvider(database.db, database.client, appId, {
+  async lookup(context) {
+    const install = await installationStore.fetchInstallation({
+      teamId: context.teamId,
+      isEnterpriseInstall: false,
+      enterpriseId: undefined,
+    });
+    if (!install.bot?.token) throw new Error('INSTALLATION_UNAVAILABLE');
+    return lookupSlackUser(install.bot.token, context.actorUserId);
+  },
+});
 const seasons = createSeasonProvider(database.db, workspaceContexts);
 const configuration = createConfigurationProvider(database.db, workspaceContexts);
 configuration.registerSetupCheck(seasons.rawSeasonReadiness);
@@ -140,6 +152,16 @@ const receiver = new ExpressReceiver({
     authVersion: 'v2',
     stateStore: createOAuthStateStore(database.db),
     clientOptions: { slackApiUrl },
+    callbackOptions: {
+      failure(error, options, request, response) {
+        if (error.message !== 'SLACK_WORKSPACE_ADMIN_REQUIRED')
+          return defaultCallbackFailure(error, options, request, response);
+        response.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' });
+        response.end(
+          'A Slack workspace owner or admin must install Yeti Man. Ask one to complete installation. A designated Yeti Man app admin without a Slack admin role cannot install it.',
+        );
+      },
+    },
   },
 });
 receiver.router.get('/health/live', (_request, response) => response.sendStatus(200));

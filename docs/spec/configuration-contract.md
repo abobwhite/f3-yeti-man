@@ -4,7 +4,7 @@ Status: proposed specification updated from the user's requirements on 2026-11-2
 
 ## Required setup before use
 
-CONFIG-01: A new installation is **not configured**, even though suggested season dates, default scoring bands and the automatic-reply toggle are seeded. Only a designated Yeti Man admin may review, complete and confirm setup. Defaults are per installation/region, not a shared mutable global object. Persist confirming admin, time and configuration revision.
+CONFIG-01: A new installation is **not configured**, even though suggested season dates, default scoring bands and the automatic-reply toggle are seeded. A current Slack workspace owner/admin or an explicitly designated Yeti Man admin may review, complete and confirm setup. Defaults are per installation/region, not a shared mutable global object. Persist confirming admin, time and configuration revision.
 
 Required valid and admin-confirmed settings:
 
@@ -70,7 +70,7 @@ CONFIG-13: The toggle does not disable slash-command manual capture, explicit Sa
 
 ## Applying a scoring change
 
-CONFIG-14: Before activation, preview affected open seasons, retained/active entry counts, old/new points and totals, qualifying-day/rank/patch changes, and locked seasons explicitly excluded. Cancellation leaves active configuration and scores unchanged. Bind confirmation to the proposed policy, region/config/catalog revision and impacted season/entry revisions. Concurrent entry/date/lock/policy changes invalidate the preview; refresh it rather than applying an impact the admin did not review. Only designated admins can confirm application, with authorization checked again at commit.
+CONFIG-14: Before activation, preview affected open seasons, retained/active entry counts, old/new points and totals, qualifying-day/rank/patch changes, and locked seasons explicitly excluded. Cancellation leaves active configuration and scores unchanged. Bind confirmation to the proposed policy, region/config/catalog revision and impacted season/entry revisions. Concurrent entry/date/lock/policy changes invalidate the preview; refresh it rather than applying an impact the admin did not review. Only authorized app admins (inherited Slack workspace owners/admins or explicit designations) can confirm application, with authorization checked again at commit.
 
 CONFIG-15: Recalculation is durable, idempotent and resumable, with a visible operation ID/status. Fence affected open seasons against entry edits, archive/restore, date changes and lock changes while applying; recheck their open state when acquiring the fence. Use bounded work for large seasons rather than assuming all history fits one transaction. Stage each season's new entry scores/policy references and audit revisions, then publish a complete scoring generation atomically. Never expose a mixture of old/new scores within a season, overwrite concurrently changed facts, or change any locked season. Preserve original temperature, attendance, AO/workout reference, identity and archive status. Recalculate archived entries too for consistent potential restoration, but keep them excluded from every competition metric. Old awarded points/policy references remain inspectable in immutable audit history.
 

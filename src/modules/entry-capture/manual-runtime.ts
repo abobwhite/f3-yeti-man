@@ -51,7 +51,7 @@ export function registerManualCapture(options: {
         response_type: 'ephemeral',
         text: admin
           ? 'Open the app Home tab to review and confirm setup.'
-          : `Only a designated Yeti Man admin can configure setup.\n${setupRequiredMessage(status)}`,
+          : `Only a Slack workspace owner/admin or a designated Yeti Man admin can configure setup.\n${setupRequiredMessage(status)}`,
       });
       return;
     }
