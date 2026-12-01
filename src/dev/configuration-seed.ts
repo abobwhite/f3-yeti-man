@@ -1,6 +1,5 @@
 import { randomUUID } from 'node:crypto';
 import { readFileSync, statSync } from 'node:fs';
-import type { Db } from 'mongodb';
 import { z } from 'zod';
 import type { createAdminConfiguration } from '../modules/entry-ledger/admin-configuration.ts';
 import { defaultScoringBands } from '../modules/entry-ledger/scoring.ts';
@@ -151,7 +150,7 @@ export function loadDevSeed(
 /** Local composition only: normal auth, Slack validation, revisions and shared-session writes apply. */
 export function createDevConfigurationSeed(options: {
   seed: DevSeed;
-  db: Db;
+  installerFor(teamId: string): Promise<string | undefined>;
   appId: string;
   contexts: ReturnType<typeof createWorkspaceContextProvider>;
   backend: ReturnType<typeof createAdminConfiguration>;
@@ -159,30 +158,11 @@ export function createDevConfigurationSeed(options: {
 }) {
   let running: Promise<DevSeedResult> | undefined;
   async function apply(): Promise<DevSeedResult> {
-    const installation = await options.db
-      .collection<{
-        _id: string;
-        teamId: string;
-        appId: string;
-        active: boolean;
-        installerUserId: string;
-      }>('installations')
-      .findOne(
-        {
-          _id: options.seed.teamId,
-          teamId: options.seed.teamId,
-          appId: options.appId,
-          active: true,
-        },
-        { projection: { installerUserId: 1 } },
-      );
-    if (!installation) return 'waiting-for-installation';
-    const installer = z
-      .object({ installerUserId: z.string().regex(/^U[A-Z0-9]+$/) })
-      .parse(installation);
+    const installer = await options.installerFor(options.seed.teamId);
+    if (!installer) return 'waiting-for-installation';
     const c = await options.contexts.resolveWorkspaceContext({
       teamId: options.seed.teamId,
-      actorUserId: options.seed.adminUserId ?? installer.installerUserId,
+      actorUserId: options.seed.adminUserId ?? installer,
       appId: options.appId,
     });
     const before = await options.backend.load(c);

@@ -68,6 +68,7 @@ import {
   createInstallationStore,
   createOAuthStateStore,
   provisionOAuthIndexes,
+  readActiveInstaller,
 } from './modules/workspace-foundation/installations.ts';
 import type { Operation } from './modules/workspace-foundation/operations.ts';
 import {
@@ -359,7 +360,7 @@ const adminConfiguration = createAdminConfiguration(
 if (devSeed) {
   developmentSeeder = createDevConfigurationSeed({
     seed: devSeed,
-    db: database.db,
+    installerFor: (teamId) => readActiveInstaller(database.db, appId, teamId),
     appId,
     contexts: workspaceContexts,
     backend: adminConfiguration,

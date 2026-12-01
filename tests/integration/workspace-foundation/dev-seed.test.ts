@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { buildDevSeed, createDevConfigurationSeed } from '../../../src/dev/configuration-seed.ts';
 import { createAdminConfiguration } from '../../../src/modules/entry-ledger/admin-configuration.ts';
+import { readActiveInstaller } from '../../../src/modules/workspace-foundation/installations.ts';
 import { manualDatabase } from '../../fixtures/manual-database.ts';
 
 test('local seed waits for the named installation, atomically prepares setup and preserves subsequent edits and history', async () => {
@@ -20,7 +21,7 @@ test('local seed waits for the named installation, atomically prepares setup and
     const make = (value = seed, implementation = backend) =>
       createDevConfigurationSeed({
         seed: value,
-        db: s.db,
+        installerFor: (teamId) => readActiveInstaller(s.db, 'AAPP', teamId),
         appId: 'AAPP',
         contexts: s.contexts,
         backend: implementation,
@@ -31,6 +32,7 @@ test('local seed waits for the named installation, atomically prepares setup and
       'waiting-for-installation',
     );
     assert.equal(await s.db.collection('regionConfigurations').countDocuments({}), 0);
+    assert.equal(await readActiveInstaller(s.db, 'AOTHER', 'TONE'), undefined);
     await assert.rejects(
       make(seed, {
         ...backend,
@@ -97,7 +99,7 @@ test('concurrent seeders cannot overwrite another confirmation and invalid membe
     const make = (value = seed, channels = s.slack) =>
       createDevConfigurationSeed({
         seed: value,
-        db: s.db,
+        installerFor: (teamId) => readActiveInstaller(s.db, 'AAPP', teamId),
         appId: 'AAPP',
         contexts: s.contexts,
         backend,
