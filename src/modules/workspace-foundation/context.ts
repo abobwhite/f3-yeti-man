@@ -1,6 +1,8 @@
 import { randomUUID } from 'node:crypto';
+import { setTimeout as delay } from 'node:timers/promises';
 import type { ClientSession, Db, MongoClient } from 'mongodb';
 import { z } from 'zod';
+import { type AdminCommitLimits, adminRetryDelay, assertAdminAttempt } from './admin-retries.ts';
 
 const slackId = z.string().regex(/^[A-Z][A-Z0-9]+$/);
 const installationSchema = z.object({
@@ -132,15 +134,16 @@ export function createWorkspaceContextProvider(db: Db, client: MongoClient, appI
     async withAdminCommit<T>(
       context: WorkspaceContext,
       action: (session: ClientSession) => Promise<T>,
-      limits?: { maxAttempts: number; deadline: number },
+      limits?: AdminCommitLimits,
     ): Promise<T> {
       assertWorkspaceContext(context);
       const session = client.startSession();
       let attempts = 0;
       try {
         return await session.withTransaction(async () => {
-          if (limits && (++attempts > limits.maxAttempts || Date.now() > limits.deadline))
-            throw new Error('ADMIN_TRANSACTION_RETRY_EXHAUSTED');
+          const wait = adminRetryDelay(++attempts, limits, Date.now());
+          if (wait > 0) await delay(wait);
+          assertAdminAttempt(attempts, limits, Date.now());
           const installation = await installations.updateOne(
             { _id: context.teamId, teamId: context.teamId, appId, active: true },
             { $inc: { authorizationFence: 1 } },

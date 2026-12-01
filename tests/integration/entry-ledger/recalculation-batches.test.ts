@@ -3,8 +3,10 @@ import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import test from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
 import { entrySchema } from '../../../src/modules/entry-ledger/entry-repository.ts';
 import { stageEntryScore } from '../../../src/modules/entry-ledger/recalculation-batches.ts';
+import { createScoringRecalculations } from '../../../src/modules/entry-ledger/scoring-recalculations.ts';
 import { fenceOpenSeasons } from '../../../src/modules/entry-ledger/season-fence.ts';
 import { createSeasonRepository } from '../../../src/modules/entry-ledger/season-repository.ts';
 import { recalculationDatabase } from '../../fixtures/scoring-recalculations.ts';
@@ -452,5 +454,76 @@ test('empty open and fully locked catalogs stage no rows while retaining publica
     } finally {
       await s.harness.close();
     }
+  }
+});
+
+test('concurrent staging gives a committing worker time to release authorization fences without exhausting rapid retries', async () => {
+  const s = await recalculationDatabase(4);
+  let release = () => {};
+  try {
+    const op = await s.recalculations().start(s.context, s.proposal._id, reason, 'contention');
+    let started = () => {};
+    const held = new Promise<void>((resolve) => {
+      started = resolve;
+    });
+    const hold = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let first = true;
+    const provider = createScoringRecalculations({
+      db: s.db,
+      configuration: s.configuration,
+      previews: s.previews,
+      contexts: {
+        ...s.contexts,
+        withAdminCommit: (context, action, limits) =>
+          s.contexts.withAdminCommit(
+            context,
+            async (session) => {
+              if (first) {
+                first = false;
+                started();
+                await hold;
+              }
+              return action(session);
+            },
+            limits,
+          ),
+      },
+    });
+    const winner = provider.stageNext(s.context, op._id, 2);
+    await held; // The first transaction owns both authorization fences.
+    const contender = provider.stageNext(s.context, op._id, 2);
+    // Attach both outcomes before holding the fence to avoid unhandled rejections in RED.
+    const outcomes = Promise.allSettled([winner, contender]);
+    await delay(150);
+    release();
+    const results = await outcomes;
+    for (const result of results) {
+      if (result.status === 'rejected') throw result.reason;
+      assert.equal(result.status, 'fulfilled');
+    }
+    const finished = await provider.get(s.context, op._id);
+    assert.equal(finished.status, 'staged');
+    assert.equal(finished.seasons[0]?.stagedCount, 4);
+    assert.equal(finished.retryCount, 0);
+    assert.equal(finished.errorCode, undefined);
+    assert.equal(
+      await s.db.collection('entryScoreGenerations').countDocuments({ operationId: op._id }),
+      4,
+    );
+    assert.equal(
+      await s.db
+        .collection('scoringRecalculationRevisions')
+        .countDocuments({ operationId: op._id }),
+      4,
+    );
+    assert.equal(
+      (await s.configuration.rawConfiguration(s.context))?.scoringUpdate?.status,
+      'staged',
+    );
+  } finally {
+    release();
+    await s.harness.close();
   }
 });
