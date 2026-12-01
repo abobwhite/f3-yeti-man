@@ -5,3 +5,4 @@ node_modules
 dist
 .coverage
 slack-debug-*.log
+.dev-seed*.json

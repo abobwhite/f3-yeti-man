@@ -1,0 +1,12 @@
+{
+  "teamId": "T_REPLACE_WITH_SANDBOX_TEAM_ID",
+  "regionName": "Yeti Man sandbox",
+  "timezone": "America/Chicago",
+  "aos": [
+    {
+      "name": "Sandbox AO",
+      "channelId": "C_REPLACE_WITH_SANDBOX_CHANNEL_ID"
+    }
+  ],
+  "automaticBackblastRepliesEnabled": false
+}

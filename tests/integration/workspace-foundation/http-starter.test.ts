@@ -83,6 +83,7 @@ test('HTTP starter serves liveness and rejects an unsigned Slack request', async
     'DEV_DB_MODE',
     'MONGODB_URI',
     'MONGODB_DATABASE',
+    'DEV_SEED_FILE',
   ] as const;
   const previous = Object.fromEntries(keys.map((key) => [key, process.env[key]]));
   Object.assign(process.env, {
@@ -99,6 +100,7 @@ test('HTTP starter serves liveness and rejects an unsigned Slack request', async
     DEV_DB_MODE: harness.mode,
     MONGODB_URI: harness.uri,
     MONGODB_DATABASE: harness.connection.db.databaseName,
+    DEV_SEED_FILE: '',
   });
 
   let stopApp: typeof import('../../../src/app.ts')['stopApp'] | undefined;
