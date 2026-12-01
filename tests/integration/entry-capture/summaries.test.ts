@@ -344,6 +344,10 @@ test('runtime uses tenant installation credentials and validates the selected pu
       createTokenCipher(
         JSON.stringify({ current: 'v1', keys: { v1: Buffer.alloc(32, 7).toString('base64') } }),
       ),
+      async (_token, user) => ({
+        ok: true,
+        user: { id: user, team_id: 'TONE', deleted: false, is_admin: true },
+      }),
     );
     await s.db
       .collection('installations')

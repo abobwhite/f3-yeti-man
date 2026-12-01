@@ -57,7 +57,7 @@ Every `SPEC-<module-id>.md` inherits SPEC-common.md. Supporting documents do not
 - Date and start time are prefilled where possible and editable. Temperature and attendance are editable. AO is fixed in an AO channel and selectable elsewhere.
 - Backblast prompts mention all identified Qs. The person saving may be someone other than those Qs.
 - A late Backblast reuses a manual entry matched by its workout reference's AO, date and start time, preserving the entry's saved attendance and temperature.
-- Historical entries and corrections are allowed until a designated region admin locks the season. Only those admins may unlock it.
+- Historical entries and corrections are allowed until a Yeti Man admin locks the season. Only those admins may unlock it.
 - Admins must configure and confirm required region/timezone/AO schedules/season/scoring settings before capture. Every non-configuration slash command fails privately with the actual missing settings until setup is complete; `/yeti configure` and admin Home remain available.
 - PAX ranking: points descending, then qualifying days descending; equal values share rank. Regional AO ranking uses total points at each AO. An AO-specific report shows its total points across all PAX and a PAX leaderboard with AO points beside region-wide season points; rank the AO table by AO points/days.
 - The cold-entry leaderboard ranks PAX by number of distinct active entries at actual temperature ≤32°F. It counts entries rather than dates, independently of configured point awards; it is also selectable for automated reports when scheduling is delivered.
@@ -117,9 +117,9 @@ Admins review these seeded defaults before activation and may replace them with 
 5. Modify either a manual or Backblast-linked entry in a private editor while the public summary stays visible. Save replaces its totals; Cancel changes no saved/public state. Manual initial capture stays private and posts its saved summary only in the selected AO channel.
 6. Log manually, then receive its Backblast. Keep one entry and preserve saved values.
 7. Show points, days, patch eligibility and correct ties privately; an AO report includes its full total and each PAX's AO/region point columns. Share deliberately to a permitted channel in the same workspace.
-8. At 40 points, show patch earned. Lock the season: reject every later entry mutation, including stale forms and queued work. Unlock as a designated admin and allow corrections again.
+8. At 40 points, show patch earned. Lock the season: reject every later entry mutation, including stale forms and queued work. Unlock as a Yeti Man admin and allow corrections again.
 9. Attempt forged IDs, foreign users, foreign channel shares and foreign-workspace records; deny without revealing their contents.
-10. Archive an erroneous entry as a designated admin in an open season. Preserve the entry, source links and audit history; remove its contributions from PAX/AO totals, qualifying days and patch eligibility. A normal PAX, stale editor or replayed Backblast cannot reactivate it. A locked season rejects archiving.
+10. Archive an erroneous entry as a Yeti Man admin in an open season. Preserve the entry, source links and audit history; remove its contributions from PAX/AO totals, qualifying days and patch eligibility. A normal PAX, stale editor or replayed Backblast cannot reactivate it. A locked season rejects archiving.
 
 11. Configure a pre-December test interval and a table with a different number of nonoverlapping bands; verify capture/points follow that region's settings. Reject overlapping bands and dates excluding retained entries.
 12. Turn automatic replies OFF: no new or queued unsolicited Backblast reply is initiated, while manual entry still works. Verify both local DB modes and TypeScript checks.

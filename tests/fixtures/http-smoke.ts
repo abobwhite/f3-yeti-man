@@ -64,6 +64,7 @@ export async function httpSmoke() {
           deleted: false,
           is_bot: args.user === 'UBOT',
           is_app_user: false,
+          is_admin: args.user === 'UADMIN',
         },
       };
     if (method === 'conversations.info')
