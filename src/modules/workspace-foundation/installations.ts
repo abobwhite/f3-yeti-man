@@ -78,6 +78,16 @@ function tokenContext(teamId: string, appId: string): string {
   return `slack-installation:v1:${appId}:${teamId}`;
 }
 
+/** Narrow installation metadata read for trusted local composition; never returns credentials. */
+export async function readActiveInstaller(db: Db, appId: string, teamId: string) {
+  slackId.parse(appId);
+  slackId.parse(teamId);
+  const record = await db
+    .collection<{ _id: string; installerUserId: string }>('installations')
+    .findOne({ _id: teamId, teamId, appId, active: true }, { projection: { installerUserId: 1 } });
+  return record ? slackId.parse(record.installerUserId) : undefined;
+}
+
 export async function provisionOAuthIndexes(db: Db): Promise<void> {
   await db.collection('installations').createIndex({ teamId: 1 }, { unique: true });
   await db.collection('oauthStates').createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 });

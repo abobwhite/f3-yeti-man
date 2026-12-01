@@ -41,6 +41,47 @@ Run `npm run check` for typecheck, read-only Biome lint/format checks, productio
 
 `npm run dev:docker-db` starts `mongo:8.0.30` via `compose.yaml`. Docker stores data in the named `mongo-dev-data` volume. After stopping the app, run `docker compose down` to stop/remove the container and network while retaining the volume; avoid `--volumes` if you want to keep development data. Use `docker compose up -d --wait mongo` to resume it. The Docker URI is `mongodb://127.0.0.1:27017/?replicaSet=rs0&directConnection=true`.
 
+### Seed local app configuration
+
+Copy `config/dev-seed.example.json` to `.dev-seed.json` (ignored by git), replace the workspace and public AO channel IDs with your sandbox IDs, then run:
+
+```sh
+npm run dev -- --seed
+# Or retain the installation and configured data between runs:
+npm run dev:docker-db -- --seed
+# A separate profile for a particular test run:
+npm run dev -- --seed .dev-seed.scoring.json
+```
+
+Alternatively set `DEV_SEED_FILE=.dev-seed.json` in your ignored `.env`. Without a profile, development startup behaves as before. Seeding is rejected in production, external database mode, or for a non-loopback MongoDB target.
+
+The default example has two AOs mapped to your workspace's `#general` and `#random` channel IDs. General AO has Monday 05:15 and Wednesday 05:30 (two workouts/week); Random AO has Tuesday 05:30, Thursday 06:30 and Friday 05:15 (three workouts/week). When a profile omits schedules, the first AO gets the two-workout schedule and subsequent AOs get the three-workout schedule. Custom schedules remain supported. Channel IDs preserve identity if a channel has been renamed; channels are never created, renamed or joined automatically.
+
+A custom minimal profile needs `teamId` and at least one AO's `name` and `channelId`. Other defaults are region name “Yeti Man sandbox”, `America/Chicago`, the six standard scoring bands, automatic Backblast replies **OFF**, and an open `sandbox` season spanning 90 days before/after startup's region-local date. This keeps a fresh memory run usable without editing dates each time. IDs are real Slack IDs, not channel names; Slack Connect/private/unavailable channels are rejected and the bot must already be invited.
+
+For seeded sandbox smoke tests, use the configured weekdays/times rather than assuming daily 05:30 workouts. Both default channels are AOs; non-AO capture tests need a different verified unconfigured channel.
+
+You can override `regionName`, `timezone`, AO `aoId`/`active`/`schedule`, `scoringBands`, `automaticBackblastRepliesEnabled`, `trustedF3BotUserId`, and `seasons`. A schedule maps `sun`…`sat` to arrays of `HH:mm` times. Explicit seasons each require `selector`, `label`, `startDate` and `endDate` (inclusive ISO dates); they inherit the region timezone and start open. For example:
+
+```json
+{
+  "teamId": "T_REPLACE_WITH_SANDBOX_TEAM_ID",
+  "aos": [{
+    "name": "Sandbox AO",
+    "channelId": "C_REPLACE_WITH_SANDBOX_CHANNEL_ID",
+    "schedule": { "mon": ["05:31", "06:17"], "wed": ["05:30"] }
+  }],
+  "scoringBands": [{ "minF": -40, "maxF": 120, "points": 4 }],
+  "seasons": [{ "selector": "test-winter", "label": "Test winter", "startDate": "2026-11-01", "endDate": "2027-03-01" }]
+}
+```
+
+Replace the placeholder IDs here too. Leave replies OFF for manual/scoring tests; enabling them requires the real verified local F3 bot identity. The installer is the default seed actor and receives the normal initial explicit app-admin designation. Optional `adminUserId` selects another already-authorized current app admin; it does not grant permissions. Extra designated admins remain managed through Home.
+
+Startup seeds an already installed workspace, or logs `waiting-for-installation` and automatically tries after normal successful OAuth installation. Install through `/slack/install` as a Slack workspace owner/admin, invite the app to the selected AO channels, then reopen Home. No fake installation, token, entry, summary or Slack membership is created. For automated local validation, `tests/integration/workspace-foundation/dev-seed-http.test.ts` demonstrates the same profile-driven startup with isolated OAuth/fake Slack and checks that private capture works without configuration clicks.
+
+Configuration, initial scoring policy, seasons and their normal audits commit in one transaction. Watch restarts/repeated installations preserve any existing configuration, season catalog or entry history; changing a profile is **not** an update/reset command. Use normal admin controls for subsequent changes, or a separately named fresh local database when you intentionally want a new run. A channel/admin validation failure leaves setup unchanged and logs guidance; fix the profile/invitations and restart to retry. Invalid or oversized (>1 MB) profiles fail startup without echoing their contents. Never put tokens or other credentials in the profile.
+
 Production uses an externally managed MongoDB deployment: set `NODE_ENV=production`, `DEV_DB_MODE=external`, `MONGODB_URI`, `MONGODB_DATABASE`, the Slack OAuth credentials and the externally managed encryption key ring; run `npm run build`, then `npm start`. Production startup rejects memory and Docker modes and checks the MongoDB connection before the HTTP server starts.
 
 `npm run test:coverage` includes application TypeScript and fails if any source file is absent from its report or if aggregate coverage falls below 90% of lines or 85% of branches. The report names scoring, security, and lock invariant suites while those feature implementations are pending. `npm run test:module -- workspace-foundation` runs unit and integration tests for one approved module; the other approved IDs are `entry-ledger`, `entry-capture`, `f3-ingestion`, and `reporting`. Unknown IDs and modules without tests fail.

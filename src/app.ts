@@ -1,6 +1,7 @@
 import { App, ExpressReceiver } from '@slack/bolt';
 import { defaultCallbackFailure } from '@slack/oauth';
 import { config } from 'dotenv';
+import { createDevConfigurationSeed, loadDevSeed } from './dev/configuration-seed.ts';
 import { createDraftRepository, provisionDraftIndexes } from './modules/entry-capture/drafts.ts';
 import { createManualCapture } from './modules/entry-capture/manual-command.ts';
 import { registerManualCapture } from './modules/entry-capture/manual-runtime.ts';
@@ -74,6 +75,7 @@ import {
   createInstallationStore,
   createOAuthStateStore,
   provisionOAuthIndexes,
+  readActiveInstaller,
 } from './modules/workspace-foundation/installations.ts';
 import { requireMember } from './modules/workspace-foundation/members.ts';
 import type { Operation } from './modules/workspace-foundation/operations.ts';
@@ -89,6 +91,20 @@ import { readRuntimeConfig } from './shared/runtime-config.ts';
 import { plainTextSections } from './shared/slack-blocks.ts';
 
 config();
+const devSeed = loadDevSeed(process.env);
+let developmentSeeder: ReturnType<typeof createDevConfigurationSeed> | undefined;
+let pendingDevelopmentSeed: Promise<void> | undefined;
+async function applyDevelopmentSeed() {
+  if (!developmentSeeder) return;
+  try {
+    const result = await developmentSeeder.apply();
+    app.logger.info(`Development configuration seed: ${result}.`);
+  } catch {
+    app.logger.warn(
+      'Development seed not applied. Check the profile, current admin access and AO channel invitations, then restart or complete setup from Home.',
+    );
+  }
+}
 
 const { signingSecret, clientId, clientSecret, appId, tokenEncryptionKeysJson, port, slackApiUrl } =
   readRuntimeConfig(process.env);
@@ -122,7 +138,20 @@ try {
   throw error;
 }
 const lookupSlackUser = (token: string, user: string) => app.client.users.info({ token, user });
-const installationStore = createInstallationStore(database.db, appId, cipher, lookupSlackUser);
+const normalInstallationStore = createInstallationStore(
+  database.db,
+  appId,
+  cipher,
+  lookupSlackUser,
+);
+const installationStore: typeof normalInstallationStore = {
+  ...normalInstallationStore,
+  async storeInstallation(...args) {
+    await normalInstallationStore.storeInstallation(...args);
+    if (devSeed && args[0].team?.id === devSeed.teamId)
+      pendingDevelopmentSeed = applyDevelopmentSeed();
+  },
+};
 const workspaceContexts = createWorkspaceContextProvider(database.db, database.client, appId, {
   async lookup(context) {
     const install = await installationStore.fetchInstallation({
@@ -355,6 +384,7 @@ operationHandlers['manual-entry-save'] = registerManualCapture({
 });
 
 export async function stopApp(): Promise<void> {
+  await pendingDevelopmentSeed;
   stopSummaries?.();
   dispatcher.stop();
   try {
@@ -368,6 +398,23 @@ process.once('SIGTERM', () => {
   void stopApp().catch((error: unknown) => app.logger.error('Failed to stop the app.', error));
 });
 
+const adminConfiguration = createAdminConfiguration(
+  database.db,
+  workspaceContexts,
+  configuration,
+  seasons,
+);
+if (devSeed) {
+  developmentSeeder = createDevConfigurationSeed({
+    seed: devSeed,
+    installerFor: (teamId) => readActiveInstaller(database.db, appId, teamId),
+    appId,
+    contexts: workspaceContexts,
+    backend: adminConfiguration,
+    channels: tenantSlack.channels,
+  });
+  await applyDevelopmentSeed();
+}
 operationHandlers['configuration-save'] = registerConfigurationRuntime({
   app,
   appId,
@@ -375,7 +422,7 @@ operationHandlers['configuration-save'] = registerConfigurationRuntime({
   contexts: workspaceContexts,
   configuration,
   adminPanels: adminPanelBlocks,
-  backend: createAdminConfiguration(database.db, workspaceContexts, configuration, seasons),
+  backend: adminConfiguration,
   tenantSlack,
   operations,
 });
