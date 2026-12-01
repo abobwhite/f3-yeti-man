@@ -1,6 +1,9 @@
 import { createHmac, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { createServer, type Server } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { BOT_SCOPES } from '../../src/modules/workspace-foundation/installations.ts';
 import { openIntegrationDatabase } from '../integration/database-harness.ts';
 
@@ -17,7 +20,7 @@ async function close(server: Server) {
       server.close((error) => (error ? reject(error) : resolve())),
     );
 }
-export async function httpSmoke() {
+export async function httpSmoke(options: { seedProfile?: unknown } = {}) {
   const harness = await openIntegrationDatabase();
   const views = new Map<string, Record<string, unknown>>();
   const messages = new Map<
@@ -120,6 +123,7 @@ export async function httpSmoke() {
   let previous: Record<string, string | undefined> = {};
   let runtime: typeof import('../../src/app.ts') | undefined;
   let base = '';
+  let seedDirectory: string | undefined;
   async function dispose() {
     try {
       await runtime?.stopApp();
@@ -132,6 +136,7 @@ export async function httpSmoke() {
           else process.env[key] = value;
         }
         await harness.close();
+        if (seedDirectory) await rm(seedDirectory, { recursive: true, force: true });
       }
     }
   }
@@ -139,6 +144,12 @@ export async function httpSmoke() {
     const slackPort = await listen(slack);
     const appPort = await listen(reserve);
     await close(reserve);
+    let seedFile = '';
+    if (options.seedProfile) {
+      seedDirectory = await mkdtemp(join(tmpdir(), 'yeti-seed-http-'));
+      seedFile = join(seedDirectory, 'profile.json');
+      await writeFile(seedFile, JSON.stringify(options.seedProfile), { mode: 0o600 });
+    }
     settings = {
       SLACK_SIGNING_SECRET: 'local-http-signing-secret',
       SLACK_CLIENT_ID: '123.456',
@@ -153,6 +164,7 @@ export async function httpSmoke() {
       DEV_DB_MODE: harness.mode,
       MONGODB_URI: harness.uri,
       MONGODB_DATABASE: harness.connection.db.databaseName,
+      DEV_SEED_FILE: seedFile,
     };
     previous = Object.fromEntries(Object.keys(settings).map((key) => [key, process.env[key]]));
     Object.assign(process.env, settings);

@@ -1,10 +1,10 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
+import { resolve } from 'node:path';
 import { startMemoryReplicaSet } from '../src/modules/workspace-foundation/database.ts';
+import { devOptions } from './dev-options.mjs';
 
-const mode = process.argv[2];
-if (mode !== 'memory' && mode !== 'docker')
-  throw new Error('Choose memory or docker development mode.');
+const { mode, seedFile } = devOptions(process.argv.slice(2));
 
 let replicaSet;
 if (mode === 'memory') {
@@ -21,6 +21,7 @@ const child = spawn(process.execPath, ['--watch', 'src/app.ts'], {
     DEV_DB_MODE: mode,
     MONGODB_URI: uri,
     MONGODB_DATABASE: process.env.MONGODB_DATABASE || 'f3_yeti_dev',
+    ...(seedFile ? { DEV_SEED_FILE: resolve(seedFile) } : {}),
   },
   stdio: 'inherit',
 });
