@@ -109,20 +109,26 @@ test('scoring has three inputs per row, explicit mobile/older-client fallback an
   d.status = 'saved';
   assert.match(JSON.stringify(configurationStatusView(d)), /Configuration saved/);
 });
-test('large AO, workout and scoring lists page within Slack limits, with stable metadata binding', () => {
+test('all AOs remain in one list within Slack limits, with stable metadata binding', () => {
   const d = initial();
   d.route = { step: 'aos', page: 0 };
   d.content.aos = Array.from({ length: 100 }, (_, i) => ({
     id: crypto.randomUUID(),
-    name: `AO ${i}`,
+    name: `${'&'.repeat(290)} AO ${i}`,
     channelId: `C${i}`,
     active: true,
     persisted: true,
     workouts: [],
   }));
   const view = wizardView(d);
-  assert.ok(view.blocks.length < 25);
-  assert.match(JSON.stringify(view), /Next page/);
+  assert.ok(view.blocks.length <= 100);
+  assert.doesNotMatch(JSON.stringify(view), /Next page|Previous page|Page \d/);
+  for (const ao of d.content.aos) assert.ok(JSON.stringify(view).includes(ao.name));
+  for (const block of view.blocks) {
+    if ('text' in block && typeof block.text === 'object')
+      assert.ok((block.text?.text.length ?? 0) <= 3000);
+  }
+  assert.match(JSON.stringify(view), /wizard_edit_ao/);
   assert.deepEqual(JSON.parse(view.private_metadata ?? ''), { id: d._id, version: 1 });
   d.route = { step: 'ao-editor', id: d.content.aos[0].id, page: 0 };
   d.content.aos[0].workouts = Array.from({ length: 96 }, (_, i) => ({
@@ -259,4 +265,24 @@ test('long invitation notices retain every channel on Home and the wizard withou
     assert.ok(text.every((part) => part.length <= 2500));
     assert.equal(text.join(''), notice);
   }
+});
+
+test('six regional AOs each have an editor button in one list even with a stale page number', () => {
+  const d = initial();
+  d.route = { step: 'aos', page: 2 };
+  d.content.aos = Array.from({ length: 6 }, (_, i) => ({
+    ...d.content.aos[0],
+    id: crypto.randomUUID(),
+    name: `Workout AO ${i}`,
+  }));
+  const view = wizardView(d);
+  const rows = view.blocks.filter((b) => 'accessory' in b && b.accessory?.type === 'button');
+  assert.equal(rows.length, 6);
+  assert.deepEqual(
+    rows.map((b) =>
+      'accessory' in b && b.accessory && 'value' in b.accessory ? b.accessory.value : undefined,
+    ),
+    d.content.aos.map((a) => a.id),
+  );
+  assert.doesNotMatch(JSON.stringify(view), /Next page|Previous page|Page \d/);
 });

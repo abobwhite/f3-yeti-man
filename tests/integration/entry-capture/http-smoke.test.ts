@@ -31,7 +31,11 @@ test('local signed HTTP flow confirms setup, private Save/Modify/Cancel and real
     const setupViewId = String(setup.id);
     const setupDraftId = JSON.parse(String(setup.private_metadata)).id;
     const elements = () =>
-      setup?.blocks as { block_id?: string; elements?: { action_id?: string; value?: string }[] }[];
+      setup?.blocks as {
+        block_id?: string;
+        elements?: { action_id?: string; value?: string }[];
+        accessory?: { action_id?: string; value?: string };
+      }[];
     async function submitSetup(values: Record<string, unknown> = {}) {
       assert.ok(setup);
       const response = await s.payload('view_submission', 'UADMIN', {
@@ -86,7 +90,7 @@ test('local signed HTTP flow confirms setup, private Save/Modify/Cancel and real
     assert.match(JSON.stringify(setup), /Smoke AO/);
     assert.doesNotMatch(JSON.stringify(setup), /wizard_add_ao/);
     const setupAoId = elements()
-      .flatMap((block) => block.elements ?? [])
+      .flatMap((block) => (block.accessory ? [block.accessory] : []))
       .find((e) => e.action_id === 'wizard_edit_ao')?.value;
     assert.ok(setupAoId);
     await setupAction('edit_ao', setupAoId);

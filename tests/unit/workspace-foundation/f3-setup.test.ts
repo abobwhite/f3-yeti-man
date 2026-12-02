@@ -191,10 +191,14 @@ test('linked AO workouts display aligned full weekdays in Monday-first order wit
       block.text?.text.startsWith('*Workouts*'),
   );
   assert.ok(schedule && 'text' in schedule && typeof schedule.text === 'object');
-  assert.equal(
-    schedule.text?.text,
-    '*Workouts*\n```Monday     05:00\nMonday     06:00\nThursday   05:00\nSaturday   06:00\nSunday     06:00```',
-  );
+  assert.equal(schedule.text?.text, '*Workouts*');
+  const rows = view.blocks[view.blocks.indexOf(schedule) + 1];
+  assert.ok('fields' in rows);
+  assert.deepEqual(rows.fields, [
+    { type: 'plain_text', text: 'Monday\nMonday\nThursday\nSaturday\nSunday' },
+    { type: 'plain_text', text: '05:00\n06:00\n05:00\n06:00\n06:00' },
+  ]);
+  assert.doesNotMatch(JSON.stringify(view), /```/);
   assert.deepEqual(ao.workouts, before);
   assert.ok(
     view.blocks.findIndex((b) => 'block_id' in b && b.block_id === 'ao_channel') <

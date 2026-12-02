@@ -37,7 +37,7 @@ function workoutRows(workouts: Wizard['content']['aos'][number]['workouts']) {
     workouts
       .filter((w) => w.day === day)
       .sort((left, right) => left.time.localeCompare(right.time))
-      .map((w) => `${label.padEnd(11)}${text(w.time)}`),
+      .map((w) => [label, w.time] as const),
   );
 }
 function paging(blocks: Block[], count: number, page: number) {
@@ -114,15 +114,41 @@ export function wizardView(d: ConfigurationDraft): ModalView {
         'Map each F3 Nation workout AO to a public workspace channel. Names and schedules are read from F3 Nation.',
       ),
     );
-    const page = Math.min(r.page, Math.max(0, Math.ceil(c.aos.length / pageSize) - 1));
-    for (const a of c.aos.slice(page * pageSize, (page + 1) * pageSize))
+    const summaries = c.aos.map(
+      (a) =>
+        `*${text(a.name)}*${a.active ? '' : ' · Inactive'}\n${a.channelId ? `<#${a.channelId}>` : 'Choose a channel'} · ${a.workouts.length} workouts`,
+    );
+    // Leave room for navigation/errors within Slack's 100-block modal limit.
+    if (c.aos.length <= 90) {
+      for (const [index, a] of c.aos.entries()) {
+        const row = {
+          ...sectionBlock(summaries[index]),
+          accessory: btn('Edit AO', 'edit_ao', a.id),
+        };
+        blocks.push(row);
+      }
+    } else {
+      for (let i = 0; i < c.aos.length; i += 5)
+        blocks.push(
+          ...plainTextSections(
+            c.aos
+              .slice(i, i + 5)
+              .map(
+                (a) =>
+                  `${a.name}${a.active ? '' : ' · Inactive'}\n${a.channelId || 'Choose a channel'} · ${a.workouts.length} workouts`,
+              )
+              .join('\n\n'),
+          ),
+        );
       blocks.push(
-        sectionBlock(
-          `*${text(a.name)}*${a.active ? '' : ' · Inactive'}\n${a.channelId ? `<#${a.channelId}>` : 'Choose a channel'} · ${a.workouts.length} workouts`,
+        formActions(
+          selectMenu(
+            'wizard_edit_ao',
+            c.aos.map((a) => ({ value: a.id, label: a.name.slice(0, 75) })),
+          ),
         ),
-        actionBlock(btn('Edit AO', 'edit_ao', a.id)),
       );
-    paging(blocks, c.aos.length, page);
+    }
   }
   if (r.step === 'ao-editor') {
     const a = find(c.aos, r.id);
@@ -146,11 +172,24 @@ export function wizardView(d: ConfigurationDraft): ModalView {
       sectionBlock(
         'Choose a public workspace channel and invite Yeti Man into it. Verify any suggested channel before confirming.',
       ),
-      sectionBlock(
-        rows.length
-          ? `*Workouts*\n\`\`\`${rows.join('\n')}\`\`\``
-          : '*Workouts*\nNo recurring workout schedule in F3 Nation. Enter a time when collecting an entry.',
-      ),
+      sectionBlock('*Workouts*'),
+      ...(rows.length
+        ? Array.from({ length: Math.ceil(rows.length / 100) }, (_, i) => ({
+            type: 'section' as const,
+            fields: [0, 1].map((column) =>
+              plainText(
+                rows
+                  .slice(i * 100, (i + 1) * 100)
+                  .map((row) => row[column])
+                  .join('\n'),
+              ),
+            ),
+          }))
+        : [
+            sectionBlock(
+              'No recurring workout schedule in F3 Nation. Enter a time when collecting an entry.',
+            ),
+          ]),
     );
   }
   if (r.step === 'seasons') {
@@ -275,7 +314,11 @@ export function wizardView(d: ConfigurationDraft): ModalView {
     const details = [
       ...c.aos.map(
         (a) =>
-          `*${text(a.name)}*${a.active ? '' : ' · Inactive'} · <#${a.channelId}>\n${workoutRows(a.workouts).join('\n')}`,
+          `*${text(a.name)}*${a.active ? '' : ' · Inactive'} · <#${a.channelId}>\n${workoutRows(
+            a.workouts,
+          )
+            .map((row) => row.join(' · '))
+            .join('\n')}`,
       ),
       ...c.seasons.map(
         (s) => `*${text(s.label)}*${s.locked ? ' · Locked' : ''}\n${s.startDate} → ${s.endDate}`,

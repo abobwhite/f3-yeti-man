@@ -223,3 +223,20 @@ test('worker returns a bounded retry outcome when authoritative context storage 
   assert.equal(f.calls.includes('save'), false);
   assert.equal(f.calls.includes('publish'), false);
 });
+
+test('AO list selector forwards its selected official draft AO to the editor', async () => {
+  const f = await setup();
+  const changes: unknown[][] = [];
+  f.wizard.change = async (...args: unknown[]) => {
+    changes.push(args);
+    return f.draft;
+  };
+  await f.run('wizard-action', {
+    body: {
+      ...f.body(),
+      actions: [{ action_id: 'wizard_edit_ao', selected_option: { value: 'draft-ao-id' } }],
+    },
+  });
+  assert.equal(changes[0][4], 'edit_ao');
+  assert.equal(changes[0][5], 'draft-ao-id');
+});

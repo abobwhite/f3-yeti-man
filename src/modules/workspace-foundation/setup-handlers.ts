@@ -170,7 +170,11 @@ export function registerSetupHandlers(options: {
         meta.version,
         body.view.state?.values ?? {},
         action.action_id.slice('wizard_'.length),
-        'value' in action ? action.value : undefined,
+        'selected_option' in action
+          ? action.selected_option?.value
+          : 'value' in action
+            ? action.value
+            : undefined,
       );
       await client.views.update({
         view_id: body.view.id,
