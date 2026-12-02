@@ -6,8 +6,8 @@ test('opt-in startup seed waits for real OAuth then makes private capture usable
   const s = await httpSmoke({
     seedProfile: {
       teamId: 'TLOCAL',
-      regionName: 'Seeded HTTP sandbox',
-      aos: [{ name: 'Seed AO', channelId: 'CAO' }],
+      f3NationRegionId: 10,
+      aos: [{ f3NationAoId: 20, channelId: 'CAO' }],
     },
   });
   try {
@@ -26,7 +26,7 @@ test('opt-in startup seed waits for real OAuth then makes private capture usable
     );
     const editor = [...s.views.values()].find((view) => view.callback_id === 'yeti_manual_submit');
     assert.ok(editor);
-    assert.match(JSON.stringify(editor), /Seeded HTTP sandbox/);
+    assert.match(JSON.stringify(editor), /Synthetic F3 region/);
     await s.payload('view_closed', 'UADMIN', { view: editor });
     await eventually(
       async () =>

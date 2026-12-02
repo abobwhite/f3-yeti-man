@@ -124,6 +124,99 @@ export async function httpSmoke(options: { seedProfile?: unknown } = {}) {
   let runtime: typeof import('../../src/app.ts') | undefined;
   let base = '';
   let seedDirectory: string | undefined;
+  const originalFetch = globalThis.fetch;
+  const f3Requests: URL[] = [];
+  globalThis.fetch = async (input, init) => {
+    const url = new URL(input instanceof Request ? input.url : String(input));
+    if (url.origin !== 'https://api.f3nation.com') return originalFetch(input, init);
+    f3Requests.push(url);
+    const org = {
+      id: 10,
+      parentId: null,
+      name: 'Synthetic F3 region',
+      orgType: 'region',
+      isActive: true,
+      meta: null,
+    };
+    if (url.pathname === '/v1/org/id/10') return Response.json({ org });
+    if (url.pathname === '/v1/org') {
+      const multi =
+        options.seedProfile &&
+        typeof options.seedProfile === 'object' &&
+        'aos' in options.seedProfile &&
+        Array.isArray(options.seedProfile.aos) &&
+        options.seedProfile.aos.length === 2;
+      const aos = [
+        {
+          id: 20,
+          parentId: 10,
+          name: 'Smoke AO',
+          orgType: 'ao',
+          isActive: true,
+          meta: { slack_channel_id: 'CAO' },
+        },
+        ...(multi
+          ? [
+              {
+                id: 21,
+                parentId: 10,
+                name: 'Other AO',
+                orgType: 'ao',
+                isActive: true,
+                meta: { slack_channel_id: 'CRANDOM' },
+              },
+            ]
+          : []),
+      ];
+      const rows = url.searchParams.get('orgTypes[0]') === 'region' ? [org] : aos;
+      return Response.json({ orgs: rows, total: rows.length });
+    }
+    if (url.pathname === '/v1/event') {
+      const multi =
+        options.seedProfile &&
+        typeof options.seedProfile === 'object' &&
+        'aos' in options.seedProfile &&
+        Array.isArray(options.seedProfile.aos) &&
+        options.seedProfile.aos.length === 2;
+      const events = [
+        'monday',
+        'tuesday',
+        'wednesday',
+        'thursday',
+        'friday',
+        'saturday',
+        'sunday',
+      ].map((dayOfWeek, i) => ({
+        id: 100 + i,
+        isActive: true,
+        isPrivate: false,
+        dayOfWeek,
+        startTime: '0530',
+        parents: [{ parentId: 20 }],
+        regions: [{ regionId: 10 }],
+        eventTypes: [{ eventCategory: 'first_f' }],
+      }));
+      if (multi) {
+        const slots = [
+          [20, 'monday', '0515'],
+          [20, 'wednesday', '0530'],
+          [21, 'tuesday', '0530'],
+          [21, 'thursday', '0630'],
+          [21, 'friday', '0515'],
+        ] as const;
+        const workouts = slots.map(([ao, dayOfWeek, startTime], i) => ({
+          ...events[0],
+          id: 100 + i,
+          parents: [{ parentId: ao }],
+          dayOfWeek,
+          startTime,
+        }));
+        return Response.json({ events: workouts, totalCount: workouts.length });
+      }
+      return Response.json({ events, totalCount: events.length });
+    }
+    throw new Error('Unexpected synthetic F3 request');
+  };
   async function dispose() {
     try {
       await runtime?.stopApp();
@@ -135,6 +228,7 @@ export async function httpSmoke(options: { seedProfile?: unknown } = {}) {
           if (value === undefined) delete process.env[key];
           else process.env[key] = value;
         }
+        globalThis.fetch = originalFetch;
         await harness.close();
         if (seedDirectory) await rm(seedDirectory, { recursive: true, force: true });
       }
@@ -211,6 +305,7 @@ export async function httpSmoke(options: { seedProfile?: unknown } = {}) {
   }
   return {
     harness,
+    f3Requests,
     views,
     messages,
     methods,

@@ -18,6 +18,7 @@ import {
   provisionOperationIndexes,
 } from '../../src/modules/workspace-foundation/operations.ts';
 import { openIntegrationDatabase } from '../integration/database-harness.ts';
+import { fixtureDirectory } from './f3-directory.ts';
 import { manualFixture } from './manual-entry.ts';
 
 export async function manualDatabase(configured = true) {
@@ -85,7 +86,8 @@ export async function manualDatabase(configured = true) {
       },
     },
   };
-  const configuration = createConfigurationProvider(db, contexts, () => f.now);
+  const directory = fixtureDirectory(f.config);
+  const configuration = createConfigurationProvider(db, contexts, () => f.now, directory);
   const seasons = createSeasonProvider(db, contexts, () => f.now);
   configuration.registerSetupCheck(seasons.rawSeasonReadiness);
   let seasonId = '';
@@ -126,6 +128,7 @@ export async function manualDatabase(configured = true) {
     now: () => clock,
   });
   return {
+    directory,
     ...f,
     harness,
     db,

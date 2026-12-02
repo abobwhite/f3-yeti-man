@@ -400,11 +400,14 @@ test('two configured tenants advance independently and foreign operation/season 
         },
       },
     };
-    await s.configuration.confirmInitialSetup(
-      otherTenant,
-      { ...s.config, regionName: 'Independent region' },
-      localSlack,
-    );
+    const independent = {
+      ...s.config,
+      f3NationRegionId: 11,
+      regionName: 'Independent region',
+      aos: s.config.aos.map((a) => ({ ...a, f3NationAoId: (a.f3NationAoId ?? 20) + 100 })),
+    };
+    s.directory.set(independent);
+    await s.configuration.confirmInitialSetup(otherTenant, independent, localSlack);
     await s.seasons.configureSeason(
       otherTenant,
       {

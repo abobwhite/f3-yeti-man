@@ -1,18 +1,7 @@
 {
   "teamId": "T_REPLACE_WITH_SANDBOX_TEAM_ID",
-  "regionName": "Yeti Man sandbox",
+  "f3NationRegionId": 12345,
   "timezone": "America/Chicago",
-  "aos": [
-    {
-      "name": "General AO",
-      "channelId": "C_REPLACE_WITH_GENERAL_CHANNEL_ID",
-      "schedule": { "mon": ["05:15"], "wed": ["05:30"] }
-    },
-    {
-      "name": "Random AO",
-      "channelId": "C_REPLACE_WITH_RANDOM_CHANNEL_ID",
-      "schedule": { "tue": ["05:30"], "thu": ["06:30"], "fri": ["05:15"] }
-    }
-  ],
+  "aos": [{ "f3NationAoId": 23456, "channelId": "C_REPLACE_WITH_AO_CHANNEL_ID" }],
   "automaticBackblastRepliesEnabled": false
 }

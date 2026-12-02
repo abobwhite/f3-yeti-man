@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { defaultScoringBands } from '../../../src/modules/entry-ledger/scoring.ts';
+import { linkWizardRegion } from '../../../src/modules/workspace-foundation/configuration-wizard/f3-region.ts';
 import {
   applyWizardAction,
   initialWizard,
@@ -13,7 +14,7 @@ import {
 import { setupHome } from '../../../src/modules/workspace-foundation/setup-home.ts';
 import type { FormLayout } from '../../../src/shared/slack-form-blocks.ts';
 
-const initial = () =>
+const emptyDraft = () =>
   configurationDraftSchema.parse({
     ...initialWizard(
       { configuration: undefined, seasons: [], scoringReadOnly: false },
@@ -33,24 +34,36 @@ const initial = () =>
     status: 'editing',
     expiresAt: new Date(Date.now() + 3600000),
   });
+const initial = () => {
+  const d = emptyDraft();
+  return {
+    ...d,
+    ...linkWizardRegion(d, {
+      id: 10,
+      name: 'Official',
+      aos: [{ id: 20, name: 'AO', suggestedChannelId: 'CAO', schedule: { mon: ['05:31'] } }],
+    }),
+  };
+};
 test('wizard uses readable timezone defaults, real pickers and every requested label; action IDs remain stable', () => {
   let d = initial();
   let view = wizardView(d);
   const body = JSON.stringify(view);
-  assert.match(body, /The Kingdom/);
+  assert.match(body, /Search F3 Nation regions/);
   assert.match(body, /Central Time \(Chicago\)/);
   assert.match(body, /America\/Chicago/);
   assert.equal(body.includes('IANA timezone'), false);
   assert.equal(view.submit?.text, 'Next');
-  d = { ...d, ...applyWizardAction({ ...d, route: { step: 'aos', page: 0 } }, 'add_ao') };
+  d.route = { step: 'ao-editor', id: d.content.aos[0].id, page: 0 };
   view = wizardView(d);
   assert.match(JSON.stringify(view), /channels_select/);
-  assert.match(JSON.stringify(view), /AO name/);
-  d = { ...d, ...applyWizardAction(d, 'add_workout') };
-  view = wizardView(d);
+  assert.match(JSON.stringify(view), /Workouts/);
   assert.match(JSON.stringify(view), /Monday/);
-  assert.match(JSON.stringify(view), /05:30/);
-  assert.match(JSON.stringify(view), /Remove workout/);
+  assert.match(JSON.stringify(view), /05:31/);
+  assert.doesNotMatch(
+    JSON.stringify(view),
+    /ao_name|timepicker|wizard_add_ao|wizard_add_workout|ao_legacy/,
+  );
   d.route = { step: 'season-editor', id: d.content.seasons[0].id, page: 0 };
   view = wizardView(d);
   assert.equal(JSON.stringify(view).match(/"type":"datepicker"/g)?.length, 2);
@@ -96,20 +109,26 @@ test('scoring has three inputs per row, explicit mobile/older-client fallback an
   d.status = 'saved';
   assert.match(JSON.stringify(configurationStatusView(d)), /Configuration saved/);
 });
-test('large AO, workout and scoring lists page within Slack limits, with stable metadata binding', () => {
+test('all AOs remain in one list within Slack limits, with stable metadata binding', () => {
   const d = initial();
   d.route = { step: 'aos', page: 0 };
   d.content.aos = Array.from({ length: 100 }, (_, i) => ({
     id: crypto.randomUUID(),
-    name: `AO ${i}`,
+    name: `${'&'.repeat(290)} AO ${i}`,
     channelId: `C${i}`,
     active: true,
     persisted: true,
     workouts: [],
   }));
   const view = wizardView(d);
-  assert.ok(view.blocks.length < 25);
-  assert.match(JSON.stringify(view), /Next page/);
+  assert.ok(view.blocks.length <= 100);
+  assert.doesNotMatch(JSON.stringify(view), /Next page|Previous page|Page \d/);
+  for (const ao of d.content.aos) assert.ok(JSON.stringify(view).includes(ao.name));
+  for (const block of view.blocks) {
+    if ('text' in block && typeof block.text === 'object')
+      assert.ok((block.text?.text.length ?? 0) <= 3000);
+  }
+  assert.match(JSON.stringify(view), /wizard_edit_ao/);
   assert.deepEqual(JSON.parse(view.private_metadata ?? ''), { id: d._id, version: 1 });
   d.route = { step: 'ao-editor', id: d.content.aos[0].id, page: 0 };
   d.content.aos[0].workouts = Array.from({ length: 96 }, (_, i) => ({
@@ -147,18 +166,8 @@ test('scoring add appends a required inline row, preserves proposals and navigat
 });
 
 test('list add buttons follow the items on their own row and every remove button uses danger styling', () => {
-  let d = initial();
-  d = { ...d, ...applyWizardAction({ ...d, route: { step: 'aos', page: 0 } }, 'add_ao') };
-  d = { ...d, ...applyWizardAction(d, 'add_workout') };
-  const aoId = d.content.aos[0].id;
+  const d = initial();
   for (const [route, addId, removeId, addLabel] of [
-    [{ step: 'aos', page: 0 }, 'wizard_add_ao', 'wizard_remove_ao', 'Add AO'],
-    [
-      { step: 'ao-editor', page: 0, id: aoId },
-      'wizard_add_workout',
-      'wizard_remove_workout',
-      'Add workout',
-    ],
     [{ step: 'seasons', page: 0 }, 'wizard_add_season', 'wizard_remove_season', 'Add season'],
     [{ step: 'scoring', page: 0 }, 'wizard_add_band', 'wizard_remove_band', 'Add Range'],
   ] as const) {
@@ -191,7 +200,7 @@ test('list add buttons follow the items on their own row and every remove button
   d.route = { step: 'aos', page: 0 };
   d.content.aos[0].active = false;
   const inactive = JSON.stringify(wizardView(d));
-  assert.match(inactive, /Restore AO/);
+  assert.doesNotMatch(inactive, /Restore AO|Remove AO|Add AO/);
   assert.equal(inactive.includes('danger'), false);
 });
 
@@ -258,15 +267,22 @@ test('long invitation notices retain every channel on Home and the wizard withou
   }
 });
 
-test('AO schedule time picker exposes exact saved minutes in the region timezone', () => {
-  let d = initial();
-  d = { ...d, ...applyWizardAction({ ...d, route: { step: 'aos', page: 0 } }, 'add_ao') };
-  d = { ...d, ...applyWizardAction(d, 'add_workout') };
-  d.content.aos[0].workouts[0].time = '05:31';
-  const picker = wizardView(d)
-    .blocks.flatMap((b) => (b.type === 'actions' ? b.elements : []))
-    .find((e) => e.type === 'timepicker');
-  assert.ok(picker && picker.type === 'timepicker');
-  assert.equal(picker.initial_time, '05:31');
-  assert.equal(picker.timezone, 'America/Chicago');
+test('six regional AOs each have an editor button in one list even with a stale page number', () => {
+  const d = initial();
+  d.route = { step: 'aos', page: 2 };
+  d.content.aos = Array.from({ length: 6 }, (_, i) => ({
+    ...d.content.aos[0],
+    id: crypto.randomUUID(),
+    name: `Workout AO ${i}`,
+  }));
+  const view = wizardView(d);
+  const rows = view.blocks.filter((b) => 'accessory' in b && b.accessory?.type === 'button');
+  assert.equal(rows.length, 6);
+  assert.deepEqual(
+    rows.map((b) =>
+      'accessory' in b && b.accessory && 'value' in b.accessory ? b.accessory.value : undefined,
+    ),
+    d.content.aos.map((a) => a.id),
+  );
+  assert.doesNotMatch(JSON.stringify(view), /Next page|Previous page|Page \d/);
 });

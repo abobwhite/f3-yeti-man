@@ -18,9 +18,7 @@ The primary domain entity is a **Yeti Man entry**: a region/season-scoped compet
 
 The **workout** is an external entity stored in the official F3 Nation app. F3 Yeti Man owns entries and their lifecycle, not the workout catalog, workout scheduling or official F3 attendance. Each entry retains a `workoutReference` snapshot of the AO, workout date/start time/timezone and available descriptive context needed for scoring and duplicate detection. Correcting or archiving an entry changes Yeti Man competition data only; it does not modify, cancel or archive the official workout.
 
-**Preblasts and Backblasts** are Slack messages about that external workout. In V1 they supply reference evidence and candidate prefills: a Backblast triggers entry capture, while a matching Preblast can supply start time. Source-message identity, local entry identity and an official workout ID are different concepts. V1 does not require or invent an official workout ID and does not directly call or synchronize with the F3 Nation app.
-
-Direct F3 Nation integration is a desired future capability, deferred from V1. Preserve structured reference/provenance data and an optional verified external reference so a future adapter can associate entries with official workouts without replacing entry IDs or bypassing entry validation, season locks and region isolation. Availability of an official integration API is not assumed.
+**Preblasts and Backblasts** are Slack messages about that external workout. The [F3 Nation integration delta](f3-nation-integration.md), requested December 2, 2026, promotes direct read integration: searchable linked regions, API-owned AOs/schedules and official event/actual-attendance candidates. No webhook is documented, so verified Slack Backblasts remain the capture trigger. Prefer official instance facts over scraped prefills; keep manual review when unavailable or ambiguous. Source-message identity, local entry identity and the verified official instance ID remain distinct. F3-user/Slack-user resolution and cross-region competition remain deferred; no official data is written back.
 
 **PAX** is a workout attendee. Store each attending PAX's Slack user ID on the entry alongside the workspace/region context for later lookup, correction and possible F3 integration. Display names are labels, never substitutes for stored identity. **AO** means **Area of Operation**. Every entry must reference a configured AO in its own region; no entry may exist without `workoutReference.aoId`.
 
@@ -38,7 +36,7 @@ Direct F3 Nation integration is a desired future capability, deferred from V1. P
 | [Entry ledger](SPEC-entry-ledger.md) | Competition entries, external workout references, scoring, audit and season locking |
 | [Entry capture](SPEC-entry-capture.md) | Private manual/Modify editors, initial inline capture and saved summaries |
 | [Admin entry browser](admin-entry-browser.md) | Priority-5 admin bulk listing with sorting/filtering and individual private edits |
-| [F3 Slack ingestion](SPEC-f3-ingestion.md) | Slack reference-message parsing/matching and entry-capture triggers; no direct F3 integration |
+| [F3 Slack ingestion](SPEC-f3-ingestion.md) | Verified Slack triggers with official API reference/attendance reads; see integration delta |
 | [Reporting](SPEC-reporting.md) | Points/cold-entry standings, AO comparisons, private reports, sharing and automation providers |
 | [Automated reports](automated-reports.md) | Multiple admin-configured daily/weekly channel reports, AO scopes and season cutoff |
 | [Deployment decision](deployment-options.md) | Confirmed DigitalOcean hosting, budget, automatic deployment, recovery and history retention; deferred alternatives |

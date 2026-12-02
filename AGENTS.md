@@ -47,9 +47,9 @@ Use the installed toolchain from `package.json` and `package-lock.json` (Node 26
 ## Local sandbox configuration
 
 - Use `npm run dev -- --seed` (memory) or `npm run dev:docker-db -- --seed` (persistent Docker) with ignored `.dev-seed.json`; custom profiles use `--seed <path>` or `DEV_SEED_FILE`. See `config/dev-seed.example.json` and README. Seeding requires normal OAuth and invited public channels; existing configuration/catalog/history is preserved, never reset or overwritten.
-- The default profile has General AO on the existing `#general` channel: Mon 05:15 / Wed 05:30 (2/week); Random AO on existing `#random`: Tue 05:30 / Thu 06:30 / Fri 05:15 (3/week). Times are region-local (`America/Chicago` by default). Bind verified channel IDs; handle renamed/missing channels explicitly rather than creating or guessing channels.
-- The local sandbox profile contains actual workspace/channel/admin IDs and standard scoring, replies OFF and an open testing season. Keep it ignored and out of PRs/logs. Inspect the local profile for current identifiers; do not hardcode sandbox IDs in application code. A fresh memory run needs normal installation again; Docker retains installation/data. Leave the running sandbox, credentials and tunnel intact unless the user requests changes.
-- Seeded smoke tests must account for the actual weekday/time defaults. Both `#general` and `#random` are AOs; choose another explicitly verified unconfigured channel for non-AO capture tests. Do not overwrite the seed schedule to satisfy older smoke assumptions of daily 05:30 workouts.
+- F3 Nation exclusively owns regions, workout AOs and schedules. Seed profiles supply official region/AO IDs and verified local channel mappings; never manually seed names or schedules, invent AOs, or infer mappings from channel names. See `config/dev-seed.example.json`.
+- A local sandbox profile may contain actual workspace/channel/admin/F3 IDs and competition settings. Keep it ignored and out of PRs/logs. Inspect the local profile for current identifiers; do not hardcode sandbox IDs in application code. A fresh memory run needs normal installation again; Docker retains installation/data. Leave the running sandbox, credentials and tunnel intact unless the user requests changes.
+- Seeded smoke tests must account for current API workout weekdays/times. A non-AO test channel must be explicitly verified as unconfigured; neither `#general` nor `#random` is automatically an AO. Use synthetic upstream fixtures for repeatable automated tests.
 
 ## Handoff and efficiency
 

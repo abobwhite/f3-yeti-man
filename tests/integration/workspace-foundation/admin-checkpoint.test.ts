@@ -63,29 +63,29 @@ test('C2: independently configured regions retain private admin controls, setup 
       },
     };
     const aoId = crypto.randomUUID();
-    await s.configuration.confirmInitialSetup(
-      two,
-      {
-        ...s.config,
-        regionName: 'Second region',
-        timezone: 'America/Chicago',
-        aos: [
-          {
-            aoId,
-            name: 'Independent AO',
-            channelId: 'CAO',
-            active: true,
-            schedule: { mon: ['05:31', '06:17'], fri: ['07:03'] },
-          },
-        ],
-        scoringBands: [
-          { minF: -40, maxF: 0, points: 7 },
-          { minF: 1, maxF: 120, points: 0 },
-        ],
-        automaticBackblastRepliesEnabled: false,
-      },
-      slack,
-    );
+    const independent = {
+      ...s.config,
+      regionName: 'Second region',
+      f3NationRegionId: 11,
+      timezone: 'America/Chicago',
+      aos: [
+        {
+          aoId,
+          f3NationAoId: 120,
+          name: 'Independent AO',
+          channelId: 'CAO',
+          active: true,
+          schedule: { mon: ['05:31', '06:17'], fri: ['07:03'] },
+        },
+      ],
+      scoringBands: [
+        { minF: -40, maxF: 0, points: 7 },
+        { minF: 1, maxF: 120, points: 0 },
+      ],
+      automaticBackblastRepliesEnabled: false,
+    };
+    s.directory.set(independent);
+    await s.configuration.confirmInitialSetup(two, independent, slack);
     const season = await s.seasons.configureSeason(
       two,
       {

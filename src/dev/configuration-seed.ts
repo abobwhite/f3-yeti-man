@@ -14,36 +14,35 @@ import type {
   createWorkspaceContextProvider,
   WorkspaceContext,
 } from '../modules/workspace-foundation/context.ts';
+import type { F3Directory } from '../modules/workspace-foundation/f3-nation/directory.ts';
+import { f3Id } from '../modules/workspace-foundation/f3-nation/directory.ts';
+import { validateScoringBands } from '../shared/scoring-bands.ts';
 
-const defaultSchedules: SetupInput['aos'][number]['schedule'][] = [
-  { mon: ['05:15'], wed: ['05:30'] },
-  { tue: ['05:30'], thu: ['06:30'], fri: ['05:15'] },
-];
-const seedSchema = setupInputSchema
-  .extend({
+const seedSchema = z
+  .object({
     teamId: z.string().regex(/^T[A-Z0-9]+$/),
     adminUserId: z
       .string()
       .regex(/^U[A-Z0-9]+$/)
       .optional(),
-    regionName: setupInputSchema.shape.regionName.default('Yeti Man sandbox'),
+    f3NationRegionId: f3Id,
     timezone: setupInputSchema.shape.timezone.default('America/Chicago'),
     aos: z
       .array(
-        setupInputSchema.shape.aos.element
-          .extend({
-            aoId: z.uuid().optional(),
-            active: z.boolean().default(true),
-            schedule: setupInputSchema.shape.aos.element.shape.schedule.optional(),
+        z
+          .object({
+            f3NationAoId: f3Id,
+            channelId: setupInputSchema.shape.aos.element.shape.channelId,
           })
           .strict(),
       )
       .min(1)
       .max(100),
     scoringBands: setupInputSchema.shape.scoringBands.default(() =>
-      defaultScoringBands.map((band) => ({ ...band })),
+      defaultScoringBands.map((b) => ({ ...b })),
     ),
     automaticBackblastRepliesEnabled: z.boolean().default(false),
+    trustedF3BotUserId: setupInputSchema.shape.trustedF3BotUserId,
     seasons: z
       .array(
         z
@@ -82,14 +81,25 @@ export function requireLocalDevSeed(env: Readonly<Record<string, string | undefi
 /** Defaults keep fresh ephemeral runs usable across year boundaries and host timezones. */
 export function buildDevSeed(input: unknown, now = new Date()) {
   const profile = seedSchema.parse(input);
-  const configuration = validateSetup({
+  if (
+    new Set(profile.aos.map((a) => a.f3NationAoId)).size !== profile.aos.length ||
+    new Set(profile.aos.map((a) => a.channelId)).size !== profile.aos.length
+  )
+    throw new Error('DUPLICATE_AO_OR_CHANNEL');
+  validateScoringBands(profile.scoringBands);
+  if (profile.automaticBackblastRepliesEnabled && !profile.trustedF3BotUserId)
+    throw new Error('TRUSTED_F3_BOT_REQUIRED');
+  const configuration: SetupInput = {
     ...profile,
-    aos: profile.aos.map((ao, index) => ({
-      ...ao,
-      aoId: ao.aoId ?? randomUUID(),
-      schedule: ao.schedule ?? defaultSchedules[index === 0 ? 0 : 1],
+    regionName: '',
+    aos: profile.aos.map((a) => ({
+      ...a,
+      aoId: randomUUID(),
+      name: '',
+      active: true,
+      schedule: {},
     })),
-  });
+  };
   const parts = new Intl.DateTimeFormat('en-US', {
     timeZone: configuration.timezone,
     year: 'numeric',
@@ -154,6 +164,7 @@ export function loadDevSeed(
 /** Local composition only: normal auth, Slack validation, revisions and shared-session writes apply. */
 export function createDevConfigurationSeed(options: {
   seed: DevSeed;
+  directory: F3Directory;
   installerFor(teamId: string): Promise<string | undefined>;
   appId: string;
   contexts: ReturnType<typeof createWorkspaceContextProvider>;
@@ -172,11 +183,22 @@ export function createDevConfigurationSeed(options: {
     const before = await options.backend.load(c);
     if (before.configuration || before.seasons.length || before.scoringReadOnly)
       return 'preserved-existing';
-    const configuration = await options.backend.prepare(
-      c,
-      options.seed.configuration,
-      await options.channels(c),
+    const catalog = await options.directory.region(
+      options.seed.configuration.f3NationRegionId as number,
     );
+    const mappings = options.seed.configuration.aos;
+    if (mappings.some((m) => !catalog.aos.some((a) => a.id === m.f3NationAoId)))
+      throw new Error('F3_AO_MAPPING_REQUIRED');
+    const resolved = validateSetup({
+      ...options.seed.configuration,
+      regionName: catalog.name,
+      aos: catalog.aos.map((a) => {
+        const mapping = mappings.find((m) => m.f3NationAoId === a.id);
+        if (!mapping) throw new Error('F3_AO_MAPPING_REQUIRED');
+        return { ...mapping, name: a.name, schedule: a.schedule, active: true };
+      }),
+    });
+    const configuration = await options.backend.prepare(c, resolved, await options.channels(c));
     try {
       await options.contexts.withAdminCommit(c, (session) =>
         options.backend.save(

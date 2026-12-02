@@ -10,10 +10,12 @@ export function manualFixture() {
     teamId: 'TONE',
     regionId,
     regionName: 'Region',
+    f3NationRegionId: 10,
     timezone: 'UTC',
     aos: [
       {
         aoId,
+        f3NationAoId: 20,
         name: 'Test AO',
         channelId: 'CAO',
         active: true,
@@ -21,6 +23,7 @@ export function manualFixture() {
       },
       {
         aoId: otherAoId,
+        f3NationAoId: 21,
         name: 'Other AO',
         channelId: 'COTHER',
         active: true,

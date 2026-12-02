@@ -16,7 +16,7 @@ test('local signed HTTP flow confirms setup, private Save/Modify/Cancel and real
     assert.equal(await db.collection('entryDrafts').countDocuments({}), 0);
     await eventually(() => s.responses.length > 0);
     assert.equal(s.responses[0].response_type, 'ephemeral');
-    assert.match(String(s.responses[0].text), /Region name and timezone/);
+    assert.match(String(s.responses[0].text), /F3 Nation region and timezone/);
     assert.equal(s.views.size, 0);
 
     const opened = await s.payload('block_actions', 'UADMIN', {
@@ -31,7 +31,11 @@ test('local signed HTTP flow confirms setup, private Save/Modify/Cancel and real
     const setupViewId = String(setup.id);
     const setupDraftId = JSON.parse(String(setup.private_metadata)).id;
     const elements = () =>
-      setup?.blocks as { block_id?: string; elements?: { action_id?: string; value?: string }[] }[];
+      setup?.blocks as {
+        block_id?: string;
+        elements?: { action_id?: string; value?: string }[];
+        accessory?: { action_id?: string; value?: string };
+      }[];
     async function submitSetup(values: Record<string, unknown> = {}) {
       assert.ok(setup);
       const response = await s.payload('view_submission', 'UADMIN', {
@@ -65,29 +69,33 @@ test('local signed HTTP flow confirms setup, private Save/Modify/Cancel and real
       setup = s.views.get(setupViewId);
       assert.ok(setup);
     }
+    const regionSuggestions = await s.payload('block_suggestion', 'UADMIN', {
+      action_id: 'wizard_field_region',
+      block_id: 'f3_region',
+      value: 'Synthetic',
+      view: setup,
+    });
+    assert.equal((await regionSuggestions.json()).options[0].value, '10');
+    const deniedSuggestions = await s.payload('block_suggestion', 'UOTHER', {
+      action_id: 'wizard_field_region',
+      block_id: 'f3_region',
+      value: 'Synthetic',
+      view: setup,
+    });
+    assert.deepEqual(await deniedSuggestions.json(), { options: [] });
     await submitSetup({
-      region_name: field('Synthetic C1 region'),
+      f3_region: { wizard_field_region: { selected_option: { value: '10' } } },
       timezone: { value: { selected_option: { value: 'America/Chicago' } } },
     });
-    await setupAction('add_ao');
-    let workoutValues: Record<string, unknown> = {
-      ao_name: field('Smoke AO'),
-      ao_channel: { value: { selected_channel: 'CAO' } },
-    };
-    for (const day of ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun']) {
-      await setupAction('add_workout', undefined, workoutValues);
-      const workout = elements().findLast((block) =>
-        block.block_id?.startsWith('workout:'),
-      )?.block_id;
-      assert.ok(workout);
-      workoutValues = {
-        [workout]: {
-          wizard_field_day: { selected_option: { value: day } },
-          wizard_field_time: { selected_option: { value: '05:30' } },
-        },
-      };
-    }
-    await submitSetup(workoutValues); // AO editor -> AO list.
+    assert.match(JSON.stringify(setup), /Smoke AO/);
+    assert.doesNotMatch(JSON.stringify(setup), /wizard_add_ao/);
+    const setupAoId = elements()
+      .flatMap((block) => (block.accessory ? [block.accessory] : []))
+      .find((e) => e.action_id === 'wizard_edit_ao')?.value;
+    assert.ok(setupAoId);
+    await setupAction('edit_ao', setupAoId);
+    assert.doesNotMatch(JSON.stringify(setup), /wizard_add_workout/);
+    await submitSetup({ ao_channel: { value: { selected_channel: 'CAO' } } });
     await submitSetup(); // AO list -> seasons.
     const seasonId = elements()
       .flatMap((block) => block.elements ?? [])
@@ -119,6 +127,12 @@ test('local signed HTTP flow confirms setup, private Save/Modify/Cancel and real
     const configuration = await db.collection('regionConfigurations').findOne({ teamId: 'TLOCAL' });
     assert.equal(configuration?.confirmedBy, 'UADMIN');
     assert.equal(configuration?.timezone, 'America/Chicago');
+    assert.equal(configuration?.f3NationRegionId, 10);
+    assert.equal('regionName' in (configuration ?? {}), false);
+    assert.equal(configuration?.aos[0].f3NationAoId, 20);
+    assert.ok(configuration);
+    assert.equal('schedule' in configuration.aos[0], false);
+    assert.ok(s.f3Requests.some((url) => url.pathname === '/v1/event'));
     assert.equal(await db.collection('configurationRevisions').countDocuments({}), 1);
     await eventually(() =>
       [...s.views.values()].some(

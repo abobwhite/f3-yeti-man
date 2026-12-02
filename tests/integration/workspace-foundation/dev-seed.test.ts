@@ -11,9 +11,9 @@ test('local seed waits for the named installation, atomically prepares setup and
     const backend = createAdminConfiguration(s.db, s.contexts, s.configuration, s.seasons);
     const seed = buildDevSeed({
       teamId: 'TONE',
-      regionName: 'Seeded region',
+      f3NationRegionId: 10,
       timezone: 'UTC',
-      aos: s.config.aos,
+      aos: s.config.aos.map((a) => ({ f3NationAoId: a.f3NationAoId, channelId: a.channelId })),
       seasons: [
         { selector: 'test', label: 'Test', startDate: '2026-11-01', endDate: '2026-12-31' },
       ],
@@ -21,6 +21,7 @@ test('local seed waits for the named installation, atomically prepares setup and
     const make = (value = seed, implementation = backend) =>
       createDevConfigurationSeed({
         seed: value,
+        directory: s.directory,
         installerFor: (teamId) => readActiveInstaller(s.db, 'AAPP', teamId),
         appId: 'AAPP',
         contexts: s.contexts,
@@ -61,7 +62,7 @@ test('local seed waits for the named installation, atomically prepares setup and
       backend.save(
         s.context,
         {
-          configuration: { ...seed.configuration, regionName: 'Human edit' },
+          configuration: input.configuration as NonNullable<typeof input.configuration>,
           seasons: input.seasons,
           expectedRevision: 1,
           expectedSeasons: input.seasons.map(({ id, version }) => ({ id, version })),
@@ -72,7 +73,12 @@ test('local seed waits for the named installation, atomically prepares setup and
     await s.entries.saveEntry(
       s.context,
       {
-        reference: { ...s.values, timezone: 'UTC', offset: '+00:00' },
+        reference: {
+          ...s.values,
+          aoId: input.configuration?.aos[0].aoId,
+          timezone: 'UTC',
+          offset: '+00:00',
+        },
         temperatureF: 20,
         reason: 'Seeded manual test',
       },
@@ -82,7 +88,7 @@ test('local seed waits for the named installation, atomically prepares setup and
     );
     const before = await s.db.collection('entries').find({}).toArray();
     assert.equal(await make().apply(), 'preserved-existing');
-    assert.equal((await s.configuration.rawConfiguration(s.context))?.regionName, 'Human edit');
+    assert.equal((await s.configuration.rawConfiguration(s.context))?.regionName, 'Region');
     assert.deepEqual(await s.db.collection('entries').find({}).toArray(), before);
     assert.equal(await s.db.collection('scoringPolicies').countDocuments({}), 1);
     assert.equal(await s.db.collection('installations').countDocuments({}), 1);
@@ -95,10 +101,16 @@ test('concurrent seeders cannot overwrite another confirmation and invalid membe
   const s = await manualDatabase(false);
   try {
     const backend = createAdminConfiguration(s.db, s.contexts, s.configuration, s.seasons);
-    const seed = buildDevSeed({ teamId: 'TONE', aos: s.config.aos, timezone: 'UTC' });
+    const seed = buildDevSeed({
+      teamId: 'TONE',
+      f3NationRegionId: 10,
+      aos: s.config.aos.map((a) => ({ f3NationAoId: a.f3NationAoId, channelId: a.channelId })),
+      timezone: 'UTC',
+    });
     const make = (value = seed, channels = s.slack) =>
       createDevConfigurationSeed({
         seed: value,
+        directory: s.directory,
         installerFor: (teamId) => readActiveInstaller(s.db, 'AAPP', teamId),
         appId: 'AAPP',
         contexts: s.contexts,

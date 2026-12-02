@@ -12,6 +12,21 @@ async function setup() {
   registerSetupHandlers({ ...f, appId: 'AAPP' } as never);
   return f;
 }
+test('region option loads acknowledge only authenticated draft requests and isolate upstream errors', async () => {
+  const f = await setup();
+  const body = { ...f.body(), type: 'block_suggestion', block_id: 'f3_region', value: 'Off' };
+  await f.run('wizard_field_region', { body });
+  assert.match(JSON.stringify(f.acknowledged.at(-1)), /Official Region/);
+  f.failure('F3_API_UNAVAILABLE');
+  await f.run('wizard_field_region', { body });
+  assert.deepEqual(f.acknowledged.at(-1), { options: [] });
+  await f.run('wizard_field_region', {
+    body: { ...body, view: { ...body.view, private_metadata: '{}' } },
+  });
+  assert.deepEqual(f.acknowledged.at(-1), { options: [] });
+  await f.run('wizard_field_region', { body: { ...body, block_id: 'foreign' } });
+  assert.deepEqual(f.acknowledged.at(-1), { options: [] });
+});
 test('Home distinguishes current roles, pending saves and failed drafts without exposing configuration controls to members', async () => {
   const f = await setup();
   await f.run('app_home_opened', { event: { tab: 'messages' } });
@@ -33,7 +48,7 @@ test('open acknowledges first, opens a loading modal before data work and refuse
   f.calls.length = 0;
   await f.run('yeti_setup_open');
   assert.deepEqual(f.calls, ['ack', 'open', 'draft-open', 'attach', 'update']);
-  assert.match(JSON.stringify(f.updates.at(-1)), /Region name/);
+  assert.match(JSON.stringify(f.updates.at(-1)), /F3 Nation region/);
   const g = await setup();
   g.ineligible();
   await g.run('yeti_setup_open');
@@ -68,7 +83,7 @@ test('field events are acknowledged without a refresh; buttons preserve submitte
   assert.deepEqual(f.calls, ['ack']);
   await f.run('wizard-action');
   assert.ok(f.calls.includes('change'));
-  assert.match(JSON.stringify(f.updates), /Region name/);
+  assert.match(JSON.stringify(f.updates), /F3 Nation region/);
   f.failure('Region name is required.');
   await f.run('wizard-action', {
     body: {
@@ -79,7 +94,7 @@ test('field events are acknowledged without a refresh; buttons preserve submitte
       },
     },
   });
-  assert.match(JSON.stringify(f.updates.at(-1)), /Proposal/);
+  assert.doesNotMatch(JSON.stringify(f.updates.at(-1)), /Proposal/);
   await f.run('yeti_setup_submit:view_closed');
   const cancel = f.acknowledged.at(-1) as unknown[];
   assert.equal(cancel[1], f.draft._id);
@@ -207,4 +222,21 @@ test('worker returns a bounded retry outcome when authoritative context storage 
   assert.equal(f.draft.status, 'queued');
   assert.equal(f.calls.includes('save'), false);
   assert.equal(f.calls.includes('publish'), false);
+});
+
+test('AO list selector forwards its selected official draft AO to the editor', async () => {
+  const f = await setup();
+  const changes: unknown[][] = [];
+  f.wizard.change = async (...args: unknown[]) => {
+    changes.push(args);
+    return f.draft;
+  };
+  await f.run('wizard-action', {
+    body: {
+      ...f.body(),
+      actions: [{ action_id: 'wizard_edit_ao', selected_option: { value: 'draft-ao-id' } }],
+    },
+  });
+  assert.equal(changes[0][4], 'edit_ao');
+  assert.equal(changes[0][5], 'draft-ao-id');
 });

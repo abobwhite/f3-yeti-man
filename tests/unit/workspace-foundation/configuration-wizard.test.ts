@@ -9,9 +9,7 @@ import {
   applyWizardAction,
   initialWizard,
   mergeWizardValues,
-  quarterHours,
   timezones,
-  wizardProposal,
 } from '../../../src/modules/workspace-foundation/configuration-wizard/model.ts';
 import type { ConfigurationDraft } from '../../../src/modules/workspace-foundation/configuration-wizard/repository.ts';
 
@@ -20,7 +18,8 @@ function present<T>(value: T | undefined): T {
   return value;
 }
 const suggested = {
-  regionName: '',
+  regionName: 'Region',
+  f3NationRegionId: 10,
   timezone: 'America/Chicago',
   aos: [],
   scoringBands: [...defaultScoringBands],
@@ -33,49 +32,21 @@ const empty = () =>
     new Date('2026-11-29T12:00:00Z'),
   );
 const field = (value: string) => ({ value: { value } });
-test('wizard starts with readable defaults and 96 unique quarter-hour choices', () => {
+test('wizard starts with readable timezone and season defaults', () => {
   const s = empty();
   assert.equal(s.content.timezone, 'America/Chicago');
-  assert.equal(quarterHours.length, 96);
-  assert.equal(new Set(quarterHours.map((x) => x.value)).size, 96);
   assert.match(
     present(timezones.find((x) => x.value === s.content.timezone)).label,
     /Central Time/,
   );
   assert.equal(s.content.seasons[0].startDate, '2026-12-01');
-  assert.throws(() => applyWizardAction(s, 'next'), /Region name/);
+  assert.throws(
+    () =>
+      applyWizardAction({ ...s, content: { ...s.content, f3NationRegionId: undefined } }, 'next'),
+    /F3_REGION_REQUIRED/,
+  );
 });
-test('add/remove editors preserve independent stable identities and unsaved values across navigation', () => {
-  let s = empty();
-  s = mergeWizardValues(s, {
-    region_name: field('The Kingdom'),
-    timezone: { value: { selected_option: { value: 'America/Chicago' } } },
-  });
-  s = applyWizardAction(s, 'next');
-  s = applyWizardAction(s, 'add_ao');
-  const ao = s.content.aos[0];
-  s = mergeWizardValues(s, {
-    ao_name: field('The Forge'),
-    ao_channel: { value: { selected_channel: 'CAO' } },
-  });
-  s = applyWizardAction(s, 'add_workout');
-  assert.equal(s.content.aos[0].workouts.length, 1);
-  const w = s.content.aos[0].workouts[0];
-  s = mergeWizardValues(s, {
-    [`workout:${w.id}`]: {
-      wizard_field_day: { selected_option: { value: 'sat' } },
-      wizard_field_time: { selected_option: { value: '07:15' } },
-    },
-  });
-  s = applyWizardAction(s, 'next');
-  assert.equal(s.route.step, 'aos');
-  assert.equal(s.content.aos[0].name, 'The Forge');
-  assert.equal(s.content.aos[0].id, ao.id);
-  const result = wizardProposal(s);
-  assert.deepEqual(result.configuration.aos[0].schedule, { sat: ['07:15'] });
-  s = applyWizardAction(s, 'remove_ao', ao.id);
-  assert.equal(s.content.aos.filter((a) => a.active).length, 0);
-});
+
 test('read-only scores, forged IDs/times and invalid scoring partitions cannot bypass the wizard', () => {
   let s = empty();
   s = { ...s, route: { step: 'scoring', page: 0 } };
@@ -85,16 +56,6 @@ test('read-only scores, forged IDs/times and invalid scoring partitions cannot b
   assert.throws(() => applyWizardAction(s, 'add_band'), /SCORING_HISTORY_READ_ONLY/);
   s = { ...empty(), route: { step: 'aos', page: 0 } };
   assert.throws(() => applyWizardAction(s, 'edit_ao', crypto.randomUUID()), /ITEM_NOT_FOUND/);
-  s = applyWizardAction(s, 'add_ao');
-  s = applyWizardAction(s, 'add_workout');
-  const w = s.content.aos[0].workouts[0];
-  assert.throws(
-    () =>
-      mergeWizardValues(s, {
-        [`workout:${w.id}`]: { wizard_field_time: { selected_option: { value: '24:00' } } },
-      }),
-    /HH:mm/,
-  );
 });
 
 import { createWizardService } from '../../../src/modules/workspace-foundation/configuration-wizard/service.ts';
@@ -162,6 +123,14 @@ function serviceFixture() {
     contexts,
     backend,
     suggested: () => suggested,
+    directory: {
+      searchRegions: async () => [{ id: 10, name: 'Region' }],
+      region: async (id) => ({
+        id,
+        name: 'Region',
+        aos: [{ id: 20, name: 'AO', schedule: { mon: ['05:30'] }, suggestedChannelId: 'CAO' }],
+      }),
+    },
     enqueue: async () => {
       assert.equal(saving, true);
       calls.push('enqueue');
@@ -204,6 +173,7 @@ test('orchestration keeps navigation draft-only, gates final review and queues o
     {
       id: crypto.randomUUID(),
       name: 'AO',
+      f3NationAoId: 20,
       channelId: 'CAO',
       active: true,
       workouts: [{ id: crypto.randomUUID(), day: 'mon', time: '05:30' }],
@@ -238,6 +208,7 @@ test('expired/revoked drafts cannot move or queue; known commit conflicts retain
     {
       id: crypto.randomUUID(),
       name: 'AO',
+      f3NationAoId: 20,
       channelId: 'CAO',
       active: true,
       workouts: [{ id: crypto.randomUUID(), day: 'mon', time: '05:30' }],
@@ -270,6 +241,7 @@ test('late modal closes cannot cancel a later editing generation, and channel el
     {
       id: crypto.randomUUID(),
       name: 'AO',
+      f3NationAoId: 20,
       channelId: 'CAO',
       active: true,
       persisted: false,
@@ -318,40 +290,7 @@ test('season editors use generated immutable selectors, validate dates, preserve
   });
   assert.throws(() => applyWizardAction(overlap, 'next'), /overlap/);
 });
-test('AO removal retains persisted identities and restores them; legacy start times survive until intentionally changed', () => {
-  let s = applyWizardAction({ ...empty(), route: { step: 'aos', page: 0 } }, 'add_ao');
-  s = mergeWizardValues(s, {
-    ao_name: field('AO'),
-    ao_channel: { value: { selected_channel: 'CAO' } },
-  });
-  s = applyWizardAction(s, 'add_workout');
-  const a = s.content.aos[0],
-    w = a.workouts[0];
-  a.persisted = true;
-  w.time = '05:37';
-  s = mergeWizardValues(s, {
-    [`workout:${w.id}`]: { wizard_field_time: { selected_option: { value: '05:37' } } },
-  });
-  assert.equal(s.content.aos[0].workouts[0].time, '05:37');
-  assert.throws(
-    () =>
-      mergeWizardValues(s, {
-        [`workout:${w.id}`]: { wizard_field_day: { selected_option: { value: 'bad' } } },
-      }),
-    /weekday/,
-  );
-  s = applyWizardAction(s, 'back');
-  s = applyWizardAction(s, 'remove_ao', a.id);
-  assert.equal(s.content.aos[0].active, false);
-  s = applyWizardAction(s, 'restore_ao', a.id);
-  assert.equal(s.content.aos[0].active, true);
-  s = applyWizardAction(s, 'edit_ao', a.id);
-  s = applyWizardAction(s, 'remove_workout', w.id);
-  assert.throws(() => applyWizardAction(s, 'next'), /workout/);
-  s = applyWizardAction(s, 'add_workout');
-  s = applyWizardAction(s, 'add_workout');
-  assert.throws(() => applyWizardAction(s, 'next'), /Duplicate workout/);
-});
+
 test('scoring editors reject invalid integers, bounds and partitions, and readonly state ignores forged field values', () => {
   let s = applyWizardAction({ ...empty(), route: { step: 'scoring', page: 0 } }, 'add_band');
   const b = present(s.content.bands.at(-1));
@@ -407,12 +346,7 @@ test('region, integrations and navigation reject forged control values and prese
   s = applyWizardAction(s, 'back');
   assert.equal(s.route.step, 'region');
   for (const action of [
-    'add_ao',
     'edit_ao',
-    'remove_ao',
-    'restore_ao',
-    'add_workout',
-    'remove_workout',
     'add_season',
     'edit_season',
     'remove_season',
@@ -462,6 +396,7 @@ test('terminal operation recovery and lost commit acknowledgments never duplicat
     {
       id: crypto.randomUUID(),
       name: 'AO',
+      f3NationAoId: 20,
       channelId: 'CAO',
       active: true,
       persisted: false,
@@ -489,30 +424,38 @@ test('terminal operation recovery and lost commit acknowledgments never duplicat
   assert.equal(await expired.service.latest(c), undefined);
 });
 
-test('AO schedule accepts precise minute times and rejects malformed, duplicate or missing workout slots', () => {
-  let s = { ...empty(), route: { step: 'aos' as const, page: 0 } } as Wizard;
-  s = applyWizardAction(s, 'add_ao');
-  s.content.aos[0].name = 'Morning AO';
-  s.content.aos[0].channelId = 'CAO';
-  s = applyWizardAction(s, 'add_workout');
-  const id = s.content.aos[0].workouts[0].id;
-  const state = (time: string) => ({
-    [`workout:${id}`]: { wizard_field_time: { selected_time: time } },
-  });
-  s = mergeWizardValues(s, state('05:31'));
-  assert.deepEqual(wizardProposal(s).configuration.aos[0].schedule, { mon: ['05:31'] });
-  for (const time of ['5:31', '12:60', '24:00', '', '05:31:00'])
-    assert.throws(() => mergeWizardValues(s, state(time)), /HH:mm/);
-  const last = mergeWizardValues(s, state('23:59'));
-  assert.equal(last.content.aos[0].workouts[0].time, '23:59');
-  s = applyWizardAction(s, 'add_workout');
-  s.content.aos[0].workouts[1].time = '05:31';
-  assert.throws(() => applyWizardAction(s, 'next'), /Duplicate workout/);
-});
-
 test('retained-entry date errors identify impacted entries for review', () => {
   assert.match(
     wizardError(new Error('SEASON_RETAINED_ENTRIES:entry-one,entry-two')) ?? '',
     /entry-one, entry-two/,
   );
+});
+
+test('removed directory controls and forged manual fields cannot change API-owned facts', () => {
+  const s = empty();
+  for (const action of ['add_ao', 'remove_ao', 'restore_ao', 'add_workout', 'remove_workout'])
+    assert.throws(() => applyWizardAction(s, action), /F3_DIRECTORY_READ_ONLY/);
+  assert.throws(() => applyWizardAction(s, 'link_f3'), /UNKNOWN_WIZARD_ACTION/);
+  s.content.aos = [
+    {
+      id: crypto.randomUUID(),
+      f3NationAoId: 20,
+      name: 'Official',
+      channelId: 'CAO',
+      active: true,
+      persisted: false,
+      workouts: [{ id: crypto.randomUUID(), day: 'mon', time: '05:31' }],
+    },
+  ];
+  const region = mergeWizardValues(s, { region_name: field('Forged') });
+  assert.equal(region.content.regionName, 'Region');
+  s.route = { step: 'ao-editor', id: s.content.aos[0].id, page: 0 };
+  const next = mergeWizardValues(s, {
+    ao_name: field('Forged'),
+    ao_legacy: field(crypto.randomUUID()),
+    [`workout:${s.content.aos[0].workouts[0].id}`]: {
+      wizard_field_time: { selected_time: '06:00' },
+    },
+  });
+  assert.deepEqual(next.content.aos, s.content.aos);
 });

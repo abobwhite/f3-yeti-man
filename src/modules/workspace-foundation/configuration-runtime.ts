@@ -7,6 +7,7 @@ import { createWizardService } from './configuration-wizard/service.ts';
 import type { AdminBackend } from './configuration-wizard/types.ts';
 import type { createWorkspaceContextProvider, WorkspaceContext } from './context.ts';
 import type { HandlerResult } from './dispatcher.ts';
+import type { F3Directory } from './f3-nation/directory.ts';
 import type { createOperationRepository, Operation } from './operations.ts';
 import { registerSetupHandlers } from './setup-handlers.ts';
 import { setupHome } from './setup-home.ts';
@@ -20,6 +21,7 @@ export function registerConfigurationRuntime(options: {
   backend: AdminBackend;
   tenantSlack: ReturnType<typeof createTenantSlackClients>;
   operations: ReturnType<typeof createOperationRepository>;
+  directory: F3Directory;
   adminPanels?: (context: WorkspaceContext) => Promise<Block[]>;
 }) {
   const { app, contexts, configuration, tenantSlack } = options;
@@ -30,6 +32,7 @@ export function registerConfigurationRuntime(options: {
     backend: options.backend,
     suggested: configuration.getSuggestedSetup,
     enqueue: options.operations.enqueue,
+    directory: options.directory,
   });
   registerSetupHandlers({ ...options, wizard });
   return async (job: Operation): Promise<HandlerResult> => {

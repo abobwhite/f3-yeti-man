@@ -126,10 +126,11 @@ test('C1 persists every scoring boundary, duplicate-safe attendance and 39/40/41
     assert.equal(await s.db.collection('entryRevisions').countDocuments({}), 18);
     assert.equal(await s.db.collection('operationReceipts').countDocuments({}), 18);
     assert.equal(await s.db.collection('messageOutbox').countDocuments({}), 18);
-    // Simulate metadata renaming after genuine setup; AO management is a later feature.
-    await s.db
-      .collection('regionConfigurations')
-      .updateOne({ teamId: s.context.teamId }, { $set: { 'aos.0.name': 'Renamed AO' } });
+    // Upstream labels may change without rewriting saved references.
+    s.directory.set({
+      ...s.config,
+      aos: s.config.aos.map((a, i) => (i ? a : { ...a, name: 'Renamed AO' })),
+    });
     const originalInfo = s.slack.users.info;
     s.slack.users.info = async (args) => {
       const response = await originalInfo(args);

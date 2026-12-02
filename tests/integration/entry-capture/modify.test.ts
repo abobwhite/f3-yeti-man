@@ -128,6 +128,7 @@ test('Modify checks config and locks at commit, keeps proposals, and cannot edit
   const s = await manualDatabase();
   try {
     const id = await seed(s);
+    s.directory.set({ ...s.config, aos: [s.config.aos[1]] });
     const draft = (await s.capture.modify(s.context, id, 'CAO', s.slack)).draft;
     await s.db
       .collection('regionConfigurations')
@@ -256,6 +257,7 @@ test('historical inactive PAX/AO can be retained or removed; reference collision
     await s.db
       .collection('regionConfigurations')
       .updateOne({ teamId: 'TONE' }, { $set: { 'aos.0.active': false } });
+    s.directory.set({ ...s.config, aos: [s.config.aos[1]] });
     const draft = (await s.capture.modify(s.context, id, 'CAO', s.slack)).draft;
     const saved = await save(s, draft);
     assert.deepEqual(new Set(saved.entry.paxUserIds), new Set(['UINACTIVE', 'UPAX']));
@@ -265,6 +267,7 @@ test('historical inactive PAX/AO can be retained or removed; reference collision
     await s.db
       .collection('regionConfigurations')
       .updateOne({ teamId: 'TONE' }, { $set: { 'aos.0.active': true } });
+    s.directory.set(s.config);
     const otherId = await seed(s, '2026-11-22');
     const collision = (await s.capture.modify(s.context, id, 'CGENERAL', s.slack)).draft;
     await assert.rejects(

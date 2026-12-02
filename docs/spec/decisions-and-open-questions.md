@@ -22,7 +22,7 @@ Status: proposed specification, based on the completed user interview. The user 
 | D14 | Multi-workspace/multi-region isolation with no cross-region reporting; MongoDB/NoSQL preference; Docker with serverless assessment |
 | D15 | Approved modules: workspace-foundation, entry-ledger, entry-capture, f3-ingestion, reporting |
 | D16 | Designated admins can archive an erroneous competition entry; preserve the record and history rather than hard-delete it |
-| D17 | Entry is the app-owned domain entity; workouts belong to the official F3 Nation app. Slack Preblasts/Backblasts provide references, prefills and capture triggers; V1 has no direct F3 Nation integration. Direct integration is a desired future capability |
+| D17 | Entry is the app-owned domain entity; workouts belong to the official F3 Nation app. Slack Preblasts/Backblasts provide references, prefills and capture triggers; December 2: direct read integration is promoted by [F3API-01–07](f3-nation-integration.md); F3 identity resolution and write-back remain deferred |
 | D18 | Admin-configurable inclusive season dates, defaulting to December 1 through the final February day; supports pre-official-date testing and other regional intervals |
 | D19 | Admin must complete required configuration before capture; all non-configuration slash commands return errors listing missing settings until setup is ready |
 | D20 | Per-region initial scoring defaults remain supplied values; admins can edit/add/remove nonoverlapping temperature bands and integer points at any time; six is not fixed |
@@ -105,7 +105,7 @@ On 2026-11-24, the user selected **official driver + repositories + Zod** from t
 
 ## Desired future integration
 
-Direct F3 Nation integration is deferred from V1, not rejected. A later delta specification should establish official API/access availability, workspace/region permissions, a verified external workout identifier, supported reference-prefill use cases, provenance and reconciliation rules. Do not assume an API contract, automatically overwrite confirmed entries or introduce workout write-back. V1 keeps `entryId`, Slack message provenance and optional future external identity separate so an approved adapter can be added without changing competition ownership.
+Direct F3 Nation reads are now requested and governed by [the integration delta](f3-nation-integration.md). The documented API and live read probes establish directory, instance and actual-attendance availability. No webhook is documented; verified Slack notifications remain triggers. Preserve entry/source/external identity separation and confirmed entry facts. Leadership/admin suggestions remain an opportunity for user evaluation, not approved authorization behavior.
 
 Only the rows remaining under Proposed defaults are unconfirmed engineering/operational defaults; the resolved Pxx rows above are confirmed product behavior. They can be accepted together with the specification or refined without re-running the entire interview.
 

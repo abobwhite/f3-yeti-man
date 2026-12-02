@@ -17,7 +17,7 @@ import {
   formText,
   selectMenu,
 } from '../../../shared/slack-form-blocks.ts';
-import { days, pageSize, quarterHours, steps, timezones, type Wizard } from './model.ts';
+import { days, pageSize, steps, timezones, type Wizard } from './model.ts';
 import type { ConfigurationDraft } from './repository.ts';
 
 const btn = (label: string, action: string, value?: string) =>
@@ -32,6 +32,14 @@ const find = <T extends { id: string }>(items: T[], id: string | undefined): T =
   if (!v) throw new Error('ITEM_NOT_FOUND');
   return v;
 };
+function workoutRows(workouts: Wizard['content']['aos'][number]['workouts']) {
+  return days.flatMap(([day, label]) =>
+    workouts
+      .filter((w) => w.day === day)
+      .sort((left, right) => left.time.localeCompare(right.time))
+      .map((w) => [label, w.time] as const),
+  );
+}
 function paging(blocks: Block[], count: number, page: number) {
   if (count <= pageSize) return;
   const total = Math.ceil(count / pageSize);
@@ -71,22 +79,30 @@ export function wizardView(d: ConfigurationDraft): ModalView {
     );
   if (r.step === 'region') {
     const choices = [...timezones];
-    if (!choices.some((t) => t.value === c.timezone)) {
-      let label = 'Previously configured timezone';
-      try {
-        label =
-          new Intl.DateTimeFormat('en-US', { timeZone: c.timezone, timeZoneName: 'long' })
-            .formatToParts(new Date())
-            .find((p) => p.type === 'timeZoneName')?.value ?? label;
-      } catch {}
-      choices.push({ value: c.timezone, label: `${label} (saved)` });
-    }
+    if (!choices.some((t) => t.value === c.timezone))
+      choices.push({ value: c.timezone, label: c.timezone });
     blocks.push(
-      formText('region_name', 'Region name', c.regionName, 'The Kingdom'),
+      inputBlock('f3_region', 'F3 Nation region', {
+        type: 'external_select',
+        action_id: 'wizard_field_region',
+        min_query_length: 2,
+        placeholder: plainText('Search F3 Nation regions'),
+        ...(c.f3NationRegionId
+          ? {
+              initial_option: {
+                text: plainText(`${c.regionName.slice(0, 50)} (#${c.f3NationRegionId})`),
+                value: String(c.f3NationRegionId),
+              },
+            }
+          : {}),
+      }),
+      sectionBlock(
+        'AOs and workout schedules come from F3 Nation. Confirm the competition timezone below.',
+      ),
       ...(d.scoringReadOnly
         ? [
             sectionBlock(
-              `*Timezone*\n${text(choices.find((t) => t.value === c.timezone)?.label ?? c.timezone)}\nTimezone changes require a separate migration once entries exist.`,
+              `*Timezone*\n${text(c.timezone)}\nTimezone changes require a separate migration once entries exist.`,
             ),
           ]
         : [inputBlock('timezone', 'Timezone', selectMenu('value', choices, c.timezone))]),
@@ -95,29 +111,50 @@ export function wizardView(d: ConfigurationDraft): ModalView {
   if (r.step === 'aos') {
     blocks.push(
       sectionBlock(
-        'Each AO has its own public channel and workout schedule. Removed AOs stay available to recorded history.',
+        'Map each F3 Nation workout AO to a public workspace channel. Names and schedules are read from F3 Nation.',
       ),
     );
-    const page = Math.min(r.page, Math.max(0, Math.ceil(c.aos.length / pageSize) - 1));
-    for (const a of c.aos.slice(page * pageSize, (page + 1) * pageSize))
+    const summaries = c.aos.map(
+      (a) =>
+        `*${text(a.name)}*${a.active ? '' : ' · Inactive'}\n${a.channelId ? `<#${a.channelId}>` : 'Choose a channel'} · ${a.workouts.length} workouts`,
+    );
+    // Leave room for navigation/errors within Slack's 100-block modal limit.
+    if (c.aos.length <= 90) {
+      for (const [index, a] of c.aos.entries()) {
+        const row = {
+          ...sectionBlock(summaries[index]),
+          accessory: btn('Edit AO', 'edit_ao', a.id),
+        };
+        blocks.push(row);
+      }
+    } else {
+      for (let i = 0; i < c.aos.length; i += 5)
+        blocks.push(
+          ...plainTextSections(
+            c.aos
+              .slice(i, i + 5)
+              .map(
+                (a) =>
+                  `${a.name}${a.active ? '' : ' · Inactive'}\n${a.channelId || 'Choose a channel'} · ${a.workouts.length} workouts`,
+              )
+              .join('\n\n'),
+          ),
+        );
       blocks.push(
-        sectionBlock(
-          `*${text(a.name || 'New AO')}*${a.active ? '' : ' · Inactive'}\n${a.channelId ? `<#${a.channelId}>` : 'Choose a channel'} · ${a.workouts.length} workouts`,
-        ),
-        actionBlock(
-          btn('Edit AO', 'edit_ao', a.id),
-          a.active
-            ? removeBtn('Remove AO', 'remove_ao', a.id)
-            : btn('Restore AO', 'restore_ao', a.id),
+        formActions(
+          selectMenu(
+            'wizard_edit_ao',
+            c.aos.map((a) => ({ value: a.id, label: a.name.slice(0, 75) })),
+          ),
         ),
       );
-    paging(blocks, c.aos.length, page);
-    blocks.push(actionBlock(btn('Add AO', 'add_ao')));
+    }
   }
   if (r.step === 'ao-editor') {
     const a = find(c.aos, r.id);
+    const rows = workoutRows(a.workouts);
     blocks.push(
-      formText('ao_name', 'AO name', a.name, 'The Forge'),
+      sectionBlock(`*${text(a.name)}* · F3 Nation AO #${a.f3NationAoId}`),
       ...(d.scoringReadOnly && a.persisted
         ? [
             sectionBlock(
@@ -133,33 +170,17 @@ export function wizardView(d: ConfigurationDraft): ModalView {
             }),
           ]),
       sectionBlock(
-        'Choose any public workspace channel and invite Yeti Man into it. Add a workout for each day and start time.',
+        'Choose a public workspace channel and invite Yeti Man into it. Verify any suggested channel before confirming.',
       ),
-      sectionBlock('*Day of week* · *Start time*'),
+      sectionBlock('*Workouts*'),
+      ...(rows.length
+        ? plainTextSections(rows.map((row) => row.join(' · ')).join('\n'))
+        : [
+            sectionBlock(
+              'No recurring workout schedule in F3 Nation. Enter a time when collecting an entry.',
+            ),
+          ]),
     );
-    const page = Math.min(r.page, Math.max(0, Math.ceil(a.workouts.length / pageSize) - 1));
-    for (const w of a.workouts.slice(page * pageSize, (page + 1) * pageSize)) {
-      blocks.push({
-        ...formActions(
-          selectMenu(
-            'wizard_field_day',
-            days.map(([value, label]) => ({ value, label })),
-            w.day,
-          ),
-          {
-            type: 'timepicker',
-            action_id: 'wizard_field_time',
-            initial_time: w.time,
-            timezone: c.timezone,
-            placeholder: plainText('Choose or type a start time'),
-          },
-          removeBtn('Remove workout', 'remove_workout', w.id),
-        ),
-        block_id: `workout:${w.id}`,
-      });
-    }
-    paging(blocks, a.workouts.length, page);
-    blocks.push(actionBlock(btn('Add workout', 'add_workout')));
   }
   if (r.step === 'seasons') {
     blocks.push(
@@ -283,7 +304,11 @@ export function wizardView(d: ConfigurationDraft): ModalView {
     const details = [
       ...c.aos.map(
         (a) =>
-          `*${text(a.name)}*${a.active ? '' : ' · Inactive'} · <#${a.channelId}>\n${a.workouts.map((w) => `${days.find((d) => d[0] === w.day)?.[1] ?? w.day} ${quarterHours.find((t) => t.value === w.time)?.label ?? w.time}`).join(', ')}`,
+          `*${text(a.name)}*${a.active ? '' : ' · Inactive'} · <#${a.channelId}>\n${workoutRows(
+            a.workouts,
+          )
+            .map((row) => row.join(' · '))
+            .join('\n')}`,
       ),
       ...c.seasons.map(
         (s) => `*${text(s.label)}*${s.locked ? ' · Locked' : ''}\n${s.startDate} → ${s.endDate}`,

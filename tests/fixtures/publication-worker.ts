@@ -2,6 +2,7 @@ import { BSON, MongoClient } from 'mongodb';
 import { createGenerationPublication } from '../../src/modules/entry-ledger/publish-generation.ts';
 import { createConfigurationProvider } from '../../src/modules/workspace-foundation/configuration.ts';
 import { createWorkspaceContextProvider } from '../../src/modules/workspace-foundation/context.ts';
+import { fixtureDirectoryFromAudit } from './f3-directory.ts';
 
 const [uri, database, operation, boundary] = process.argv.slice(2);
 if (
@@ -20,7 +21,12 @@ const context = await contexts.resolveWorkspaceContext({
   actorUserId: 'UADMIN',
   appId: 'AAPP',
 });
-const configuration = createConfigurationProvider(db, contexts);
+const configuration = createConfigurationProvider(
+  db,
+  contexts,
+  () => new Date(),
+  fixtureDirectoryFromAudit(db),
+);
 const provider = createGenerationPublication({
   db,
   contexts,

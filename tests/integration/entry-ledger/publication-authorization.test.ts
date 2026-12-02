@@ -24,7 +24,12 @@ test('inherited Slack admins can preview, stage and publish, while demotion pres
       actorUserId: 'UOTHER',
       appId: 'AAPP',
     });
-    const configuration = createConfigurationProvider(s.db, contexts);
+    const configuration = createConfigurationProvider(
+      s.db,
+      contexts,
+      () => new Date(),
+      s.directory,
+    );
     const previews = createScoringPreviewProvider({ db: s.db, contexts, configuration });
     const recalculations = createScoringRecalculations({
       db: s.db,

@@ -31,6 +31,7 @@ test('independent AO schedules prefill exact minutes; reconfiguration preserves 
         schedule: i === 0 ? { mon: ['05:31'], wed: ['05:31', '06:42'] } : { tue: ['23:59'] },
       })),
     };
+    s.directory.set(configuration);
     await save(configuration, 1);
     const first = await s.capture.open(s.context, 'CAO', s.slack);
     assert.equal(first.draft.values.localStartTime, '05:31');
@@ -58,6 +59,7 @@ test('independent AO schedules prefill exact minutes; reconfiguration preserves 
         i === 0 ? { ...ao, name: 'Renamed AO', schedule: { mon: ['07:17', '08:43'] } } : ao,
       ),
     };
+    s.directory.set(updated);
     await save(updated, 2);
     const ambiguous = await s.capture.open(s.context, 'CAO', s.slack);
     assert.equal(ambiguous.draft.values.localStartTime, '');
@@ -66,7 +68,7 @@ test('independent AO schedules prefill exact minutes; reconfiguration preserves 
       (await s.entries.getEntry(s.context, receipt.entryId)).workoutReference,
       before.workoutReference,
     );
-    await assert.rejects(save(configuration, 2), /CONFIGURATION_REVISION_CONFLICT/);
+    await assert.rejects(save(updated, 2), /CONFIGURATION_REVISION_CONFLICT/);
     await assert.rejects(
       s.capture.change(s.context, first.draft._id, first.draft.version, {}, 'date'),
       /CONFIGURATION_REVISION_CONFLICT/,
@@ -95,6 +97,7 @@ test('deactivation retains AO identity and its channel reservation; last active 
           session,
         ),
       );
+    s.directory.set({ ...s.config, aos: [s.config.aos[1]] });
     await save({ ...s.config, aos: [s.config.aos[1]] }, 1);
     const current = await s.configuration.rawConfiguration(s.context);
     assert.ok(current);
@@ -118,13 +121,12 @@ test('deactivation retains AO identity and its channel reservation; last active 
       ),
       /DUPLICATE_AO_SCHEDULE_SLOT/,
     );
-    await assert.rejects(
-      save(
-        { ...s.config, aos: [{ ...s.config.aos[0], aoId: crypto.randomUUID() }, s.config.aos[1]] },
-        2,
-      ),
-      /DUPLICATE_AO_OR_CHANNEL/,
-    );
+    const reused = {
+      ...s.config,
+      aos: [{ ...s.config.aos[0], f3NationAoId: 22, aoId: crypto.randomUUID() }, s.config.aos[1]],
+    };
+    s.directory.set(reused);
+    await assert.rejects(save(reused, 2), /DUPLICATE_AO_OR_CHANNEL/);
     assert.equal((await s.configuration.rawConfiguration(s.context))?.revision, 2);
     assert.equal(await s.db.collection('configurationRevisions').countDocuments({}), 2);
   } finally {

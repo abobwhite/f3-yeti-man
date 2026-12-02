@@ -65,6 +65,8 @@ import {
   createOperationDispatcher,
   type HandlerResult,
 } from './modules/workspace-foundation/dispatcher.ts';
+import { createF3NationClient } from './modules/workspace-foundation/f3-nation/client.ts';
+import { createF3Directory } from './modules/workspace-foundation/f3-nation/directory.ts';
 import {
   createSlackIngressRouter,
   provisionSlackRequestIndexes,
@@ -164,7 +166,15 @@ const workspaceContexts = createWorkspaceContextProvider(database.db, database.c
   },
 });
 const seasons = createSeasonProvider(database.db, workspaceContexts);
-const configuration = createConfigurationProvider(database.db, workspaceContexts);
+const f3Directory = createF3Directory(
+  createF3NationClient({ apiKey: process.env.F3_NATION_APP_KEY }),
+);
+const configuration = createConfigurationProvider(
+  database.db,
+  workspaceContexts,
+  () => new Date(),
+  f3Directory,
+);
 configuration.registerSetupCheck(seasons.rawSeasonReadiness);
 seasons.registerConfigurationReader(configuration.rawConfiguration);
 export const adminPanels: { season?: SeasonAdminPanel } = {};
@@ -408,6 +418,7 @@ const adminConfiguration = createAdminConfiguration(
 );
 if (devSeed) {
   developmentSeeder = createDevConfigurationSeed({
+    directory: f3Directory,
     seed: devSeed,
     installerFor: (teamId) => readActiveInstaller(database.db, appId, teamId),
     appId,
@@ -418,6 +429,7 @@ if (devSeed) {
   await applyDevelopmentSeed();
 }
 operationHandlers['configuration-save'] = registerConfigurationRuntime({
+  directory: f3Directory,
   app,
   appId,
   db: database.db,

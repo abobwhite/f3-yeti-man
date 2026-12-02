@@ -7,10 +7,11 @@ test('seeded two-AO HTTP capture retains a fenced Modify, resumes scoring throug
   const s = await httpSmoke({
     seedProfile: {
       teamId: 'TLOCAL',
+      f3NationRegionId: 10,
       timezone: 'UTC',
       aos: [
-        { name: 'General AO', channelId: 'CAO' },
-        { name: 'Random AO', channelId: 'CRANDOM' },
+        { f3NationAoId: 20, channelId: 'CAO' },
+        { f3NationAoId: 21, channelId: 'CRANDOM' },
       ],
     },
   });
@@ -26,10 +27,12 @@ test('seeded two-AO HTTP capture retains a fenced Modify, resumes scoring throug
     const config = await db.collection('regionConfigurations').findOne({ teamId: 'TLOCAL' });
     assert.ok(config);
     assert.deepEqual(
-      config.aos.map(
-        (ao: { schedule: Record<string, string[]> }) => Object.values(ao.schedule).flat().length,
-      ),
-      [2, 3],
+      config.aos.map((a: { f3NationAoId: number }) => a.f3NationAoId),
+      [20, 21],
+    );
+    assert.equal(
+      config.aos.some((a: object) => 'name' in a || 'schedule' in a),
+      false,
     );
     await s.command('UADMIN', 'CAO');
     await eventually(() => !!latest('yeti_manual_submit'));

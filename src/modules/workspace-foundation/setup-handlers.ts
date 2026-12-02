@@ -125,6 +125,29 @@ export function registerSetupHandlers(options: {
       });
     }
   });
+  app.options('wizard_field_region', async ({ ack, body }) => {
+    let choices: { text: ReturnType<typeof plainText>; value: string }[] = [];
+    try {
+      if (
+        body.type === 'block_suggestion' &&
+        body.team?.id &&
+        body.view &&
+        body.block_id === 'f3_region'
+      ) {
+        const c = await resolve(body.team.id, body.user.id);
+        const meta = readWizardMetadata(body.view.private_metadata);
+        choices = (
+          await wizard.regionSuggestions(c, meta.id, meta.version, body.view.id, body.value)
+        ).map((r) => ({
+          text: plainText(`${r.name.slice(0, 50)} (#${r.id})`),
+          value: String(r.id),
+        }));
+      }
+    } catch {
+      /* Unavailable or unauthorized drafts supply no directory options. */
+    }
+    await ack({ options: choices });
+  });
   app.action<BlockAction>(/^wizard_/, async ({ ack, body, client }) => {
     await ack();
     const action = body.actions[0];
@@ -147,7 +170,11 @@ export function registerSetupHandlers(options: {
         meta.version,
         body.view.state?.values ?? {},
         action.action_id.slice('wizard_'.length),
-        'value' in action ? action.value : undefined,
+        'selected_option' in action
+          ? action.selected_option?.value
+          : 'value' in action
+            ? action.value
+            : undefined,
       );
       await client.views.update({
         view_id: body.view.id,

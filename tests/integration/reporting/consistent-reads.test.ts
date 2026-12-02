@@ -332,8 +332,15 @@ test('two tenants never share season selectors, metrics, labels or opaque receip
     });
     const config = await s.configuration.rawConfiguration(s.context);
     assert.ok(config);
-    await s.db.collection('regionConfigurations').insertOne({
+    const secondDirectory = {
       ...config,
+      f3NationRegionId: 11,
+      regionName: 'Second region',
+      aos: config.aos.map((a) => ({ ...a, f3NationAoId: (a.f3NationAoId ?? 20) + 100 })),
+    };
+    s.directory.set(secondDirectory);
+    await s.db.collection('regionConfigurations').insertOne({
+      ...secondDirectory,
       _id: 'TTWO',
       teamId: 'TTWO',
       regionId: two.regionId,

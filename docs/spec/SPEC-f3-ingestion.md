@@ -1,11 +1,13 @@
 # Spec: F3 Slack ingestion — V1
 
+December 2 integration update: [F3 Nation integration delta](f3-nation-integration.md) supersedes manual directory ownership and direct-API deferrals where applicable. Linked setups query canonical region/AO/schedule data and retain only local links/mappings; saved competition facts, locks, tenant isolation and audit remain unchanged.
+
 Module id: `f3-ingestion`. Status: proposed. Depends on: `entry-capture` (and its providers transitively).
 Inherits [the common contract](SPEC-common.md).
 
 ## Objective
 
-Recognize authentic F3 Nation Preblasts and Backblasts in Slack as reference messages about external workouts, prefill entry candidates, and trigger entry capture in the correct thread without duplicate credit or dependence on posting order. V1 consumes Slack events only; it does not directly query, synchronize with or write to the F3 Nation app or its workout store.
+Recognize authentic F3 Nation Preblasts and Backblasts in Slack as reference messages about external workouts, prefill entry candidates, and trigger entry capture in the correct thread without duplicate credit or dependence on posting order. Verified Slack events trigger capture; prefer official event-instance/actual-attendance reads under F3API-05–07. No webhook is documented and no upstream writes are permitted.
 
 All automated reply paths also enforce [required setup and the Backblast toggle](configuration-contract.md). A suppressed event cannot create an entry draft or send an unsolicited notice. Manual capture is independent of this toggle.
 
@@ -19,13 +21,13 @@ INGEST-03: Parse deterministically from message text and supported nested Block 
 
 INGEST-04: A Backblast is recognized by the trusted source plus a Backblast heading and labeled workout fields. Extract title, DATE, AO, Q set, PAX set and COUNT if present. AO channel mapping is authoritative over a human-readable AO label; mismatch produces a warning for confirmation. Parse users only from the Q/PAX fields, not mentions anywhere in announcements/COT. Deduplicate IDs and validate them against the local workspace through providers.
 
-INGEST-05: Q may contain multiple users; mention all resolved Qs in the entry-capture thread request. PAX provides candidate attendance for the Yeti Man entry, not a live read of authoritative F3 Nation attendance; Q identity does not authorize or restrict submission. COUNT is a review check, not authority to invent attendance. HC/Preblast commitments never become Backblast attendance. Unresolvable names and FNGs/visitors without workspace Slack accounts stay explicit review warnings, not phantom users. Known PAX can still be saved and credited; unresolved attendees receive no points until their local Slack identity is added through Modify in an unlocked season.
+INGEST-05: Q may contain multiple users; mention all resolved Qs in the entry-capture thread request. Prefer actual API attendance/Q identities when an official instance matches; Slack PAX remains a fallback source for verified local Slack identities while F3 identity linking is deferred. All values are entry candidates; Q identity does not authorize or restrict submission. COUNT is a review check, not authority to invent attendance. HC/Preblast commitments never become Backblast attendance. Unresolvable names and FNGs/visitors without workspace Slack accounts stay explicit review warnings, not phantom users. Known PAX can still be saved and credited; unresolved attendees receive no points until their local Slack identity is added through Modify in an unlocked season.
 
 ## Preblast time matching
 
 INGEST-06: Store normalized Preblast candidates by tenant, AO, workout local date, title, Q set and message source. Extract `Time: 0530` as `05:30`. The Preblast sample's Date has month/day/weekday but no year. Infer year only when a unique candidate agrees with weekday and the event's actual posting timestamp in the region timezone. Proposed search bound: ±90 days around posting date, considering adjacent years. If ambiguous or outside that bound, keep the date unresolved and use manual confirmation/schedule fallback. Do not infer year from the host date or the date the app processes a delayed job.
 
-INGEST-07: Prefer an explicit workout time in a supported Backblast field. Otherwise match a Preblast with the same tenant, mapped AO and resolved workout date, using normalized title and Q IDs to disambiguate. Exact known Q sets/title strengthen the match; missing fields must not be guessed. Collapse exact duplicate candidates that agree on the same time/source meaning; multiple plausible candidates with different times are ambiguous. Never select by “last Preblast before Backblast,” closest posting time or arbitrary first result.
+INGEST-07: Prefer the official instance date/time when matched under F3API-05. Otherwise prefer an explicit workout time in a supported Backblast field. Otherwise match a Preblast with the same tenant, mapped AO and resolved workout date, using normalized title and Q IDs to disambiguate. Exact known Q sets/title strengthen the match; missing fields must not be guessed. Collapse exact duplicate candidates that agree on the same time/source meaning; multiple plausible candidates with different times are ambiguous. Never select by “last Preblast before Backblast,” closest posting time or arbitrary first result.
 
 INGEST-08: If no unambiguous match, use the selected AO's schedule for that date's weekday only when it yields one time. Otherwise leave time for the PAX to choose, with an explanation. All inferred date/time values remain editable. Another workout's newer Preblast must not contaminate the current Backblast. A late-arriving Preblast may refine an untouched pending default with an explicit notice, but never overwrite user-entered draft values or saved record facts.
 
@@ -57,7 +59,7 @@ processF3Event(context, verifiedEvent) → Ignored | CaptureReceipt | ReviewNoti
 
 These are internal ingestion interfaces. Capture receives structured candidates, warnings and provenance, never a claim that the data is already validated or saved. Parser failure is isolated to that message and cannot crash the event dispatcher.
 
-INGEST-16: Keep the message parser/matcher behind the candidate/provenance boundary. A future direct F3 Nation adapter may provide verified official-workout references through an approved extension, while this adapter continues to process Slack messages. Do not fabricate an external workout ID, require F3 Nation credentials or embed an undocumented API client in V1. Integrating a future adapter needs confirmed API availability, permission/tenant mapping and conflict policy; receiving a Preblast/Backblast is not direct integration with the official workout store.
+INGEST-16: Keep API reads, message parsing and matching behind the candidate/provenance boundary. Use the verified official event-instance ID separately from entry and Slack source IDs. Follow F3API-05–07 for scoped lookup, actual attendance, missing identity warnings and ambiguity/failure fallback. No bidirectional synchronization or automatic replacement of confirmed entry facts is authorized.
 
 ## Commands and testing strategy
 
@@ -74,7 +76,7 @@ Source and tests follow SPEC-common.md. Store sanitized fixtures in `tests/fixtu
 - INGEST-A6: Duplicate events, changed/deleted messages, out-of-order delivery, worker restart and uncertain Slack post responses cannot double-count a competition entry.
 - INGEST-A7: A late Backblast preserves an existing manual entry; locked seasons cannot be changed through ingestion or provenance attachment.
 - INGEST-A8: Archive a manual/source-linked entry, then replay or edit its referenced workout's Backblast or post a matching later one. All paths resolve to the archived entry without a new active form, duplicate entry or points.
-- INGEST-A9: Slack references yield entry candidates without calling F3 Nation directly or requiring an official workout ID. Matched Preblast and triggering Backblast provenance remain distinct from the entry and any future external identity.
+- INGEST-A9: Official reads supply scoped event/date/time/actual-attendance/Q candidates where available; ambiguous/unavailable reads preserve explicit fallback review. F3 IDs never become credited Slack IDs by name matching. Matched Preblast, triggering Backblast and official instance provenance remain distinct from entry identity.
 
 - INGEST-A10: Default ON, OFF, re-enable, incomplete setup and queued-before-OFF behavior are tested across two regions. Manual entry stays enabled when OFF; no automatic replies, setup notices or stale queued prompts bypass the toggle.
 
@@ -84,7 +86,7 @@ Always verify source before parsing for action. Ask before adding a second upstr
 
 ## Out of scope (deferred)
 
-Direct F3 Nation app/API integration is a desired future capability: associate entries with official workouts and potentially obtain reference prefills through an authorized adapter after API availability and reconciliation policy are established. No F3 Nation API is assumed to exist or be accessible in V1, and bidirectional synchronization is not implied. Also deferred: OCR, AI parsing, arbitrary third-party Backblast formats and automatic historical imports.
+F3-user/Slack-user identity resolution, cross-region competition, workout write-back, undocumented webhooks, OCR, AI parsing, arbitrary third-party Backblast formats and automatic historical imports remain deferred.
 
 ## Open questions
 

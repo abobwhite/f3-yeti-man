@@ -2,8 +2,10 @@ import type { ClientSession } from 'mongodb';
 import type { ChannelClient } from '../channels.ts';
 import { type SetupInput, validateSetup } from '../configuration.ts';
 import type { createWorkspaceContextProvider, WorkspaceContext } from '../context.ts';
+import type { F3Directory } from '../f3-nation/directory.ts';
 import type { createOperationRepository } from '../operations.ts';
 import { wizardError } from './errors.ts';
+import { linkWizardRegion } from './f3-region.ts';
 import { applyWizardAction, initialWizard, mergeWizardValues, wizardProposal } from './model.ts';
 import type { ConfigurationDraft, WizardRepository } from './repository.ts';
 import type { AdminBackend } from './types.ts';
@@ -19,6 +21,7 @@ export function createWizardService(options: {
   suggested: () => SetupInput;
   enqueue: ReturnType<typeof createOperationRepository>['enqueue'];
   now?: () => Date;
+  directory: F3Directory;
 }) {
   const { drafts, contexts, backend } = options,
     now = options.now ?? (() => new Date());
@@ -32,6 +35,19 @@ export function createWizardService(options: {
   }
   return {
     get,
+    async regionSuggestions(
+      c: WorkspaceContext,
+      id: string,
+      version: number,
+      viewId: string,
+      term: string,
+    ) {
+      const d = await get(c, id);
+      editing(d, version);
+      if (!options.directory || d.route.step !== 'region' || d.viewId !== viewId)
+        throw new Error('DRAFT_VIEW_CONFLICT');
+      return options.directory.searchRegions(term);
+    },
     async latest(c: WorkspaceContext) {
       await contexts.requireAdmin(c);
       const last = await drafts.latest(c);
@@ -63,9 +79,10 @@ export function createWizardService(options: {
     },
     async open(c: WorkspaceContext) {
       await contexts.requireAdmin(c);
+      const snapshot = await backend.load(c);
       return drafts.create(
         c,
-        initialWizard(await backend.load(c), options.suggested(), now()),
+        initialWizard(snapshot, options.suggested(), now()),
         new Date(now().getTime() + 60 * 60_000),
       );
     },
@@ -79,7 +96,20 @@ export function createWizardService(options: {
     ) {
       const d = await get(c, id);
       editing(d, version);
-      const merged = mergeWizardValues(d, values);
+      let merged = mergeWizardValues(d, values);
+      if (d.route.step === 'region' && action === 'next') {
+        if (!merged.content.f3NationRegionId) throw new Error('F3_REGION_REQUIRED');
+        if (
+          d.content.f3NationRegionId &&
+          d.expectedRevision &&
+          d.content.f3NationRegionId !== merged.content.f3NationRegionId
+        )
+          throw new Error('F3_REGION_HISTORY_READ_ONLY');
+        merged = linkWizardRegion(
+          merged,
+          await options.directory.region(merged.content.f3NationRegionId),
+        );
+      }
       const next = applyWizardAction(merged, action, value);
       return drafts.replace(c, d, {
         ...d,
@@ -111,6 +141,7 @@ export function createWizardService(options: {
         if (d.status === 'queued' && d.version === version + 1) return d;
         editing(d, version);
         if (d.route.step !== 'review') throw new Error('REVIEW_REQUIRED');
+        if (!d.content.f3NationRegionId) throw new Error('F3_REGION_REQUIRED');
         validateSetup(wizardProposal(d).configuration);
         const operationKey = `configuration:${id}:${version}`;
         const next = await drafts.replace(

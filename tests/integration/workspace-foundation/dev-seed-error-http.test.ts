@@ -7,7 +7,8 @@ test('a rejected seed actor cannot grant access or break successful OAuth and no
     seedProfile: {
       teamId: 'TLOCAL',
       adminUserId: 'UOTHER',
-      aos: [{ name: 'AO', channelId: 'CAO' }],
+      f3NationRegionId: 10,
+      aos: [{ f3NationAoId: 20, channelId: 'CAO' }],
     },
   });
   try {
@@ -25,7 +26,7 @@ test('a rejected seed actor cannot grant access or break successful OAuth and no
     await s.command('UADMIN', 'CAO');
     await eventually(() => s.responses.length > 0);
     assert.equal(s.responses[0].response_type, 'ephemeral');
-    assert.match(String(s.responses[0].text), /Region name and timezone/);
+    assert.match(String(s.responses[0].text), /F3 Nation region and timezone/);
     assert.equal(s.messages.size, 0);
   } finally {
     await s.close();

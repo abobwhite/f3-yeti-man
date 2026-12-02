@@ -9,6 +9,8 @@ import {
 } from '../../../src/modules/workspace-foundation/configuration.ts';
 import { createWorkspaceContextProvider } from '../../../src/modules/workspace-foundation/context.ts';
 import { setupRequiredMessage } from '../../../src/modules/workspace-foundation/setup-status.ts';
+import { fixtureDirectory } from '../../fixtures/f3-directory.ts';
+import { manualFixture } from '../../fixtures/manual-entry.ts';
 import { openIntegrationDatabase } from '../database-harness.ts';
 
 const slack: ChannelClient = {
@@ -70,17 +72,27 @@ async function setup() {
     actorUserId: 'UADMIN',
     appId: 'AAPP1',
   });
-  const configuration = createConfigurationProvider(db, boundary);
+  const source = manualFixture().config;
+  const directory = fixtureDirectory({
+    ...source,
+    regionName: 'Test Region',
+    aos: [{ ...source.aos[0], channelId: 'CTEST1' }],
+  });
+  const configuration = createConfigurationProvider(db, boundary, () => new Date(), directory);
   const seasons = createSeasonProvider(db, boundary);
   configuration.registerSetupCheck(seasons.rawSeasonReadiness);
-  return { harness, db, boundary, admin, configuration, seasons };
+  return { harness, db, boundary, admin, configuration, seasons, directory };
 }
 
 test('defaults remain inactive until admin confirms all settings and a season', async () => {
   const state = await setup();
   try {
     const { configuration, seasons, admin } = state;
-    const suggested = configuration.getSuggestedSetup();
+    const suggested = {
+      ...configuration.getSuggestedSetup(),
+      f3NationRegionId: 10,
+      aos: [{ ...manualFixture().config.aos[0], name: 'Test AO', channelId: 'CTEST1' }],
+    };
     assert.equal((await configuration.getSetupStatus(admin)).ready, false);
     assert.match(
       setupRequiredMessage(await configuration.getSetupStatus(admin)),
@@ -133,7 +145,11 @@ test('ON requires verified bot, OFF does not; stale and non-admin saves fail', a
   const state = await setup();
   try {
     const { configuration, admin, boundary } = state;
-    const suggested = configuration.getSuggestedSetup();
+    const suggested = {
+      ...configuration.getSuggestedSetup(),
+      f3NationRegionId: 10,
+      aos: [{ ...manualFixture().config.aos[0], name: 'Test AO', channelId: 'CTEST1' }],
+    };
     const base = {
       ...suggested,
       regionName: 'Test',
@@ -147,13 +163,14 @@ test('ON requires verified bot, OFF does not; stale and non-admin saves fail', a
       configuration.confirmInitialSetup(admin, { ...base, aos: [base.aos[0], base.aos[0]] }, slack),
       /DUPLICATE_AO_OR_CHANNEL/,
     );
+    state.directory.set(base);
     await assert.rejects(
       configuration.confirmInitialSetup(
         admin,
-        { ...base, aos: [{ ...base.aos[0], schedule: {} }] },
+        { ...base, trustedF3BotUserId: 'UF3BOT', aos: [{ ...base.aos[0], schedule: {} }] },
         slack,
       ),
-      /AO_SCHEDULE_REQUIRED/,
+      /F3_CATALOG_CHANGED/,
     );
     await assert.rejects(
       configuration.confirmInitialSetup(admin, base, slack),

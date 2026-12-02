@@ -1,5 +1,9 @@
 # Spec: Entry ledger — V1
 
+December 2 integration update: [F3 Nation integration delta](f3-nation-integration.md) supersedes manual directory ownership and direct-API deferrals where applicable. Linked setups query canonical region/AO/schedule data and retain only local links/mappings; saved competition facts, locks, tenant isolation and audit remain unchanged.
+
+Planned weather exception: [F3API-08–11](f3-nation-integration.md#planned-event-instance-temperature-ownership) supersede local temperature ownership and no-upstream-write statements below only at the verified post-merge cutover. Keep current local temperature storage for testing until then. After cutover, manual temperature additions/corrections update official event-instance metadata; raw temperature values are not retained locally, including in revisions. Derived scores, authorization, audit attribution and season locks remain local.
+
 Module id: `entry-ledger`. Status: proposed. Depends on: `workspace-foundation`.
 Inherits [the common contract](SPEC-common.md).
 
@@ -133,7 +137,7 @@ Acceptance cases must include:
 - LEDGER-A9: A local admin can archive with a reason; a normal PAX or foreign admin cannot. Data, source links and revisions survive; a repeated Archive adds no duplicate transition. Locked seasons and stale versions reject archiving/restoration.
 - LEDGER-A10: Archiving reverses points/counts and can revoke a 40-point patch result; same-day positive attendance elsewhere preserves the qualifying day. An authorized restore recovers the exact contribution once.
 - LEDGER-A11: Source replay, duplicate manual entry, a previously successful Save retry and stale editors cannot reactivate an archived record. Archive/edit/restore/lock races serialize correctly and outbox rendering shows current status.
-- LEDGER-A12: Manual and Slack-triggered entries save without an official workout ID; entry ID and Slack source IDs remain distinct. Reference corrections, scoring, archive and restore make no direct F3 Nation calls and cannot change an official workout. Optional future external identity does not replace entry identity or validation.
+- LEDGER-A12: Manual and Slack-triggered entries save without an official workout ID; entry ID and Slack source IDs remain distinct. Reference corrections, scoring, archive and restore cannot write to an official workout. Linked configuration may query the F3 directory under F3API-01–04; confirmed entry snapshots remain immutable without an explicit entry edit. Optional future external identity does not replace entry identity or validation.
 
 - LEDGER-A13: Missing/foreign AO references and missing Slack PAX IDs cannot be persisted. Re-read entries after label changes to prove identities survive.
 - LEDGER-A14: Admin date edits, any band count and integer points validate correctly; stale setup/policy/date forms fail at commit. Locked entry facts/scores cannot change indirectly through configuration.
