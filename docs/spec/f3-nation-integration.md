@@ -33,6 +33,6 @@ Acceptance: searchable region selection; every active AO mapped; absent/foreign/
 
 Use affected `node --test` files while iterating and `npm run check` at the code-batch boundary. Preserve all existing coverage and invariant gates. Source/tests stay within the owning modules and existing Node/TypeScript/Zod toolchain.
 
-AO details render a **Workouts** heading below the Slack-channel input/help and ordinary text in two aligned day/time columns (no code block) with one row per workout, using full weekday names, Monday–Sunday ordering and ascending times within each day. An empty official schedule retains explicit-time guidance. This is display ordering, never a rewrite of upstream schedules or saved competition references.
+AO details render a **Workouts** heading below the Slack-channel input/help and compact ordinary-text day/time rows (for example, Monday · 05:00), without code blocks or full-width field columns, using full weekday names, Monday–Sunday ordering and ascending times within each day. An empty official schedule retains explicit-time guidance. This is display ordering, never a rewrite of upstream schedules or saved competition references.
 
 The AO channel-mapping screen shows every regional AO in a single list without pagination. Keep editor access and Slack modal size limits; API response pagination remains necessary to load the complete directory.

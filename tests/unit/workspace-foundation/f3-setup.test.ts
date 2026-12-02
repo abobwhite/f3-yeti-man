@@ -162,7 +162,7 @@ test('refreshing a region drops excluded draft-only organizations while retainin
   assert.equal(refreshed.content.aos.find((a) => a.f3NationAoId === 98)?.active, false);
 });
 
-test('linked AO workouts display aligned full weekdays in Monday-first order without changing source order', () => {
+test('linked AO workouts display compact full weekdays in Monday-first order without changing source order', () => {
   const linked = linkWizardRegion(empty(), catalog);
   const ao = linked.content.aos[0];
   ao.workouts = [
@@ -193,11 +193,12 @@ test('linked AO workouts display aligned full weekdays in Monday-first order wit
   assert.ok(schedule && 'text' in schedule && typeof schedule.text === 'object');
   assert.equal(schedule.text?.text, '*Workouts*');
   const rows = view.blocks[view.blocks.indexOf(schedule) + 1];
-  assert.ok('fields' in rows);
-  assert.deepEqual(rows.fields, [
-    { type: 'plain_text', text: 'Monday\nMonday\nThursday\nSaturday\nSunday' },
-    { type: 'plain_text', text: '05:00\n06:00\n05:00\n06:00\n06:00' },
-  ]);
+  assert.ok('text' in rows && typeof rows.text === 'object');
+  assert.deepEqual(rows.text, {
+    type: 'plain_text',
+    text: 'Monday · 05:00\nMonday · 06:00\nThursday · 05:00\nSaturday · 06:00\nSunday · 06:00',
+  });
+  assert.equal('fields' in rows, false);
   assert.doesNotMatch(JSON.stringify(view), /```/);
   assert.deepEqual(ao.workouts, before);
   assert.ok(

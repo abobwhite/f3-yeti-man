@@ -174,17 +174,7 @@ export function wizardView(d: ConfigurationDraft): ModalView {
       ),
       sectionBlock('*Workouts*'),
       ...(rows.length
-        ? Array.from({ length: Math.ceil(rows.length / 100) }, (_, i) => ({
-            type: 'section' as const,
-            fields: [0, 1].map((column) =>
-              plainText(
-                rows
-                  .slice(i * 100, (i + 1) * 100)
-                  .map((row) => row[column])
-                  .join('\n'),
-              ),
-            ),
-          }))
+        ? plainTextSections(rows.map((row) => row.join(' · ')).join('\n'))
         : [
             sectionBlock(
               'No recurring workout schedule in F3 Nation. Enter a time when collecting an entry.',
