@@ -1,6 +1,6 @@
 # Spec delta: F3 Nation read integration
 
-Status: requested December 2, 2026; directory/read-adapter implementation under [#101](https://github.com/abobwhite/f3-yeti-man/issues/101), pending PR review. Automatic ingestion remains separately gated. Inherits [the common contract](SPEC-common.md). This delta supersedes the direct-API deferrals in D17, COMMON verification, FOUND-06–09 and INGEST-05–09/16/A9. All unrelated requirements remain in force.
+Status: requested December 2, 2026; directory/read-adapter implementation under [#101](https://github.com/abobwhite/f3-yeti-man/issues/101), pending [PR #102](https://github.com/abobwhite/f3-yeti-man/pull/102) review. Automatic ingestion remains separately gated. Inherits [the common contract](SPEC-common.md). This delta supersedes the direct-API deferrals in D17, COMMON verification, FOUND-06–09 and INGEST-05–09/16/A9. All unrelated requirements remain in force.
 
 ## Ownership and setup
 
@@ -32,4 +32,3 @@ Contract inspected December 2, 2026: [API reference](https://api.f3nation.com/do
 Acceptance: searchable region selection; every active AO mapped; absent/foreign/private/uninvited channels rejected; all pages read; schedule defaults come from API and change without re-entering local schedules; directory outages/added AOs fail visibly; stable local identities and historical/locked facts survive linking. Unit tests cover adapters, validation, normalization, ambiguity, errors and wizard rules. Real-MongoDB tests verify minimal linked persistence, audit/version guards and tenant isolation. Ingestion activation remains subject to T24–T30/C4's actual trusted-source fixture, durable delivery and capture acceptance; implementing read adapters does not complete those tasks.
 
 Use affected `node --test` files while iterating and `npm run check` at the code-batch boundary. Preserve all existing coverage and invariant gates. Source/tests stay within the owning modules and existing Node/TypeScript/Zod toolchain.
-
