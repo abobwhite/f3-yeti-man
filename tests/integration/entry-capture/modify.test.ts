@@ -223,7 +223,7 @@ test('committed AO/date correction relocates app-owned inline summary; drafts an
       ],
     );
     assert.match(sends[0].text, /11-22-2026/);
-    assert.match(sends[0].text, /Last modified by\*: <@UOTHER>/);
+    assert.match(sends[0].text, /Last modified by\*: \*<@UOTHER>\*/);
     assert.match(sends[1].text, /View current entry/);
     assert.equal((await views.get(s.context, id))?.canonical?.channelId, 'COTHER');
     assert.ok(sends.every((send) => send.channel !== 'CSOURCE'));
