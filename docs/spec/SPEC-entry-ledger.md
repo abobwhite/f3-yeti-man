@@ -2,6 +2,8 @@
 
 December 2 integration update: [F3 Nation integration delta](f3-nation-integration.md) supersedes manual directory ownership and direct-API deferrals where applicable. Linked setups query canonical region/AO/schedule data and retain only local links/mappings; saved competition facts, locks, tenant isolation and audit remain unchanged.
 
+Planned weather exception: [F3API-08–11](f3-nation-integration.md#planned-event-instance-temperature-ownership) supersede local temperature ownership and no-upstream-write statements below only at the verified post-merge cutover. Keep current local temperature storage for testing until then. After cutover, manual temperature additions/corrections update official event-instance metadata; raw temperature values are not retained locally, including in revisions. Derived scores, authorization, audit attribution and season locks remain local.
+
 Module id: `entry-ledger`. Status: proposed. Depends on: `workspace-foundation`.
 Inherits [the common contract](SPEC-common.md).
 

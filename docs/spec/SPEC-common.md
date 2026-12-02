@@ -1,5 +1,8 @@
 # Spec: Common engineering contract — V1
 
+Planned F3 weather exception: [F3API-08–11](f3-nation-integration.md#planned-event-instance-temperature-ownership) govern the future post-merge temperature read/write and storage cutover, superseding general no-upstream-write/local-temperature assumptions only for explicitly confirmed event-instance temperature changes. Current implementation remains read-only upstream and stores temperatures locally for testing. Do not assume a MongoDB transaction can atomically cover the future API write; verify recovery, concurrency and lock semantics before activation.
+
+
 December 2 integration update: [F3 Nation integration delta](f3-nation-integration.md) supersedes manual directory ownership and direct-API deferrals where applicable. Linked setups query canonical region/AO/schedule data and retain only local links/mappings; saved competition facts, locks, tenant isolation and audit remain unchanged.
 
 Status: proposed. Applies to all five modules in [the approved map](capability-map.md).
