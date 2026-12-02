@@ -13,7 +13,7 @@ import {
   recalculationSchema,
 } from './score-generations.ts';
 import type { createScoringPreviewProvider } from './scoring-preview.ts';
-import { createSeasonRepository } from './season-repository.ts';
+import { createSeasonRepository, type Season } from './season-repository.ts';
 
 /** T19A stages only. T19B owns publication; T20 owns the admin application UI/worker. */
 export function createScoringRecalculations(options: {
@@ -60,6 +60,97 @@ export function createScoringRecalculations(options: {
     async get(c: WorkspaceContext, id: string) {
       await contexts.requireAdmin(c);
       return repository.get(c, id);
+    },
+    async latest(c: WorkspaceContext) {
+      await contexts.requireAdmin(c);
+      const raw = await options.db
+        .collection('scoringRecalculations')
+        .findOne({ teamId: c.teamId, regionId: c.regionId }, { sort: { createdAt: -1, _id: -1 } });
+      return raw ? recalculationSchema.parse(raw) : undefined;
+    },
+    /** Called after the explicit unlock write, in its shared transaction. */
+    async startUnlockCatchup(
+      c: WorkspaceContext,
+      season: Season,
+      session: ClientSession,
+      reason: string,
+      operationKey: string,
+    ) {
+      await contexts.requireAdmin(c, session);
+      const config = await configuration.rawConfiguration(c, session);
+      if (!config) throw new Error('SETUP_REQUIRED');
+      const operationId = randomUUID();
+      const expectedCount = await options.db
+        .collection('entries')
+        .countDocuments(
+          { teamId: c.teamId, regionId: c.regionId, seasonId: season.seasonId },
+          { session },
+        );
+      if (expectedCount > 10000) throw new Error('SCORING_PREVIEW_CAPACITY_EXCEEDED');
+      await repository.captureCatalog(c, operationId, session);
+      await repository.captureSeason(
+        c,
+        season.seasonId,
+        season.version,
+        season.mutationFence,
+        operationId,
+        session,
+      );
+      const status = 'staging' as const;
+      const timestamp = now();
+      const op = recalculationSchema.parse({
+        _id: operationId,
+        teamId: c.teamId,
+        regionId: c.regionId,
+        operationKey,
+        kind: 'unlock-catchup',
+        previewId: randomUUID(),
+        confirmedBy: c.actorUserId,
+        reason,
+        publishedPolicyId: config.scoringPolicyId,
+        publishedPolicyRevision: config.scoringPolicyRevision,
+        desiredPolicy: {
+          _id: config.scoringPolicyId,
+          teamId: c.teamId,
+          regionId: c.regionId,
+          revision: config.scoringPolicyRevision,
+          bands: config.scoringBands,
+          authorUserId: c.actorUserId,
+          createdAt: timestamp,
+          basePolicyId: config.scoringPolicyId,
+          basePolicyRevision: config.scoringPolicyRevision,
+        },
+        configurationRevision: config.revision,
+        seasons: [
+          {
+            seasonId: season.seasonId,
+            generationId: randomUUID(),
+            seasonVersion: season.version,
+            mutationFence: season.mutationFence + 1,
+            expectedCount,
+            stagedCount: 0,
+            status: 'pending',
+          },
+        ],
+        status,
+        version: 1,
+        retryCount: 0,
+        createdAt: timestamp,
+        updatedAt: timestamp,
+      });
+      await configuration.beginScoringUpdate(
+        c,
+        config.revision,
+        {
+          operationId,
+          desiredPolicyId: config.scoringPolicyId,
+          desiredPolicyRevision: config.scoringPolicyRevision,
+          status,
+        },
+        session,
+      );
+      await repository.insert(c, op, session);
+      return op;
     },
     async start(c: WorkspaceContext, previewId: string, reason: string, operationKey: string) {
       const input = z

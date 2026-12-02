@@ -1,6 +1,12 @@
 import type { App, BlockAction } from '@slack/bolt';
 import { z } from 'zod';
-import { plainText, sectionBlock } from '../../shared/slack-blocks.ts';
+import {
+  actionBlock,
+  button,
+  plainText,
+  plainTextSections,
+  sectionBlock,
+} from '../../shared/slack-blocks.ts';
 import { escapeSlackText, formText } from '../../shared/slack-form-blocks.ts';
 import type {
   createWorkspaceContextProvider,
@@ -9,6 +15,7 @@ import type {
 import type { HandlerResult } from '../workspace-foundation/dispatcher.ts';
 import { requireMember } from '../workspace-foundation/members.ts';
 import type { createOperationRepository, Operation } from '../workspace-foundation/operations.ts';
+import type { ScoringPreview } from './scoring-preview-repository.ts';
 import type { Season } from './season-repository.ts';
 import type { createSeasonProvider } from './seasons.ts';
 
@@ -19,6 +26,8 @@ type LockPreview = {
   activeEntries: number;
   archivedEntries: number;
   pendingDrafts: number;
+  catchupRequired?: boolean;
+  catchupImpact?: ScoringPreview['seasons'][number]['impact'];
 };
 export function seasonAdminHomeBlocks(seasons: Season[]) {
   return [
@@ -39,8 +48,28 @@ export function seasonAdminHomeBlocks(seasons: Season[]) {
   ];
 }
 
-export function seasonLockView(preview: LockPreview) {
+export function seasonLockView(preview: LockPreview, page = 0) {
   const season = preview.season;
+  const impact = preview.catchupImpact;
+  const impactLines = impact
+    ? [
+        `Catch-up: ${impact.retainedEntries} retained (${impact.activeEntries} active) entries; attendance points ${impact.oldTotal} → ${impact.newTotal}.`,
+        ...impact.pax.map(
+          (p) =>
+            `${p.userId}: points ${p.before.points} → ${p.after.points}; days ${p.before.days} → ${p.after.days}; rank ${p.before.rank} → ${p.after.rank}; patch ${p.before.patch ? 'earned' : 'pending'} → ${p.after.patch ? 'earned' : 'pending'}.`,
+        ),
+        ...impact.aos.map(
+          (ao) =>
+            `AO ${ao.aoId}: points ${ao.oldPoints} → ${ao.newPoints}; rank ${ao.oldRank} → ${ao.newRank}.`,
+        ),
+        ...impact.entries.map(
+          (entry) =>
+            `Entry ${entry.entryId} (${entry.status}): ${entry.oldPoints} → ${entry.newPoints} points.`,
+        ),
+      ]
+    : [];
+  const pages = Math.max(1, Math.ceil(impactLines.length / 12));
+  const current = Math.min(Math.max(0, page), pages - 1);
   return {
     type: 'modal' as const,
     callback_id: 'yeti_season_confirm',
@@ -48,7 +77,13 @@ export function seasonLockView(preview: LockPreview) {
     private_metadata: preview.previewId,
     title: plainText(preview.locked ? 'Lock season' : 'Unlock season'),
     close: plainText('Cancel'),
-    submit: plainText(preview.locked ? 'Confirm lock' : 'Confirm unlock'),
+    submit: plainText(
+      preview.locked
+        ? 'Confirm lock'
+        : preview.catchupRequired
+          ? 'Unlock and catch up'
+          : 'Confirm unlock',
+    ),
     blocks: [
       sectionBlock(
         `${escapeSlackText(season.label)} (${escapeSlackText(season.selector)})\n${season.startDate}–${season.endDate} · ${escapeSlackText(season.timezone)} · Currently ${season.locked ? 'locked' : 'open'}`,
@@ -56,6 +91,43 @@ export function seasonLockView(preview: LockPreview) {
       sectionBlock(
         `${preview.activeEntries} active entries; ${preview.archivedEntries} archived entries; ${preview.pendingDrafts} pending drafts.\n${preview.locked ? 'Locking blocks all entry changes, including pending drafts. Pending drafts do not prevent confirmation.' : 'Unlocking permits entry changes. An outdated scoring policy requires the reviewed scoring catch-up workflow before reopening.'}`,
       ),
+      ...(preview.catchupRequired
+        ? [
+            sectionBlock(
+              'This locked season uses an older scoring policy. Confirming explicitly unlocks it and starts catch-up to the current regional policy. Entry mutations and relocking stay fenced until publication completes. Review every impact page before confirming.',
+            ),
+            ...plainTextSections(
+              [
+                `Catch-up impact · page ${current + 1} of ${pages}`,
+                ...impactLines.slice(current * 12, (current + 1) * 12),
+              ].join('\n'),
+            ),
+            ...(pages > 1
+              ? [
+                  actionBlock(
+                    ...(current > 0
+                      ? [
+                          button(
+                            'Previous',
+                            'yeti_season_page_previous',
+                            JSON.stringify({ previewId: preview.previewId, page: current - 1 }),
+                          ),
+                        ]
+                      : []),
+                    ...(current + 1 < pages
+                      ? [
+                          button(
+                            'Next',
+                            'yeti_season_page_next',
+                            JSON.stringify({ previewId: preview.previewId, page: current + 1 }),
+                          ),
+                        ]
+                      : []),
+                  ),
+                ]
+              : []),
+          ]
+        : []),
       formText(
         'reason',
         'Reason for this change',
@@ -148,6 +220,28 @@ export function registerSeasonHomeRuntime(options: {
     } catch (error) {
       await client.views.update({
         view_id: opened.view.id,
+        view: noticeView(seasonTransitionNotice(error)),
+      });
+    }
+  });
+  app.action<BlockAction>(/^yeti_season_page_(?:previous|next)$/, async ({ ack, body, client }) => {
+    await ack();
+    if (!body.team?.id || !body.view) return;
+    try {
+      const action = body.actions[0];
+      const meta = z
+        .object({ previewId: z.uuid(), page: z.number().int().nonnegative() })
+        .parse(JSON.parse(action && 'value' in action ? (action.value ?? '') : ''));
+      const context = await resolve(body.team.id, body.user.id);
+      const preview = await seasons.inspectSeasonLockPreview(context, meta.previewId);
+      await client.views.update({
+        view_id: body.view.id,
+        hash: body.view.hash,
+        view: seasonLockView(preview, meta.page),
+      });
+    } catch (error) {
+      await client.views.update({
+        view_id: body.view.id,
         view: noticeView(seasonTransitionNotice(error)),
       });
     }

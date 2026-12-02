@@ -18,6 +18,7 @@ async function fixture() {
   await provisionScoringPreviewJobIndexes(s.db);
   const published: string[] = [];
   let publishFails = false;
+  let operationStartedAt: Date | undefined;
   const provider = () =>
     createScoringPreviewProvider({
       db: s.db,
@@ -31,6 +32,7 @@ async function fixture() {
       contexts: s.contexts,
       operations,
       scoring,
+      latestOperationUpdatedAt: async () => operationStartedAt,
       publishOutcome: async (_c, notice) => {
         if (publishFails) throw new Error('NETWORK');
         published.push(notice);
@@ -51,6 +53,9 @@ async function fixture() {
     job,
     failPublish: (value: boolean) => {
       publishFails = value;
+    },
+    supersede: (value: Date | undefined) => {
+      operationStartedAt = value;
     },
   };
 }
@@ -104,6 +109,49 @@ test('scoring intents and enqueue commit atomically; duplicate submissions prese
       .updateOne({ payloadRef: request._id }, { $set: { status: 'failed' } });
     assert.match((await jobs.latestOutcome(s.context)) ?? '', /did not complete|Reopen/);
     assert.equal(await s.db.collection('scoringPreviews').countDocuments({}), 0);
+  } finally {
+    await s.harness.close();
+  }
+});
+
+test('Home hides cancelled, expired and superseded preview receipts and stale worker replays cannot announce them as ready', async () => {
+  const s = await fixture();
+  try {
+    const jobs = s.make();
+    const request = await jobs.queueProposal(s.context, {
+      requestId: 'cancel-notice',
+      revision: 1,
+      bands,
+    });
+    const job = await s.job(request._id);
+    assert.equal((await jobs.worker(job)).status, 'succeeded');
+    assert.match((await jobs.latestOutcome(s.context)) ?? '', /preview is ready/);
+    const preview = await s.provider().latest(s.context);
+    assert.ok(preview);
+    await s.provider().cancel(s.context, preview._id);
+    assert.equal(await jobs.latestOutcome(s.context), undefined);
+    assert.equal((await jobs.worker(job)).status, 'succeeded');
+    assert.match(s.published.at(-1) ?? '', /no longer current/);
+    const next = await jobs.queueProposal(s.context, {
+      requestId: 'superseded-notice',
+      revision: 1,
+      bands,
+    });
+    const nextJob = await s.job(next._id);
+    assert.equal((await jobs.worker(nextJob)).status, 'succeeded');
+    s.supersede(new Date());
+    assert.equal(await jobs.latestOutcome(s.context), undefined);
+    assert.equal((await jobs.worker(nextJob)).status, 'succeeded');
+    assert.match(s.published.at(-1) ?? '', /no longer current/);
+    s.supersede(undefined);
+    const latest = await s.provider().latest(s.context);
+    assert.ok(latest);
+    await s.db
+      .collection('scoringPreviews')
+      .updateOne({ _id: latest._id }, { $set: { expiresAt: new Date(0) } });
+    assert.equal(await jobs.latestOutcome(s.context), undefined);
+    assert.equal(await s.db.collection('scoringPreviews').countDocuments({}), 2);
+    assert.equal((await s.configuration.rawConfiguration(s.context))?.revision, 1);
   } finally {
     await s.harness.close();
   }

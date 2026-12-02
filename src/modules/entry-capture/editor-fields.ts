@@ -35,7 +35,9 @@ export function reviewSections(text: string) {
 }
 export function editorErrorMessage(code: string, entryId?: string): string {
   if (/SCORING_UPDATE_IN_PROGRESS/.test(code))
-    return 'A scoring update is in progress. Your proposed values have not been saved. Reopen the editor after publication.';
+    return 'A scoring update is in progress. Your proposed values are retained in this private form. After publication, review the current policy and points before saving again.';
+  if (/REVIEW_SCORING_POLICY_REQUIRED/.test(code))
+    return 'The scoring update completed or changed. Your proposed values are retained. Review current settings and points before saving again.';
   if (/ORIGIN_CHANGED/.test(code))
     return `The channel AO mapping changed. Reopen this saved entry with /yeti edit ${entryId ?? '<entry ID>'} from the intended channel.`;
   if (/VERSION_CONFLICT|REVIEW_CURRENT_ENTRY/.test(code))

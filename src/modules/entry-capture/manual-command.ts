@@ -142,6 +142,17 @@ export function createManualCapture(options: {
       const config = await options.configuration.assertConfigured(context);
       const { errorCode: _previousError, ...retained } = draft;
       const values = readEditorValues(raw, draft);
+      if (config.scoringUpdate) {
+        const pending: EntryDraft = {
+          ...draft,
+          values,
+          errorCode: 'SCORING_UPDATE_IN_PROGRESS',
+          version: draft.version + 1,
+          expiresAt: new Date(now().getTime() + 30 * 60_000),
+        };
+        await options.drafts.replace(context, draft, pending);
+        return editorView(pending, config);
+      }
       let reviewed = { ...retained, values, configurationRevision: config.revision };
       if (draft.entryId) {
         const state = await options.entries.getSummaryState(context, draft.entryId);
@@ -246,6 +257,10 @@ export function createManualCapture(options: {
             context,
             draft.configurationRevision,
           );
+          if (
+            /SCORING_UPDATE_IN_PROGRESS|REVIEW_SCORING_POLICY_REQUIRED/.test(draft.errorCode ?? '')
+          )
+            throw new Error('REVIEW_SCORING_POLICY_REQUIRED');
           validateSubmission(draft.values, draft, config);
           const values = draft.values;
           receipt = await options.entries.saveEntry(

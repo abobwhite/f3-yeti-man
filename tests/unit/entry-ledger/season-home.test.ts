@@ -101,8 +101,8 @@ test('registered season handlers preserve private preview, validation, confirmat
       options: (id: string, fn: (args: Record<string, unknown>) => Promise<void>) => {
         handlers.set(`options:${id}`, fn);
       },
-      action: (id: string, fn: (args: Record<string, unknown>) => Promise<void>) => {
-        handlers.set(id, fn);
+      action: (id: string | RegExp, fn: (args: Record<string, unknown>) => Promise<void>) => {
+        handlers.set(typeof id === 'string' ? id : 'yeti_season_page', fn);
       },
       view: (
         id: string | { type: string },
@@ -126,6 +126,19 @@ test('registered season handlers preserve private preview, validation, confirmat
           season,
           previewId: seasonId,
           locked: true,
+          activeEntries: 2,
+          archivedEntries: 0,
+          pendingDrafts: 1,
+        };
+      },
+      inspectSeasonLockPreview: async (_context: unknown, previewId: string) => {
+        assert.equal(previewId, seasonId);
+        if (fail) throw new Error('SEASON_PREVIEW_STALE');
+        return {
+          season,
+          previewId,
+          locked: false,
+          catchupRequired: true,
           activeEntries: 2,
           archivedEntries: 0,
           pendingDrafts: 1,
@@ -180,7 +193,22 @@ test('registered season handlers preserve private preview, validation, confirmat
   assert.ok(preview);
   await preview(args);
   assert.match(JSON.stringify(updates.at(-1)), /Confirm lock/);
+  const page = handlers.get('yeti_season_page');
+  assert.ok(page);
+  const pageArgs = {
+    ...args,
+    body: {
+      ...args.body,
+      view: { id: 'VONE', hash: 'hash' },
+      actions: [{ value: JSON.stringify({ previewId: seasonId, page: 1 }) }],
+    },
+  };
+  await page(pageArgs);
+  assert.match(JSON.stringify(updates.at(-1)), /Unlock and catch up/);
+  assert.match(JSON.stringify(updates.at(-1)), /hash/);
   fail = true;
+  await page(pageArgs);
+  assert.match(JSON.stringify(updates.at(-1)), /fresh preview/);
   await preview(args);
   assert.match(JSON.stringify(updates.at(-1)), /fresh preview/);
   const before = updates.length;
@@ -218,4 +246,51 @@ test('registered season handlers preserve private preview, validation, confirmat
     JSON.stringify(seasonAdminHomeBlocks([season as never, { ...season, locked: true } as never])),
     /Find a season/,
   );
+});
+
+test('outdated unlock previews every catch-up row and preserves the reason input identity across pages', () => {
+  const id = '00000000-0000-4000-8000-000000000001';
+  const metric = { userId: 'UPAX', points: 39, days: 1, rank: 1, patch: false };
+  const preview = {
+    previewId: id,
+    locked: false,
+    catchupRequired: true,
+    season: {
+      selector: 'old',
+      label: 'Old',
+      startDate: '2025-01-01',
+      endDate: '2025-12-31',
+      timezone: 'UTC',
+      locked: true,
+    },
+    activeEntries: 20,
+    archivedEntries: 1,
+    pendingDrafts: 2,
+    catchupImpact: {
+      retainedEntries: 21,
+      activeEntries: 20,
+      oldTotal: 39,
+      newTotal: 40,
+      pax: Array.from({ length: 25 }, (_, index) => ({
+        userId: `UPAX${index}`,
+        before: metric,
+        after: { ...metric, points: 40, patch: true },
+      })),
+      aos: [{ aoId: 'ao', oldPoints: 39, newPoints: 40, oldRank: 1, newRank: 1 }],
+      entries: [{ entryId: id, status: 'archived' as const, oldPoints: 39, newPoints: 40 }],
+    },
+  };
+  const first = seasonLockView(preview);
+  assert.equal(first.submit.text, 'Unlock and catch up');
+  assert.match(JSON.stringify(first), /relocking stay fenced/);
+  const all = [0, 1, 2].map((page) => seasonLockView(preview, page));
+  const text = JSON.stringify(all);
+  assert.match(text, /UPAX24/);
+  assert.match(text, /patch pending → earned/);
+  assert.match(text, /archived/);
+  for (const view of all) {
+    assert.ok(view.blocks.length < 100);
+    assert.equal(view.private_metadata, id);
+    assert.ok(view.blocks.some((block) => block.type === 'input' && block.block_id === 'reason'));
+  }
 });

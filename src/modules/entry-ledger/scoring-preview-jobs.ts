@@ -9,6 +9,23 @@ import type {
 import type { HandlerResult } from '../workspace-foundation/dispatcher.ts';
 import type { createOperationRepository, Operation } from '../workspace-foundation/operations.ts';
 import type { createScoringPreviewProvider } from './scoring-preview.ts';
+import { createScoringPreviewRepository } from './scoring-preview-repository.ts';
+
+export function currentScoringPreviewNotice(
+  input: {
+    createdAt: Date;
+    status: 'pending' | 'succeeded' | 'failed';
+    supersededAt?: Date;
+    preview?: { status: 'proposed' | 'reviewed' | 'cancelled'; expiresAt: Date };
+  },
+  now: Date,
+): boolean {
+  if (input.supersededAt && input.createdAt <= input.supersededAt) return false;
+  return (
+    input.status !== 'succeeded' ||
+    !!(input.preview && input.preview.status !== 'cancelled' && input.preview.expiresAt > now)
+  );
+}
 
 const intentSchema = z.discriminatedUnion('kind', [
   z.object({
@@ -57,15 +74,25 @@ export function createScoringPreviewJobs(options: {
   contexts: ReturnType<typeof createWorkspaceContextProvider>;
   operations: Pick<ReturnType<typeof createOperationRepository>, 'enqueue'>;
   scoring: ReturnType<typeof createScoringPreviewProvider>;
+  latestOperationUpdatedAt?(context: WorkspaceContext): Promise<Date | undefined>;
   publishOutcome(context: WorkspaceContext, notice: string): Promise<void>;
 }) {
   const { contexts, scoring } = options;
+  const previews = createScoringPreviewRepository(options.db);
   const requests = options.db.collection<Request>('scoringPreviewRequests');
   const scope = (c: WorkspaceContext) => ({
     teamId: c.teamId,
     regionId: c.regionId,
     actorUserId: c.actorUserId,
   });
+  async function visible(c: WorkspaceContext, record: Request) {
+    const supersededAt = await options.latestOperationUpdatedAt?.(c);
+    const preview =
+      record.status === 'succeeded' && record.resultRef
+        ? await previews.noticeState(c, record.resultRef)
+        : undefined;
+    return currentScoringPreviewNotice({ ...record, supersededAt, preview }, new Date());
+  }
   async function queue(
     c: WorkspaceContext,
     requestId: string,
@@ -125,6 +152,7 @@ export function createScoringPreviewJobs(options: {
       const raw = await requests.findOne(scope(c), { sort: { createdAt: -1, _id: -1 } });
       if (!raw) return undefined;
       const record = requestSchema.parse(raw);
+      if (!(await visible(c, record))) return undefined;
       if (record.status !== 'pending') return record.notice;
       const rawJob = await options.db.collection('operationalJobs').findOne(
         {
@@ -200,7 +228,12 @@ export function createScoringPreviewJobs(options: {
           );
         }
         await contexts.requireAdmin(c);
-        await options.publishOutcome(c, record.notice ?? 'Scoring request completed. Reopen Home.');
+        await options.publishOutcome(
+          c,
+          (await visible(c, record))
+            ? (record.notice ?? 'Scoring request completed. Reopen Home.')
+            : 'This scoring request is no longer current. Check scoring configuration and update progress on Home.',
+        );
         return {
           status: record.status === 'succeeded' ? 'succeeded' : 'failed',
           resultCode:

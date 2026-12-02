@@ -4,6 +4,7 @@ import {
   parsePolicyLines,
   registerScoringHomeRuntime,
   scoringAdminHomeBlocks,
+  scoringOperationView,
   scoringPreviewView,
   scoringProposalForm,
   scoringProposalNotice,
@@ -127,7 +128,7 @@ test('impact pagination exposes every participant, AO rank, archived entry and l
 });
 
 type Handler = (args: Record<string, unknown>) => Promise<void>;
-function runtime() {
+function runtime(reviewed = false, operation?: Parameters<typeof scoringOperationView>[0]) {
   const handlers = new Map<string, Handler>();
   const calls: string[] = [],
     updates: unknown[] = [],
@@ -152,7 +153,14 @@ function runtime() {
   registerScoringHomeRuntime({
     app: {
       action: (key: string | RegExp, fn: Handler) =>
-        handlers.set(typeof key === 'string' ? key : 'yeti_scoring_page', fn),
+        handlers.set(
+          typeof key === 'string'
+            ? key
+            : key.test('yeti_scoring_page')
+              ? 'yeti_scoring_page'
+              : 'yeti_scoring_refresh',
+          fn,
+        ),
       view: (key: string | { type: string }, fn: Handler) =>
         handlers.set(typeof key === 'string' ? key : key.type, fn),
       logger: { info: () => calls.push('info') },
@@ -175,6 +183,22 @@ function runtime() {
         return configured ? { revision: 1, scoringBands: bands } : undefined;
       },
     } as never,
+    activation: {
+      queueActivation: async (_c, input) => {
+        calls.push('queue-activation');
+        assert.equal(input.previewId, id);
+        assert.equal(input.reason, 'New points');
+      },
+      queueResume: async (_c, input) => {
+        calls.push('queue-resume');
+        assert.equal(input.operationId, id);
+        assert.equal(input.requestId, `resume:VONE:${id}:3:${id}`);
+      },
+      latestOperation: async () => {
+        calls.push('operation');
+        return operation;
+      },
+    },
     jobs: {
       queueProposal: async (
         _c: unknown,
@@ -211,7 +235,7 @@ function runtime() {
         calls.push('inspect');
         assert.equal(value, id);
         if (stale) throw new Error('SCORING_PREVIEW_STALE');
-        return preview();
+        return { ...preview(), status: reviewed ? 'reviewed' : 'proposed' };
       },
       review: async (_c: unknown, value: string) => {
         calls.push('review');
@@ -334,7 +358,7 @@ test('pagination inspects current previews, binds view updates and replaces stal
 test('review queues before clear, latest preview opens via a fresh trigger, and cancel remains safe', async () => {
   const f = runtime();
   await f.run('yeti_scoring_review', { view: { ...f.view, private_metadata: id } });
-  assert.deepEqual(f.calls, ['resolve', 'queue-review', 'ack']);
+  assert.deepEqual(f.calls, ['resolve', 'inspect', 'queue-review', 'ack']);
   assert.deepEqual(f.acknowledgements.at(-1), { response_action: 'clear' });
   assert.equal(f.updates.length, 0);
   const g = runtime();
@@ -415,4 +439,114 @@ test('policy errors expose safe validation details and friendly refresh/access g
   );
   assert.equal(form.blocks.filter((b) => b.type === 'input').length, 3);
   assert.ok(form.blocks.some((b) => b.type === 'alert'));
+});
+
+test('reviewed proposal requires an explicit reason and queues activation without changing the remote modal', async () => {
+  const f = runtime(true);
+  await f.run('yeti_scoring_review', { view: { ...f.view, private_metadata: id } });
+  assert.equal(f.calls.includes('queue-activation'), false);
+  assert.match(JSON.stringify(f.acknowledgements.at(-1)), /Enter a reason/);
+  await f.run('yeti_scoring_review', {
+    view: {
+      ...f.view,
+      private_metadata: id,
+      state: { values: { reason: { value: { value: 'New points' } } } },
+    },
+  });
+  assert.ok(f.calls.includes('queue-activation'));
+  assert.deepEqual(f.acknowledgements.at(-1), { response_action: 'clear' });
+  assert.equal(f.updates.length, 0);
+  const view = scoringPreviewView({ ...preview(), status: 'reviewed' });
+  assert.equal(view.submit.text, 'Confirm and apply');
+  assert.ok(view.blocks.some((block) => block.type === 'input' && block.block_id === 'reason'));
+});
+
+test('operation view distinguishes desired and applied policies, pages every season and limits retries', () => {
+  const operation = {
+    _id: id,
+    status: 'error',
+    publishedPolicyRevision: 1,
+    desiredPolicy: { revision: 2 },
+    retryCount: 0,
+    seasons: Array.from({ length: 25 }, (_, index) => ({
+      seasonId: `season-${index}`,
+      expectedCount: 10,
+      stagedCount: index,
+      status: 'pending',
+    })),
+  };
+  const render = (value: unknown, page = 0) =>
+    JSON.stringify(scoringOperationView(value as never, page));
+  assert.match(render(operation), /Applied regional policy: revision 1/);
+  assert.match(render(operation), /Desired policy: revision 2/);
+  assert.match(render(operation), /yeti_scoring_retry/);
+  assert.match(render(operation, 2), /season-24/);
+  assert.doesNotMatch(render({ ...operation, retryCount: 5 }), /yeti_scoring_retry/);
+  assert.match(render({ ...operation, status: 'staging', retryCount: 5 }), /Resume processing/);
+  assert.match(render({ ...operation, status: 'staged' }), /Resume processing/);
+  assert.match(render({ ...operation, status: 'publishing' }), /Resume processing/);
+  const complete = render({ ...operation, status: 'completed' });
+  assert.match(complete, /Applied regional policy: revision 2/);
+  assert.doesNotMatch(complete, /yeti_scoring_retry/);
+  assert.match(complete, /review the current policy/);
+});
+
+test('progress callbacks use fresh triggers, current authorization, protected refreshes and the same resumable operation', async () => {
+  const operation = {
+    _id: id,
+    version: 3,
+    status: 'error',
+    publishedPolicyRevision: 1,
+    desiredPolicy: { revision: 2 },
+    retryCount: 0,
+    seasons: [],
+  } as never;
+  const f = runtime(false, operation);
+  await f.run('yeti_scoring_status');
+  assert.ok(f.calls.indexOf('open') < f.calls.indexOf('resolve'));
+  assert.ok(f.calls.indexOf('authorize') < f.calls.indexOf('operation'));
+  assert.match(JSON.stringify(f.updates.at(-1)), /Desired policy/);
+  await f.run('yeti_scoring_refresh', {
+    body: {
+      ...f.body,
+      actions: [
+        {
+          action_id: 'yeti_scoring_retry',
+          value: JSON.stringify({ id, version: 3, requestId: id }),
+        },
+      ],
+    },
+  });
+  assert.ok(f.calls.includes('queue-resume'));
+  assert.match(JSON.stringify(f.updates.at(-1)), /hash/);
+  await f.run('yeti_scoring_refresh', {
+    body: {
+      ...f.body,
+      actions: [{ action_id: 'yeti_scoring_refresh', value: JSON.stringify({ page: 0 }) }],
+    },
+  });
+  assert.match(JSON.stringify(f.updates.at(-1)), /Scoring update/);
+  await f.run('yeti_scoring_refresh', { body: { ...f.body, actions: [{ value: 'bad' }] } });
+  assert.match(JSON.stringify(f.updates.at(-1)), /committed progress is retained/);
+  const denied = runtime(false, operation);
+  denied.deny();
+  await denied.run('yeti_scoring_refresh', {
+    body: {
+      ...denied.body,
+      actions: [
+        {
+          action_id: 'yeti_scoring_retry',
+          value: JSON.stringify({ id, version: 3, requestId: id }),
+        },
+      ],
+    },
+  });
+  assert.equal(denied.calls.includes('queue-resume'), false);
+  assert.equal(denied.calls.includes('operation'), false);
+  const empty = runtime();
+  await empty.run('yeti_scoring_status');
+  assert.match(JSON.stringify(empty.updates.at(-1)), /No scoring update/);
+  empty.deny();
+  await empty.run('yeti_scoring_status');
+  assert.match(JSON.stringify(empty.updates.at(-1)), /Check current admin access/);
 });
