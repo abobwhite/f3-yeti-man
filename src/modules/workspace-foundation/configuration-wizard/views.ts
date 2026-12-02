@@ -82,7 +82,27 @@ export function wizardView(d: ConfigurationDraft): ModalView {
       choices.push({ value: c.timezone, label: `${label} (saved)` });
     }
     blocks.push(
-      formText('region_name', 'Region name', c.regionName, 'The Kingdom'),
+      ...(d.f3DirectoryEnabled
+        ? [
+            inputBlock('f3_region', 'F3 Nation region', {
+              type: 'external_select' as const,
+              action_id: 'wizard_field_region',
+              min_query_length: 2,
+              placeholder: plainText('Search F3 Nation regions'),
+              ...(c.f3NationRegionId
+                ? {
+                    initial_option: {
+                      text: plainText(`${c.regionName.slice(0, 50)} (#${c.f3NationRegionId})`),
+                      value: String(c.f3NationRegionId),
+                    },
+                  }
+                : {}),
+            }),
+            sectionBlock(
+              'AOs and workout schedules come from F3 Nation. Confirm the competition timezone below.',
+            ),
+          ]
+        : [formText('region_name', 'Region name', c.regionName, 'The Kingdom')]),
       ...(d.scoringReadOnly
         ? [
             sectionBlock(
@@ -92,10 +112,14 @@ export function wizardView(d: ConfigurationDraft): ModalView {
         : [inputBlock('timezone', 'Timezone', selectMenu('value', choices, c.timezone))]),
     );
   }
+  if (r.step === 'region' && d.f3DirectoryAvailable && !d.f3DirectoryEnabled)
+    blocks.push(actionBlock(btn('Link F3 Nation region', 'link_f3')));
   if (r.step === 'aos') {
     blocks.push(
       sectionBlock(
-        'Each AO has its own public channel and workout schedule. Removed AOs stay available to recorded history.',
+        c.f3NationRegionId
+          ? 'Map every active F3 Nation AO to a public workspace channel. Names and schedules are read from F3 Nation. AOs without weekly workouts use an explicit entry time. Existing local AOs stay in history; use Keep existing AO identity when linking one.'
+          : 'Each AO has its own public channel and workout schedule. Removed AOs stay available to recorded history.',
       ),
     );
     const page = Math.min(r.page, Math.max(0, Math.ceil(c.aos.length / pageSize) - 1));
@@ -106,18 +130,28 @@ export function wizardView(d: ConfigurationDraft): ModalView {
         ),
         actionBlock(
           btn('Edit AO', 'edit_ao', a.id),
-          a.active
-            ? removeBtn('Remove AO', 'remove_ao', a.id)
-            : btn('Restore AO', 'restore_ao', a.id),
+          ...(!c.f3NationRegionId
+            ? [
+                a.active
+                  ? removeBtn('Remove AO', 'remove_ao', a.id)
+                  : btn('Restore AO', 'restore_ao', a.id),
+              ]
+            : []),
         ),
       );
     paging(blocks, c.aos.length, page);
-    blocks.push(actionBlock(btn('Add AO', 'add_ao')));
+    if (!c.f3NationRegionId) blocks.push(actionBlock(btn('Add AO', 'add_ao')));
   }
   if (r.step === 'ao-editor') {
     const a = find(c.aos, r.id);
     blocks.push(
-      formText('ao_name', 'AO name', a.name, 'The Forge'),
+      ...(c.f3NationRegionId
+        ? [
+            sectionBlock(
+              `*${text(a.name)}* · ${a.f3NationAoId ? `F3 Nation AO #${a.f3NationAoId}` : 'Retained local AO'}`,
+            ),
+          ]
+        : [formText('ao_name', 'AO name', a.name, 'The Forge')]),
       ...(d.scoringReadOnly && a.persisted
         ? [
             sectionBlock(
@@ -133,12 +167,38 @@ export function wizardView(d: ConfigurationDraft): ModalView {
             }),
           ]),
       sectionBlock(
-        'Choose any public workspace channel and invite Yeti Man into it. Add a workout for each day and start time.',
+        'Choose a public workspace channel and invite Yeti Man into it. Verify any suggested channel before confirming.',
       ),
-      sectionBlock('*Day of week* · *Start time*'),
+      ...(c.f3NationRegionId
+        ? [
+            sectionBlock(
+              a.workouts.length
+                ? a.workouts.map((w) => `${text(w.day)} ${text(w.time)}`).join(' · ')
+                : 'No recurring workout schedule in F3 Nation. Enter a time when collecting an entry.',
+            ),
+          ]
+        : [sectionBlock('*Day of week* · *Start time*')]),
     );
     const page = Math.min(r.page, Math.max(0, Math.ceil(a.workouts.length / pageSize) - 1));
-    for (const w of a.workouts.slice(page * pageSize, (page + 1) * pageSize)) {
+    if (a.f3NationAoId && !a.persisted) {
+      const legacy = c.aos.filter((o) => o.persisted && !o.f3NationAoId && !o.active);
+      if (legacy.length)
+        blocks.push({
+          ...inputBlock(
+            'ao_legacy',
+            'Keep existing AO identity (optional)',
+            selectMenu(
+              'value',
+              legacy.map((o) => ({ value: o.id, label: o.name.slice(0, 70) })),
+            ),
+          ),
+          optional: true,
+        } as InputBlock);
+    }
+    for (const w of (c.f3NationRegionId ? [] : a.workouts).slice(
+      page * pageSize,
+      (page + 1) * pageSize,
+    )) {
       blocks.push({
         ...formActions(
           selectMenu(
@@ -158,8 +218,10 @@ export function wizardView(d: ConfigurationDraft): ModalView {
         block_id: `workout:${w.id}`,
       });
     }
-    paging(blocks, a.workouts.length, page);
-    blocks.push(actionBlock(btn('Add workout', 'add_workout')));
+    if (!c.f3NationRegionId) {
+      paging(blocks, a.workouts.length, page);
+      blocks.push(actionBlock(btn('Add workout', 'add_workout')));
+    }
   }
   if (r.step === 'seasons') {
     blocks.push(

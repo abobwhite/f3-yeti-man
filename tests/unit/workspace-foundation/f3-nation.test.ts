@@ -1,0 +1,116 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { createF3NationClient } from '../../../src/modules/workspace-foundation/f3-nation/client.ts';
+import { createF3Directory } from '../../../src/modules/workspace-foundation/f3-nation/directory.ts';
+
+const org = (id: number, orgType = 'ao', parentId: number | null = 10) => ({
+  id,
+  orgType,
+  parentId,
+  name: `Org ${id}`,
+  isActive: true,
+  meta: { slack_channel_id: `C${id}` },
+});
+const event = (id: number, dayOfWeek = 'monday', startTime = '0530') => ({
+  id,
+  isActive: true,
+  isPrivate: false,
+  dayOfWeek,
+  startTime,
+  parents: [{ parentId: 20 }],
+  regions: [{ regionId: 10 }],
+  eventTypes: [{ eventCategory: 'first_f' }],
+});
+test('directory pages all AOs/events, uses official IDs, deduplicates times and retains unscheduled AOs', async () => {
+  const calls: URL[] = [];
+  const api = createF3NationClient({
+    apiKey: 'private-key',
+    fetch: async (input, init) => {
+      const url = new URL(String(input));
+      calls.push(url);
+      assert.equal(init?.method, 'GET');
+      assert.equal(new Headers(init?.headers).get('Client'), 'f3-yeti-man');
+      const page = Number(url.searchParams.get('pageIndex'));
+      if (url.pathname === '/v1/org/id/10') return Response.json({ org: org(10, 'region', null) });
+      if (url.pathname === '/v1/org') {
+        assert.equal(url.searchParams.get('parentOrgIds[0]'), '10');
+        assert.equal(new Headers(init?.headers).get('Authorization'), 'Bearer private-key');
+        return Response.json({ orgs: page === 0 ? [org(20)] : [org(21)], total: 2 });
+      }
+      assert.equal(url.searchParams.get('regionIds[0]'), '10');
+      return Response.json({
+        events: page === 0 ? [event(1)] : [event(2), event(3, 'wednesday', '06:15')],
+        totalCount: 3,
+      });
+    },
+  });
+  const directory = createF3Directory(api);
+  const value = await directory.region(10);
+  assert.deepEqual(
+    value.aos.map((a) => [a.id, a.schedule]),
+    [
+      [20, { mon: ['05:30'], wed: ['06:15'] }],
+      [21, {}],
+    ],
+  );
+  assert.equal(value.aos[0].suggestedChannelId, 'C20');
+  await directory.region(10);
+  assert.equal(calls.length, 5, 'fresh bounded cache avoids repeated regional reads');
+});
+
+test('region search is public, bounded and filters wrong types/inactive results', async () => {
+  const api = createF3NationClient({
+    apiKey: 'do-not-send',
+    fetch: async (input, init) => {
+      const url = new URL(String(input));
+      assert.equal(url.searchParams.get('searchTerm'), 'King');
+      assert.equal(new Headers(init?.headers).get('Authorization'), null);
+      return Response.json({
+        orgs: [org(10, 'region'), org(11), { ...org(12, 'region'), isActive: false }],
+        total: 3,
+      });
+    },
+  });
+  assert.deepEqual(await createF3Directory(api).searchRegions('King'), [
+    { id: 10, name: 'Org 10' },
+  ]);
+});
+
+test('transport sanitizes failures, rejects redirects/oversized responses and never retries rate limits inline', async () => {
+  for (const response of [
+    new Response('secret prose', { status: 401 }),
+    new Response('', { status: 429, headers: { 'Retry-After': '60' } }),
+    new Response('', { status: 302, headers: { Location: 'https://elsewhere.invalid' } }),
+    new Response('x'.repeat(1_048_577)),
+    new Response('not-json'),
+  ]) {
+    const api = createF3NationClient({ fetch: async () => response });
+    await assert.rejects(api.get('/v1/org'), /F3_API_(UNAVAILABLE|RATE_LIMITED|INVALID_RESPONSE)/);
+  }
+  await assert.rejects(
+    createF3NationClient({
+      fetch: async () => {
+        throw new Error('private-key');
+      },
+    }).get('/v1/org'),
+    /^Error: F3_API_UNAVAILABLE$/,
+  );
+});
+
+test('catalog fails closed on foreign membership, invalid times and incomplete pagination', async () => {
+  for (const bad of ['foreign', 'time', 'empty']) {
+    const api = createF3NationClient({
+      fetch: async (input) => {
+        const url = new URL(String(input));
+        if (url.pathname.includes('/id/')) return Response.json({ org: org(10, 'region', null) });
+        if (url.pathname === '/v1/org')
+          return Response.json({
+            orgs: bad === 'empty' ? [] : [{ ...org(20), parentId: bad === 'foreign' ? 99 : 10 }],
+            total: 1,
+          });
+        return Response.json({ events: [event(1, 'monday', '2500')], totalCount: 1 });
+      },
+    });
+    await assert.rejects(createF3Directory(api).region(10), /F3_API_(INVALID_RESPONSE|INCOMPLETE)/);
+  }
+});

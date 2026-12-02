@@ -1,5 +1,7 @@
 # Implementation tasks — V1
 
+December 2 integration change: [#101](https://github.com/abobwhite/f3-yeti-man/issues/101) implements F3API-01–07’s linked directory/read-adapter foundation. T24–T30/C4 now follow [the F3 Nation integration delta](f3-nation-integration.md), which supersedes their old direct-API deferrals; automatic Slack ingestion remains unfinished and separately gated.
+
 Status: issue backlog created at the user’s request on 2026-11-23; implementation is underway. GitHub Issues holds live task status; [PROGRESS.md](../../PROGRESS.md) records the current local handoff.
 
 GitHub Issues is the task list target. This index links the 54 implementation tasks and 7 verification checkpoints; acceptance criteria, verification commands, likely files and external prerequisites live in each issue. The [implementation plan](../../tasks/plan.md) records execution rules and risks. There is no duplicate `tasks/todo.md` checklist.

@@ -20,6 +20,25 @@ export function wizardError(error: unknown): string | undefined {
   if (error instanceof Error && error.name === 'ZodError')
     return 'Check all required fields, whole-number scoring ranges and season dates.';
   const messages: Record<string, string> = {
+    F3_REGION_REQUIRED: 'Search for and select your region from F3 Nation.',
+    F3_API_UNAVAILABLE:
+      'F3 Nation is unavailable or access was denied. Your draft was kept; retry later or ask the operator to check API access.',
+    F3_API_RATE_LIMITED:
+      'F3 Nation is rate limited. Your draft was kept; wait at least a minute before retrying.',
+    F3_API_INVALID_RESPONSE:
+      'F3 Nation returned unsupported data. Your draft was kept; ask the operator to check the integration.',
+    F3_API_INCOMPLETE:
+      'The complete F3 Nation directory could not be loaded. Your draft was kept; retry later.',
+    F3_AO_MAPPING_REQUIRED:
+      'Map every active F3 Nation AO to its own verified public Slack channel.',
+    F3_CATALOG_CHANGED:
+      'The F3 Nation catalog changed. Go back to Region and continue to refresh AOs and schedules, then review again.',
+    F3_REGION_HISTORY_READ_ONLY:
+      'This installation is already linked to a region. Relinking requires a separately reviewed migration.',
+    F3_AO_IDENTITY_CONFLICT:
+      'Keep the saved AO identity and channel. Linking history requires the explicit existing-AO selection.',
+    F3_AO_MIGRATION_REQUIRED: 'This region needs an operator-reviewed AO migration before linking.',
+    F3_DIRECTORY_READ_ONLY: 'Manage AO names and workout schedules in F3 Nation.',
     SCORING_UPDATE_IN_PROGRESS:
       'A scoring update is in progress. Configuration changes must wait until publication. Your draft was kept.',
     DRAFT_EXPIRED:

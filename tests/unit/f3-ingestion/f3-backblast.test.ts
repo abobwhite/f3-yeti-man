@@ -1,0 +1,105 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { createF3BackblastReader } from '../../../src/modules/f3-ingestion/f3-backblast.ts';
+
+const input = { regionId: 10, aoId: 20, localDate: '2026-12-01', channelId: 'CAO' };
+const row = { id: 30, orgId: 20, startDate: input.localDate, startTime: '0530' };
+const detail = {
+  ...row,
+  isActive: true,
+  isPrivate: false,
+  backblastTs: 1796200000,
+  org: { id: 20, parentId: 10 },
+  paxCount: 2,
+  fngCount: 1,
+  slackChannels: { backblast: { channelId: 'CAO' } },
+};
+const attendee = (userId: number, type: string) => ({
+  userId,
+  eventInstanceId: 30,
+  isPlanned: false,
+  user: { id: userId, f3Name: `Pax ${userId}` },
+  attendanceTypes: [{ type }],
+});
+function fixture(
+  options: { rows?: unknown[]; detail?: unknown; attendance?: unknown[]; fail?: boolean } = {},
+) {
+  const calls: string[] = [];
+  const api = {
+    async get(path: string, query?: Record<string, string>, authenticated?: boolean) {
+      calls.push(path);
+      assert.equal(authenticated, true);
+      if (options.fail) throw new Error('private server response');
+      if (path === '/v1/event-instance') {
+        assert.equal(query?.regionOrgId, '10');
+        assert.equal(query?.aoOrgId, '20');
+        assert.equal(query?.startDateTo, input.localDate);
+        const rows = options.rows ?? [row];
+        return { eventInstances: rows, totalCount: rows.length };
+      }
+      if (path.includes('/attendance/')) {
+        assert.equal(query?.isPlanned, 'false');
+        return {
+          attendance: options.attendance ?? [
+            attendee(1, 'PAX'),
+            attendee(2, 'Q'),
+            attendee(2, 'PAX'),
+          ],
+        };
+      }
+      return options.detail ?? detail;
+    },
+  };
+  return { calls, reader: createF3BackblastReader(api, () => new Date('2026-12-02T12:00:00Z')) };
+}
+test('official Backblast reads use scoped actual attendance, preserve Q and external identities without awarding credit', async () => {
+  const f = fixture();
+  const result = await f.reader.read(input);
+  assert.equal(result.status, 'candidate');
+  if (result.status !== 'candidate') throw new Error('Expected candidate');
+  assert.equal(result.localStartTime, '05:30');
+  assert.equal(result.eventInstanceId, 30);
+  assert.deepEqual(result.attendees, [
+    { f3UserId: 1, label: 'Pax 1', isQ: false },
+    { f3UserId: 2, label: 'Pax 2', isQ: true },
+  ]);
+  assert.equal(result.fetchedAt.toISOString(), '2026-12-02T12:00:00.000Z');
+  assert.match(result.warnings.join(' '), /identity linking is deferred/);
+  assert.match(result.warnings.join(' '), /FNGs/);
+  const exact = fixture();
+  await exact.reader.read({ ...input, eventInstanceId: 30 });
+  assert.equal(exact.calls.includes('/v1/event-instance'), false);
+});
+test('ambiguity, foreign source data, missing Backblast, planned attendance and failures require explicit review', async () => {
+  for (const [options, reason] of [
+    [{ rows: [] }, 'NOT_FOUND'],
+    [{ rows: [row, { ...row, id: 31 }] }, 'AMBIGUOUS'],
+    [{ rows: [{ ...row, orgId: 99 }] }, 'SOURCE_MISMATCH'],
+    [{ detail: { ...detail, org: { id: 20, parentId: 99 } } }, 'SOURCE_MISMATCH'],
+    [{ detail: { ...detail, slackChannels: {} } }, 'SOURCE_MISMATCH'],
+    [{ detail: { ...detail, backblastTs: null } }, 'NOT_BACKBLAST'],
+    [{ detail: { ...detail, isPrivate: true } }, 'NOT_BACKBLAST'],
+    [{ attendance: [{ ...attendee(1, 'HC'), isPlanned: true }] }, 'SOURCE_MISMATCH'],
+    [{ attendance: [{ ...attendee(1, 'PAX'), eventInstanceId: 99 }] }, 'SOURCE_MISMATCH'],
+    [{ detail: {} }, 'API_UNAVAILABLE'],
+    [{ fail: true }, 'API_UNAVAILABLE'],
+  ] as const)
+    assert.deepEqual(await fixture(options).reader.read(input), { status: 'review', reason });
+  assert.deepEqual(
+    await fixture().reader.read({ ...input, eventInstanceId: 30, localStartTime: '06:30' }),
+    { status: 'review', reason: 'SOURCE_MISMATCH' },
+  );
+  assert.deepEqual(await fixture().reader.read({ ...input, localStartTime: '06:30' }), {
+    status: 'review',
+    reason: 'NOT_FOUND',
+  });
+  const result = await fixture({
+    attendance: [attendee(1, 'HC'), attendee(2, 'Co-Q')],
+  }).reader.read(input);
+  assert.equal(result.status, 'candidate');
+  if (result.status === 'candidate') {
+    assert.equal(result.attendees.length, 1);
+    assert.equal(result.attendees[0].isQ, true);
+    assert.match(result.warnings.join(' '), /count differs/);
+  }
+});

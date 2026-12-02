@@ -6,6 +6,7 @@ import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { validateScoringBands } from '../../../shared/scoring-bands.ts';
 import type { SetupInput } from '../configuration.ts';
+import { f3Id } from '../f3-nation/directory.ts';
 import { type AdminBackend, type AdminProposal, wizardSeasonSchema } from './types.ts';
 
 export const steps = ['region', 'aos', 'seasons', 'scoring', 'integrations', 'review'] as const;
@@ -39,17 +40,21 @@ export const wizardSchema = z.object({
     id: z.uuid().optional(),
     page: z.number().int().nonnegative(),
   }),
+  f3DirectoryEnabled: z.boolean().optional(),
+  f3DirectoryAvailable: z.boolean().optional(),
   expectedRevision: z.number().int().nonnegative(),
   expectedSeasons: z.array(z.object({ id: z.uuid(), version: z.number().int().positive() })),
   scoringReadOnly: z.boolean(),
   content: z.object({
     regionName: text,
+    f3NationRegionId: f3Id.optional(),
     timezone: text,
     aos: z
       .array(
         z.object({
           id: z.uuid(),
           name: text,
+          f3NationAoId: f3Id.optional(),
           channelId: text,
           active: z.boolean(),
           persisted: z.boolean().default(false),
@@ -82,11 +87,13 @@ export function initialWizard(
     scoringReadOnly: snapshot.scoringReadOnly,
     content: {
       regionName: value.regionName,
+      ...(value.f3NationRegionId ? { f3NationRegionId: value.f3NationRegionId } : {}),
       timezone: value.timezone,
       aos: snapshot.configuration
         ? value.aos.map((a) => ({
             id: a.aoId,
             name: a.name,
+            ...(a.f3NationAoId ? { f3NationAoId: a.f3NationAoId } : {}),
             channelId: a.channelId,
             active: a.active,
             persisted: true,
@@ -146,7 +153,9 @@ export function mergeWizardValues(before: Wizard, raw: unknown): Wizard {
     if (value !== undefined) obj[key] = value;
   };
   if (s.route.step === 'region') {
-    set(s.content, 'regionName', read('region_name'));
+    if (!s.f3DirectoryEnabled) set(s.content, 'regionName', read('region_name'));
+    const external = read('f3_region', 'wizard_field_region');
+    if (external !== undefined) s.content.f3NationRegionId = f3Id.parse(Number(external));
     const tz = read('timezone');
     if (tz !== undefined) {
       if (!timezones.some((t) => t.value === tz) && tz !== before.content.timezone)
@@ -155,10 +164,20 @@ export function mergeWizardValues(before: Wizard, raw: unknown): Wizard {
     }
   }
   if (s.route.step === 'ao-editor') {
-    const ao = find(s.content.aos, s.route.id);
-    set(ao, 'name', read('ao_name'));
-    set(ao, 'channelId', read('ao_channel'));
-    for (const w of ao.workouts) {
+    let ao = find(s.content.aos, s.route.id);
+    const legacyId = read('ao_legacy');
+    if (legacyId) {
+      const old = find(s.content.aos, legacyId);
+      if (!ao.f3NationAoId || ao.persisted || old.active || old.f3NationAoId || !old.persisted)
+        throw new Error('F3_AO_IDENTITY_CONFLICT');
+      const currentId = ao.id;
+      ao = { ...ao, id: old.id, channelId: old.channelId, persisted: true };
+      s.content.aos = s.content.aos.filter((a) => a.id !== currentId && a.id !== old.id).concat(ao);
+      s.route.id = ao.id;
+    }
+    if (!s.content.f3NationRegionId) set(ao, 'name', read('ao_name'));
+    if (!legacyId) set(ao, 'channelId', read('ao_channel'));
+    for (const w of s.content.f3NationRegionId ? [] : ao.workouts) {
       const d = read(`workout:${w.id}`, 'wizard_field_day'),
         t = read(`workout:${w.id}`, 'wizard_field_time');
       if (d !== undefined) {
@@ -205,10 +224,12 @@ export function wizardProposal(s: Wizard): AdminProposal {
     expectedSeasons: s.expectedSeasons,
     configuration: {
       regionName: s.content.regionName.trim(),
+      ...(s.content.f3NationRegionId ? { f3NationRegionId: s.content.f3NationRegionId } : {}),
       timezone: s.content.timezone,
       aos: s.content.aos.map((a) => ({
         aoId: a.id,
         name: a.name.trim(),
+        ...(a.f3NationAoId ? { f3NationAoId: a.f3NationAoId } : {}),
         channelId: a.channelId,
         active: a.active,
         schedule: Object.fromEntries(
@@ -230,11 +251,13 @@ export function wizardProposal(s: Wizard): AdminProposal {
 }
 function validateStep(s: Wizard) {
   const c = s.content;
+  if (s.route.step === 'region' && s.f3DirectoryEnabled && !c.f3NationRegionId)
+    throw new Error('F3_REGION_REQUIRED');
   if (s.route.step === 'region' && !c.regionName.trim())
     throw new Error('Region name is required.');
   if (s.route.step === 'ao-editor') {
     const a = find(c.aos, s.route.id);
-    if (!a.name.trim() || !a.channelId || !a.workouts.length)
+    if (!a.name.trim() || !a.channelId || (!c.f3NationRegionId && !a.workouts.length))
       throw new Error('Enter an AO name, channel and at least one workout.');
     if (new Set(a.workouts.map((w) => `${w.day}:${w.time}`)).size !== a.workouts.length)
       throw new Error('Duplicate workout day and start time.');
@@ -279,10 +302,20 @@ function validateStep(s: Wizard) {
 export function applyWizardAction(before: Wizard, action: string, value?: string): Wizard {
   const s = structuredClone(before),
     c = s.content;
+  if (
+    c.f3NationRegionId &&
+    ['add_ao', 'remove_ao', 'restore_ao', 'add_workout', 'remove_workout'].includes(action)
+  )
+    throw new Error('F3_DIRECTORY_READ_ONLY');
   const go = (step: Route['step'], id?: string) => {
     s.route = { step, page: 0, ...(id ? { id } : {}) };
   };
   switch (action) {
+    case 'link_f3':
+      if (s.route.step !== 'region' || !s.f3DirectoryAvailable || c.f3NationRegionId)
+        throw new Error('WRONG_STEP');
+      s.f3DirectoryEnabled = true;
+      break;
     case 'next':
       validateStep(s);
       if (s.route.step === 'ao-editor') go('aos');

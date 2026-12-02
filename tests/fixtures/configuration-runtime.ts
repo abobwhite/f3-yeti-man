@@ -122,6 +122,7 @@ export async function configurationRuntimeFixture() {
   const app = {
     client,
     logger: { info: () => calls.push('info') },
+    options: (key: string, handler: ConfigurationListener) => listeners.set(key, handler),
     event: (key: string, handler: ConfigurationListener) => listeners.set(key, handler),
     action: (key: string | RegExp, handler: ConfigurationListener) =>
       listeners.set(
@@ -136,6 +137,11 @@ export async function configurationRuntimeFixture() {
       listeners.set(typeof key === 'string' ? key : `${key.callback_id}:${key.type}`, handler),
   };
   const wizard = {
+    regionSuggestions: async () => {
+      await contexts.requireAdmin(context);
+      if (saveFailure) throw new Error(saveFailure);
+      return [{ id: 10, name: 'Official Region' }];
+    },
     latest: async () => draft,
     open: async () => {
       calls.push('draft-open');

@@ -1,5 +1,7 @@
 # Spec: Common engineering contract — V1
 
+December 2 integration update: [F3 Nation integration delta](f3-nation-integration.md) supersedes manual directory ownership and direct-API deferrals where applicable. Linked setups query canonical region/AO/schedule data and retain only local links/mappings; saved competition facts, locks, tenant isolation and audit remain unchanged.
+
 Status: proposed. Applies to all five modules in [the approved map](capability-map.md).
 
 ## Objective
@@ -139,7 +141,7 @@ Application errors have stable codes such as `SEASON_LOCKED`, `ENTRY_ARCHIVED`, 
 - Integration-test real MongoDB transactions, unique constraints, optimistic concurrency, season-lock races and tenant predicates. An in-memory repository mock alone cannot prove them. `MongoMemoryReplSet` is a real ephemeral mongod replica set, not a repository mock; use WiredTiger and the same integration assertions in both supported database modes.
 - Verify repository tenant predicates on ID, aggregate, pagination and lease paths; shared-session rollback across entry/revision/receipt/outbox writes; and Zod rejection of malformed boundary data, stored documents and aggregation results. Validate compatibility with retained document versions when schemas evolve. A typed collection or passing schema parse alone is not evidence of these database invariants.
 - Test admin-only entry archiving, retained records/audit, removal of report contributions, stale-editor rejection and source replay against an archived entry. Archive/restore must contend on the same season fence as Save.
-- Verify entry/source/external identity separation: V1 requires no official workout ID or direct F3 Nation credentials/calls; changes affect competition entries only. Reports use active entries and reference dates, not an assumed official workout catalog.
+- Verify entry/source/external identity separation: Official references and server-side API credentials/reads follow F3API-01–07; manual entries need no official instance ID, and competition mutations never write back upstream. Reports use active entries and reference dates, not an assumed official workout catalog.
 - Proposed coverage bar: at least 90% lines and 85% branches of application TypeScript; additionally every scoring boundary, tenant-denial path, duplicate path and lock race needs an explicit passing assertion. Coverage never substitutes for these invariants.
 - Keep synthetic tenants with deliberately overlapping AO names, user display names and workout dates. Attack payload IDs and operation retries.
 - Test Slack interaction state with recorded/anonymized payloads. Validate generated Block Kit using current schemas and the Block Kit skill during implementation; also test surface limits and fallback text. No Block Kit JSON is generated or claimed validated in this specification change.

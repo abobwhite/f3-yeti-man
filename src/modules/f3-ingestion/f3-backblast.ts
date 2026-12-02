@@ -1,0 +1,160 @@
+import { z } from 'zod';
+import type { F3NationClient } from '../workspace-foundation/f3-nation/client.ts';
+import { f3Id, f3Pages, f3Time, parseF3 } from '../workspace-foundation/f3-nation/directory.ts';
+
+const instanceRow = z.object({
+  id: f3Id,
+  orgId: f3Id,
+  startDate: z.iso.date(),
+  startTime: z.string(),
+});
+const instanceDetail = instanceRow.extend({
+  isActive: z.boolean(),
+  isPrivate: z.boolean(),
+  backblastTs: z.number().nonnegative().nullish(),
+  org: z.object({ id: f3Id, parentId: f3Id }),
+  paxCount: z.number().int().nonnegative(),
+  fngCount: z.number().int().nonnegative(),
+  slackChannels: z.object({ backblast: z.object({ channelId: z.string() }).nullish() }).optional(),
+});
+const attendanceSchema = z.object({
+  attendance: z
+    .array(
+      z.object({
+        userId: f3Id,
+        eventInstanceId: f3Id,
+        isPlanned: z.boolean(),
+        user: z.object({ id: f3Id, f3Name: z.string().max(300).nullable() }),
+        attendanceTypes: z.array(z.object({ type: z.string().max(80) })).max(30),
+      }),
+    )
+    .max(1000),
+});
+export type BackblastLookup = {
+  regionId: number;
+  aoId: number;
+  localDate: string;
+  channelId: string;
+  eventInstanceId?: number;
+  localStartTime?: string;
+};
+export type ExternalAttendee = { f3UserId: number; label: string | null; isQ: boolean };
+export type F3BackblastRead =
+  | {
+      status: 'candidate';
+      eventInstanceId: number;
+      localDate: string;
+      localStartTime: string;
+      attendees: ExternalAttendee[];
+      reportedPaxCount: number;
+      fngCount: number;
+      fetchedAt: Date;
+      warnings: string[];
+    }
+  | {
+      status: 'review';
+      reason: 'NOT_FOUND' | 'AMBIGUOUS' | 'NOT_BACKBLAST' | 'SOURCE_MISMATCH' | 'API_UNAVAILABLE';
+    };
+
+/** Read candidates only. Callers must supply foundation-authorized region/AO/channel scope. */
+export function createF3BackblastReader(api: F3NationClient, now = () => new Date()) {
+  return {
+    async read(input: BackblastLookup): Promise<F3BackblastRead> {
+      f3Id.parse(input.regionId);
+      f3Id.parse(input.aoId);
+      z.iso.date().parse(input.localDate);
+      if (input.eventInstanceId !== undefined) f3Id.parse(input.eventInstanceId);
+      try {
+        let id = input.eventInstanceId;
+        if (!id) {
+          const rows = await f3Pages(
+            (p) =>
+              api.get(
+                '/v1/event-instance',
+                {
+                  regionOrgId: String(input.regionId),
+                  aoOrgId: String(input.aoId),
+                  startDate: input.localDate,
+                  startDateTo: input.localDate,
+                  pageIndex: String(p),
+                  pageSize: '100',
+                },
+                true,
+              ),
+            instanceRow,
+            'eventInstances',
+            'totalCount',
+          );
+          if (
+            rows.some((r) => r.orgId !== input.aoId || r.startDate !== input.localDate) ||
+            new Set(rows.map((r) => r.id)).size !== rows.length
+          )
+            return { status: 'review', reason: 'SOURCE_MISMATCH' };
+          const candidates = rows.filter(
+            (r) => !input.localStartTime || f3Time(r.startTime) === input.localStartTime,
+          );
+          if (candidates.length !== 1)
+            return { status: 'review', reason: candidates.length ? 'AMBIGUOUS' : 'NOT_FOUND' };
+          id = candidates[0].id;
+        }
+        const event = parseF3(
+          instanceDetail,
+          await api.get(`/v1/event-instance/id/${id}`, { includeSlackChannelId: 'true' }, true),
+        );
+        const time = f3Time(event.startTime);
+        if (
+          event.id !== id ||
+          event.orgId !== input.aoId ||
+          event.org.id !== input.aoId ||
+          event.org.parentId !== input.regionId ||
+          event.startDate !== input.localDate ||
+          (input.localStartTime && time !== input.localStartTime) ||
+          event.slackChannels?.backblast?.channelId !== input.channelId
+        )
+          return { status: 'review', reason: 'SOURCE_MISMATCH' };
+        if (!event.isActive || event.isPrivate || !event.backblastTs)
+          return { status: 'review', reason: 'NOT_BACKBLAST' };
+        const { attendance } = parseF3(
+          attendanceSchema,
+          await api.get(`/v1/attendance/event-instance/${id}`, { isPlanned: 'false' }, true),
+        );
+        if (
+          attendance.some((a) => a.eventInstanceId !== id || a.user.id !== a.userId || a.isPlanned)
+        )
+          return { status: 'review', reason: 'SOURCE_MISMATCH' };
+        const attendees = new Map<number, ExternalAttendee>();
+        for (const a of attendance) {
+          const types = a.attendanceTypes.map((t) => t.type);
+          // Unknown types are left unresolved rather than turning commitments into attendance.
+          const isQ = types.some((t) => ['Q', 'Co-Q'].includes(t));
+          if (!isQ && !types.includes('PAX')) continue;
+          const prior = attendees.get(a.userId);
+          attendees.set(a.userId, {
+            f3UserId: a.userId,
+            label: a.user.f3Name,
+            isQ: isQ || !!prior?.isQ,
+          });
+        }
+        return {
+          status: 'candidate',
+          eventInstanceId: id,
+          localDate: event.startDate,
+          localStartTime: time,
+          attendees: [...attendees.values()],
+          reportedPaxCount: event.paxCount,
+          fngCount: event.fngCount,
+          fetchedAt: now(),
+          warnings: [
+            'F3 identities require confirmed local Slack attendance; identity linking is deferred.',
+            ...(attendees.size !== event.paxCount
+              ? ['Official attendance count differs from resolved actual-attendance records.']
+              : []),
+            ...(event.fngCount ? ['FNGs may not have local Slack identities.'] : []),
+          ],
+        };
+      } catch {
+        return { status: 'review', reason: 'API_UNAVAILABLE' };
+      }
+    },
+  };
+}

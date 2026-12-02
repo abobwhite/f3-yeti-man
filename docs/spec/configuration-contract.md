@@ -1,5 +1,7 @@
 # Admin configuration and readiness contract — V1
 
+December 2 integration update: [F3 Nation integration delta](f3-nation-integration.md) supersedes manual directory ownership and direct-API deferrals where applicable. Linked setups query canonical region/AO/schedule data and retain only local links/mappings; saved competition facts, locks, tenant isolation and audit remain unchanged.
+
 Status: proposed specification updated from the user's requirements on 2026-11-23. This shared contract applies to every entry path, reporting command and background worker; it adds no module or dependency cycle.
 
 ## Required setup before use
@@ -10,9 +12,9 @@ Required valid and admin-confirmed settings:
 
 | Setting | Readiness requirement |
 |---|---|
-| Region | Nonblank region name and an explicit valid IANA timezone |
+| Region | Selected F3 Nation region ID (name queried from API) and an explicit valid IANA timezone; existing legacy manual regions remain readable |
 | Administration | At least one designated local Yeti Man admin |
-| AOs | At least one active configured **Area of Operation**, with stable local AO ID and valid local channel mapping; active AOs have their weekday/start-time defaults configured |
+| AOs | Verified public channel mapping for every active AO in the linked region, with stable local and F3 AO IDs; schedules queried from API, with explicit entry times for unscheduled AOs. Legacy manual setup retains its schedule validation |
 | Competition dates | At least one admin-confirmed season with explicit valid inclusive start/end dates in region timezone; no overlapping seasons in the region |
 | Scoring | A valid, admin-confirmed versioned table of integer Fahrenheit bands and integer points, initially the supplied defaults |
 | Automatic replies | Explicitly reviewed boolean `automaticBackblastRepliesEnabled`, seeded **true**; a verified trusted F3 Nation Slack source identity is additionally required when true |

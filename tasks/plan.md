@@ -6,7 +6,7 @@ Source: [V1 specification](../docs/spec/README.md), merged in [PR #1](https://gi
 
 ## Architecture and delivery constraints
 
-- Keep the five approved modules and one-way provider dependencies. Entries own competition facts; workouts remain external F3 Nation references. V1 observes Slack messages and does not call a presumed F3 API.
+- Keep the five approved modules and one-way provider dependencies. Entries own competition facts; workouts remain external F3 Nation references. The December 2 [F3 Nation integration delta](../docs/spec/f3-nation-integration.md), tracked by [#101](https://github.com/abobwhite/f3-yeti-man/issues/101), establishes linked directory and read-only official-instance/attendance adapters. Verified Slack messages remain capture triggers; API user-identity resolution and write-back remain deferred.
 - Use the confirmed Node.js/TypeScript/Bolt/official MongoDB driver direction and the balanced compiler/test/command contract. The initial backlog assumed a spec-only repository; inspect current source and `package.json` before treating proposed issue paths or commands as missing.
 - Validate the minimum admin-confirmed setup, region isolation, real MongoDB transactions, duplicate identity and season/config fences before any live manual capture. Avoid building the complete admin/automation systems as early prerequisites.
 - Preserve user priority: manual capture -> full admin configuration -> manual total-points reporting -> source ingestion/inline capture -> remaining V1 -> scheduled reports. Checkpoints are completion prerequisites between these priorities.
@@ -97,7 +97,7 @@ This diagram summarizes the lanes; the following direct-blocker index and issue 
 
 | Task / issue | Direct blockers |
 |---|---|
-| [T24 #29](https://github.com/abobwhite/f3-yeti-man/issues/29): Capture verified F3 source identity and sanitized event fixtures | [C3 #28](https://github.com/abobwhite/f3-yeti-man/issues/28) |
+| [T24 #29](https://github.com/abobwhite/f3-yeti-man/issues/29): Capture verified F3 source identity and sanitized event fixtures | [C3 #28](https://github.com/abobwhite/f3-yeti-man/issues/28), [F3 API foundation #101](https://github.com/abobwhite/f3-yeti-man/issues/101) |
 | [T25 #30](https://github.com/abobwhite/f3-yeti-man/issues/30): Parse supported F3 Preblast and Backblast messages deterministically | [T24 #29](https://github.com/abobwhite/f3-yeti-man/issues/29) |
 | [T26 #31](https://github.com/abobwhite/f3-yeti-man/issues/31): Match Preblast times by workout reference rather than posting order | [T25 #30](https://github.com/abobwhite/f3-yeti-man/issues/30) |
 | [T27 #32](https://github.com/abobwhite/f3-yeti-man/issues/32): Receive trusted F3 message events through a replay-safe inbox | [T25 #30](https://github.com/abobwhite/f3-yeti-man/issues/30) |
@@ -173,7 +173,7 @@ Full checks/sandbox tests and managed-host/restore evidence are future requireme
 ## External prerequisites and open implementation details
 
 - [T01 #2](https://github.com/abobwhite/f3-yeti-man/issues/2): detect Node/Slack CLI and obtain the authorized isolated workspace target/authentication; the framework/template are already selected.
-- [T24 #29](https://github.com/abobwhite/f3-yeti-man/issues/29): verified F3 Slack app/bot identifiers plus sanitized real event JSON. This is an external integration evidence prerequisite, not a presumed F3 API.
+- [T24 #29](https://github.com/abobwhite/f3-yeti-man/issues/29): verified F3 Slack app/bot identifiers plus sanitized real event JSON. This remains a Slack trigger-evidence prerequisite even with the documented API/read adapters; see F3API-05–07.
 - [T42 #48](https://github.com/abobwhite/f3-yeti-man/issues/48), [T43 #49](https://github.com/abobwhite/f3-yeti-man/issues/49): choose exact maintained package/action versions, CI/registry integration, DigitalOcean location and secret/key configuration. These are implementation choices within the confirmed stack, not a new dependency approval gate for each routine package.
 - [T44A #50](https://github.com/abobwhite/f3-yeti-man/issues/50), [T44B #51](https://github.com/abobwhite/f3-yeti-man/issues/51), [C7 #62](https://github.com/abobwhite/f3-yeti-man/issues/62): name operational/recovery contacts, business-day convention, account access, explicit deletion procedure and authorized test resources. Actual provisioning and real-user Slack posts require appropriate scope/authorization at execution time.
 - Remaining proposed defaults in the review register remain labeled proposed; the backlog does not silently change scoring, privacy, lock, eligibility or DST behavior.

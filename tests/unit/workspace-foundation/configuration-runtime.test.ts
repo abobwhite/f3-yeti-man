@@ -12,6 +12,21 @@ async function setup() {
   registerSetupHandlers({ ...f, appId: 'AAPP' } as never);
   return f;
 }
+test('region option loads acknowledge only authenticated draft requests and isolate upstream errors', async () => {
+  const f = await setup();
+  const body = { ...f.body(), type: 'block_suggestion', block_id: 'f3_region', value: 'Off' };
+  await f.run('wizard_field_region', { body });
+  assert.match(JSON.stringify(f.acknowledged.at(-1)), /Official Region/);
+  f.failure('F3_API_UNAVAILABLE');
+  await f.run('wizard_field_region', { body });
+  assert.deepEqual(f.acknowledged.at(-1), { options: [] });
+  await f.run('wizard_field_region', {
+    body: { ...body, view: { ...body.view, private_metadata: '{}' } },
+  });
+  assert.deepEqual(f.acknowledged.at(-1), { options: [] });
+  await f.run('wizard_field_region', { body: { ...body, block_id: 'foreign' } });
+  assert.deepEqual(f.acknowledged.at(-1), { options: [] });
+});
 test('Home distinguishes current roles, pending saves and failed drafts without exposing configuration controls to members', async () => {
   const f = await setup();
   await f.run('app_home_opened', { event: { tab: 'messages' } });
