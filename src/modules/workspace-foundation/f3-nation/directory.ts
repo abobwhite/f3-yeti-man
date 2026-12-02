@@ -140,23 +140,21 @@ export function createF3Directory(api: F3NationClient, now = () => Date.now()): 
       );
       if (new Set(events.map((e) => e.id)).size !== events.length)
         throw new Error('F3_API_INVALID_RESPONSE');
+      const workoutAoIds = new Set<number>();
       for (const e of events) {
         if (!e.regions.some((r) => r.regionId === id)) throw new Error('F3_API_INVALID_RESPONSE');
-        if (
-          !e.isActive ||
-          e.isPrivate ||
-          !e.eventTypes.some((t) => t.eventCategory === 'first_f') ||
-          !e.dayOfWeek ||
-          !e.startTime
-        )
+        if (!e.isActive || e.isPrivate || !e.eventTypes.some((t) => t.eventCategory === 'first_f'))
           continue;
+        for (const parent of e.parents) workoutAoIds.add(parent.parentId);
+        if (!e.dayOfWeek || !e.startTime) continue;
         const day = e.dayOfWeek.slice(0, 3) as keyof F3Ao['schedule'];
         const time = f3Time(e.startTime);
         for (const ao of aos.filter((a) => e.parents.some((p) => p.parentId === a.id)))
           ao.schedule[day] = [...new Set([...(ao.schedule[day] ?? []), time])].sort();
       }
-      if (aos.length > 100) throw new Error('F3_API_INCOMPLETE');
-      const value = { id, name: org.name, aos };
+      const workoutAos = aos.filter((a) => workoutAoIds.has(a.id));
+      if (workoutAos.length > 100) throw new Error('F3_API_INCOMPLETE');
+      const value = { id, name: org.name, aos: workoutAos };
       if (cache.size >= 100) cache.delete(cache.keys().next().value as number);
       cache.set(id, { expires: now() + 60_000, value });
       return structuredClone(value);

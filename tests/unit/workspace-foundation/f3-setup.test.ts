@@ -193,3 +193,35 @@ test('explicit legacy identity linking preserves historical AO/channel; reloadin
     /F3_AO_IDENTITY_CONFLICT/,
   );
 });
+
+test('refreshing a region drops excluded draft-only organizations while retaining saved history', () => {
+  const draft = linkWizardRegion(empty(), catalog);
+  draft.content.aos.push({
+    id: crypto.randomUUID(),
+    name: 'Generic channel',
+    f3NationAoId: 99,
+    channelId: 'CGENERIC',
+    active: true,
+    persisted: false,
+    workouts: [],
+  });
+  draft.content.aos.push({
+    id: crypto.randomUUID(),
+    name: 'Historical AO',
+    f3NationAoId: 98,
+    channelId: 'CHISTORY',
+    active: true,
+    persisted: true,
+    workouts: [],
+  });
+  const refreshed = linkWizardRegion(draft, catalog);
+  assert.deepEqual(
+    refreshed.content.aos.filter((a) => a.active).map((a) => a.f3NationAoId),
+    [20, 21],
+  );
+  assert.equal(
+    refreshed.content.aos.some((a) => a.f3NationAoId === 99),
+    false,
+  );
+  assert.equal(refreshed.content.aos.find((a) => a.f3NationAoId === 98)?.active, false);
+});

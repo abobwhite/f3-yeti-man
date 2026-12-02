@@ -21,7 +21,7 @@ const event = (id: number, dayOfWeek = 'monday', startTime = '0530') => ({
   regions: [{ regionId: 10 }],
   eventTypes: [{ eventCategory: 'first_f' }],
 });
-test('directory pages all AOs/events, uses official IDs, deduplicates times and retains unscheduled AOs', async () => {
+test('directory pages all AOs/events, uses official IDs, deduplicates times and retains workout AOs without weekly defaults', async () => {
   const calls: URL[] = [];
   const api = createF3NationClient({
     apiKey: 'private-key',
@@ -39,8 +39,15 @@ test('directory pages all AOs/events, uses official IDs, deduplicates times and 
       }
       assert.equal(url.searchParams.get('regionIds[0]'), '10');
       return Response.json({
-        events: page === 0 ? [event(1)] : [event(2), event(3, 'wednesday', '06:15')],
-        totalCount: 3,
+        events:
+          page === 0
+            ? [event(1)]
+            : [
+                event(2),
+                event(3, 'wednesday', '06:15'),
+                { ...event(4), parents: [{ parentId: 21 }], dayOfWeek: null, startTime: null },
+              ],
+        totalCount: 4,
       });
     },
   });
@@ -113,4 +120,29 @@ test('catalog fails closed on foreign membership, invalid times and incomplete p
     });
     await assert.rejects(createF3Directory(api).region(10), /F3_API_(INVALID_RESPONSE|INCOMPLETE)/);
   }
+});
+
+test('setup includes only organizations with active public first-F workouts, not generic channel organizations', async () => {
+  const api = createF3NationClient({
+    fetch: async (input) => {
+      const url = new URL(String(input));
+      if (url.pathname.includes('/id/')) return Response.json({ org: org(10, 'region', null) });
+      if (url.pathname === '/v1/org')
+        return Response.json({ orgs: [20, 21, 22, 23, 24, 25].map((id) => org(id)), total: 6 });
+      return Response.json({
+        events: [
+          event(1),
+          { ...event(2), parents: [{ parentId: 21 }], eventTypes: [{ eventCategory: 'second_f' }] },
+          { ...event(3), parents: [{ parentId: 22 }], isPrivate: true },
+          { ...event(4), parents: [{ parentId: 23 }], isActive: false },
+          { ...event(5), parents: [{ parentId: 24 }], dayOfWeek: null, startTime: null },
+        ],
+        totalCount: 5,
+      });
+    },
+  });
+  assert.deepEqual(
+    (await createF3Directory(api).region(10)).aos.map((a) => a.id),
+    [20, 24],
+  );
 });
