@@ -65,6 +65,7 @@ test('wizard confirmation commits configuration and all seasons together; stale 
       expectedRevision: 1,
       expectedSeasons: saved.seasons.map(({ id, version }) => ({ id, version })),
     };
+    s.directory.set(updated.configuration); // Simulate the authoritative upstream rename.
     await s.contexts.withAdminCommit(s.context, (session) =>
       admin.save(s.context, updated, session),
     );
@@ -119,7 +120,9 @@ test('ongoing configuration preserves referenced AOs, protects scored policies, 
       aoId: crypto.randomUUID(),
       channelId: 'CSECOND',
       name: 'Second AO',
+      f3NationAoId: 22,
     };
+    s.directory.set({ ...s.config, aos: [nextAO] });
     await save({ ...proposal, configuration: { ...s.config, aos: [nextAO] } });
     const config = await s.configuration.rawConfiguration(s.context);
     assert.equal(config?.aos.find((a) => a.aoId === s.aoId)?.active, false);
@@ -135,7 +138,10 @@ test('ongoing configuration preserves referenced AOs, protects scored policies, 
     const season = await s.seasons.getSeason(s.context, 'test');
     assert.ok(season);
     await s.seasons.setSeasonLock(s.context, season.seasonId, true, season.version, 'lock', 'Test');
-    await assert.rejects(save({ ...proposal, expectedRevision: 2 }), /SEASON_CATALOG_CONFLICT/);
+    await assert.rejects(
+      save({ ...proposal, configuration: { ...s.config, aos: [nextAO] }, expectedRevision: 2 }),
+      /SEASON_CATALOG_CONFLICT/,
+    );
     const locked = await admin.load(s.context);
     await assert.rejects(
       save({
@@ -162,9 +168,7 @@ test('existing AO identity survives channel renaming, and historical destination
       return { ...r, channel: { ...r.channel, name: 'renamed-channel' } };
     };
     s.slack.conversations.members = async () => ({ ok: true, members: ['UOTHER'] });
-    await assert.doesNotReject(
-      admin.prepare(s.context, { ...s.config, regionName: 'New region name' }, s.slack),
-    );
+    await assert.doesNotReject(admin.prepare(s.context, s.config, s.slack));
     s.slack.conversations.members = async () => ({ ok: true, members: ['UADMIN'] });
     await s.entries.saveEntry(
       s.context,
@@ -179,7 +183,10 @@ test('existing AO identity survives channel renaming, and historical destination
     );
     const state = await admin.load(s.context);
     const proposal = {
-      configuration: { ...s.config, aos: [{ ...s.config.aos[0], channelId: 'CUNVALIDATED' }] },
+      configuration: {
+        ...s.config,
+        aos: s.config.aos.map((a, i) => (i ? a : { ...a, channelId: 'CUNVALIDATED' })),
+      },
       seasons: state.seasons,
       expectedRevision: 1,
       expectedSeasons: state.seasons.map(({ id, version }) => ({ id, version })),
@@ -211,6 +218,7 @@ test('durable wizard drafts bind tenant/actor/generation and final queue rolls b
         contexts: s.contexts,
         backend,
         suggested: s.configuration.getSuggestedSetup,
+        directory: s.directory,
         enqueue,
       });
     const wizard = make();
@@ -278,7 +286,7 @@ test('durable wizard drafts bind tenant/actor/generation and final queue rolls b
     );
     const saved = await wizard.commit(s.context, d._id, present(d.operationKey), s.slack);
     assert.equal(saved.status, 'saved');
-    assert.equal((await s.configuration.rawConfiguration(s.context))?.regionName, 'Updated region');
+    assert.equal((await s.configuration.rawConfiguration(s.context))?.regionName, 'Region');
     await wizard.commit(s.context, d._id, present(d.operationKey), s.slack);
     assert.equal(await s.db.collection('configurationRevisions').countDocuments({}), 2);
     await wizard.cancel(s.context, d._id, saved.version, 'VONE');
@@ -308,6 +316,7 @@ test('a first entry arriving after wizard review prevents scoring activation and
         contexts: s.contexts,
         backend,
         suggested: s.configuration.getSuggestedSetup,
+        directory: s.directory,
         enqueue: s.operations.enqueue,
       });
     let d = await wizard.open(s.context);
@@ -422,6 +431,7 @@ test('terminal save jobs recover through Home with a new generation and operatio
       contexts: s.contexts,
       backend: createAdminConfiguration(s.db, s.contexts, s.configuration, s.seasons),
       suggested: s.configuration.getSuggestedSetup,
+      directory: s.directory,
       enqueue: s.operations.enqueue,
     });
     let d = await wizard.attach(s.context, (await wizard.open(s.context))._id, 'VOLD');
@@ -476,6 +486,7 @@ test('initial setup keeps its proposal and names every channel needing an invite
       contexts: s.contexts,
       backend,
       suggested: s.configuration.getSuggestedSetup,
+      directory: s.directory,
       enqueue: s.operations.enqueue,
     });
     let d = await wizard.attach(s.context, (await wizard.open(s.context))._id, 'VSETUP');
@@ -485,14 +496,18 @@ test('initial setup keeps its proposal and names every channel needing an invite
       content: {
         ...d.content,
         regionName: s.config.regionName,
+        f3NationRegionId: s.config.f3NationRegionId,
         replies: false,
         aos: s.config.aos.map((a) => ({
           id: a.aoId,
           name: a.name,
+          f3NationAoId: a.f3NationAoId,
           channelId: a.channelId,
           active: true,
           persisted: false,
-          workouts: [{ id: crypto.randomUUID(), day: 'mon', time: '05:30' }],
+          workouts: Object.entries(a.schedule).flatMap(([day, times]) =>
+            (times ?? []).map((time) => ({ id: crypto.randomUUID(), day, time })),
+          ),
         })),
       },
     });

@@ -15,8 +15,9 @@ import {
 } from './configuration-channel-errors.ts';
 import { configurationChange, establishesMapping } from './configuration-rules.ts';
 import { assertWorkspaceContext, type WorkspaceContext } from './context.ts';
+import { createF3NationClient } from './f3-nation/client.ts';
 import { configurationStorage, validateLinkedSetup } from './f3-nation/configuration.ts';
-import { type F3Directory, f3Id } from './f3-nation/directory.ts';
+import { createF3Directory, type F3Directory, f3Id } from './f3-nation/directory.ts';
 import { requireMember } from './members.ts';
 import { proposedPolicySchema } from './scoring-policies.ts';
 
@@ -46,6 +47,11 @@ export const setupInputSchema = z.object({
 export type SetupInput = z.infer<typeof setupInputSchema>;
 
 const configurationSchema = setupInputSchema.extend({
+  f3NationRegionId: f3Id,
+  aos: z
+    .array(aoSchema.extend({ f3NationAoId: f3Id }))
+    .min(1)
+    .max(100),
   _id: slackId,
   teamId: slackId,
   regionId: z.string().uuid(),
@@ -68,7 +74,7 @@ export type ReadyConfiguration = z.infer<typeof configurationSchema>;
 const storedConfigurationSchema = configurationSchema.extend({
   regionName: z.string().optional(),
   aos: z
-    .array(aoSchema.partial({ name: true, schedule: true }))
+    .array(aoSchema.extend({ f3NationAoId: f3Id }).partial({ name: true, schedule: true }))
     .min(1)
     .max(100),
 });
@@ -102,6 +108,8 @@ function validTimezone(timezone: string): boolean {
 
 export function validateSetup(input: unknown): SetupInput {
   const value = setupInputSchema.parse(input);
+  if (!value.f3NationRegionId) throw new Error('F3_REGION_REQUIRED');
+  if (value.aos.some((a) => !a.f3NationAoId)) throw new Error('F3_AO_MAPPING_REQUIRED');
   if (value.trustedF3BotUserId === undefined) delete value.trustedF3BotUserId;
   if (!validTimezone(value.timezone)) throw new Error('REGION_TIMEZONE_INVALID');
   if (!value.aos.some((ao) => ao.active)) throw new Error('ACTIVE_AO_REQUIRED');
@@ -112,9 +120,6 @@ export function validateSetup(input: unknown): SetupInput {
     throw new Error('DUPLICATE_AO_OR_CHANNEL');
   }
   for (const ao of value.aos) {
-    const times = Object.values(ao.schedule).flatMap((slots) => slots ?? []);
-    if (ao.active && times.length === 0 && !value.f3NationRegionId)
-      throw new Error('AO_SCHEDULE_REQUIRED');
     for (const slots of Object.values(ao.schedule)) {
       if (slots && new Set(slots).size !== slots.length)
         throw new Error('DUPLICATE_AO_SCHEDULE_SLOT');
@@ -146,7 +151,7 @@ export function createConfigurationProvider(
   db: Db,
   admin: AdminBoundary,
   now = () => new Date(),
-  directory?: F3Directory,
+  directory: F3Directory = createF3Directory(createF3NationClient()),
 ) {
   const configs = db.collection<z.infer<typeof storedConfigurationSchema>>('regionConfigurations');
   const policies = db.collection<{
@@ -170,15 +175,14 @@ export function createConfigurationProvider(
       { session },
     );
     if (raw === null) return undefined;
+    if (!raw.f3NationRegionId) return undefined;
     const stored = storedConfigurationSchema.parse(raw);
-    if (!stored.f3NationRegionId) return configurationSchema.parse(stored);
     if (!directory) throw new Error('F3_API_UNAVAILABLE');
     const catalog = await directory.region(stored.f3NationRegionId);
     return configurationSchema.parse({
       ...stored,
       regionName: catalog.name,
       aos: stored.aos.map((a) => {
-        if (!a.f3NationAoId) return a;
         const official = catalog.aos.find((o) => o.id === a.f3NationAoId);
         return {
           ...a,
@@ -206,24 +210,17 @@ export function createConfigurationProvider(
     const missingSettings: string[] = [];
     if (!config) {
       missingSettings.push(
-        'Region name and timezone',
-        'At least one AO and its workout-day/start-time defaults',
+        'F3 Nation region and timezone',
+        'F3 Nation workout AOs and Slack channel mappings',
         'Scoring bands',
         'Automatic Backblast replies review',
       );
     } else {
       if (!config.regionName.trim() || !validTimezone(config.timezone))
-        missingSettings.push('Region name and timezone');
-      if (
-        !config.aos.some(
-          (ao) =>
-            ao.active &&
-            (!!config.f3NationRegionId ||
-              Object.values(ao.schedule).some((slots) => (slots?.length ?? 0) > 0)),
-        )
-      )
-        missingSettings.push('At least one AO and its workout-day/start-time defaults');
-      if (config.f3NationRegionId && directory) {
+        missingSettings.push('F3 Nation region and timezone');
+      if (!config.aos.some((ao) => ao.active))
+        missingSettings.push('F3 Nation workout AOs and Slack channel mappings');
+      {
         const catalog = await directory.region(config.f3NationRegionId);
         if (catalog.aos.some((a) => !config.aos.some((m) => m.active && m.f3NationAoId === a.id)))
           missingSettings.push('Slack channel mappings for all F3 Nation AOs');
@@ -399,15 +396,7 @@ export function createConfigurationProvider(
       return {
         regionName: '',
         timezone: 'America/Chicago',
-        aos: [
-          {
-            aoId: randomUUID(),
-            name: '',
-            channelId: 'C00000000',
-            active: true,
-            schedule: { mon: ['05:30'], wed: ['05:30'], fri: ['05:30'] },
-          },
-        ],
+        aos: [],
         scoringBands: [
           { minF: -40, maxF: 0, points: 5 },
           { minF: 1, maxF: 10, points: 4 },

@@ -224,7 +224,7 @@ test('directory wizard suggestions are actor/view/version bound and selection lo
       },
     });
     const opened = await service.open(c);
-    assert.equal(opened.f3DirectoryEnabled, true);
+    assert.equal(opened.content.f3NationRegionId, undefined);
     const d = await service.attach(c, opened._id, 'VONE');
     assert.equal((await service.regionSuggestions(c, d._id, d.version, 'VONE', 'Off'))[0].id, 10);
     await assert.rejects(

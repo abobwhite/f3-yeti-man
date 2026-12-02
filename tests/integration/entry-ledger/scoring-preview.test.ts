@@ -11,6 +11,8 @@ import {
 } from '../../../src/modules/workspace-foundation/configuration.ts';
 import { createWorkspaceContextProvider } from '../../../src/modules/workspace-foundation/context.ts';
 import { provisionScoringProposalIndexes } from '../../../src/modules/workspace-foundation/scoring-policies.ts';
+import { fixtureDirectory } from '../../fixtures/f3-directory.ts';
+import { manualFixture } from '../../fixtures/manual-entry.ts';
 import { openIntegrationDatabase } from '../database-harness.ts';
 
 async function setup() {
@@ -34,7 +36,19 @@ async function setup() {
     actorUserId: 'UADMIN',
     appId: 'AAPP',
   });
-  const configuration = createConfigurationProvider(db, contexts);
+  const directory = fixtureDirectory({
+    ...manualFixture().config,
+    regionName: 'One',
+    aos: [
+      {
+        ...manualFixture().config.aos[0],
+        name: 'One',
+        channelId: 'CONE',
+        schedule: { mon: ['05:30'] },
+      },
+    ],
+  });
+  const configuration = createConfigurationProvider(db, contexts, () => new Date(), directory);
   const seasons = createSeasonProvider(db, contexts);
   const season = await seasons.configureSeason(
     context,
@@ -57,6 +71,7 @@ async function setup() {
     teamId: 'TONE',
     regionId: context.regionId,
     regionName: 'One',
+    f3NationRegionId: 10,
     timezone: 'UTC',
     revision: 1,
     scoringPolicyId: policyId,
@@ -65,7 +80,16 @@ async function setup() {
     confirmedAt: new Date(),
     fence: 0,
     automaticBackblastRepliesEnabled: false,
-    aos: [{ aoId, name: 'One', channelId: 'CONE', schedule: { mon: ['05:30'] }, active: true }],
+    aos: [
+      {
+        aoId,
+        f3NationAoId: 20,
+        name: 'One',
+        channelId: 'CONE',
+        schedule: { mon: ['05:30'] },
+        active: true,
+      },
+    ],
   });
   const entry = (status: 'active' | 'archived', user: string) => {
     const id = randomUUID();

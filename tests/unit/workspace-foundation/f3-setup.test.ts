@@ -5,7 +5,6 @@ import {
   type ReadyConfiguration,
   validateSetup,
 } from '../../../src/modules/workspace-foundation/configuration.ts';
-import { configurationChange } from '../../../src/modules/workspace-foundation/configuration-rules.ts';
 import { linkWizardRegion } from '../../../src/modules/workspace-foundation/configuration-wizard/f3-region.ts';
 import {
   applyWizardAction,
@@ -97,10 +96,6 @@ test('linked setup requires all AO channels but accepts officially unscheduled A
   assert.equal('regionName' in stored, false);
   assert.equal('name' in stored.aos[0], false);
   assert.equal('schedule' in stored.aos[0], false);
-  assert.deepEqual(
-    configurationStorage({ ...input, f3NationRegionId: undefined } as ReadyConfiguration).aos,
-    input.aos,
-  );
 });
 
 test('linked views provide region search and readonly schedules, while input tampering cannot edit directory facts', () => {
@@ -135,65 +130,6 @@ test('linked views provide region search and readonly schedules, while input tam
   assert.match(JSON.stringify(wizardView({ ...draft, ...linked })), /No recurring workout/);
 });
 
-test('explicit legacy identity linking preserves historical AO/channel; reloading a region preserves linked IDs', () => {
-  const legacy = {
-    id: crypto.randomUUID(),
-    name: 'Legacy AO',
-    channelId: 'CLEGACY',
-    active: true,
-    persisted: true,
-    workouts: [{ id: crypto.randomUUID(), day: 'mon', time: '05:30' }],
-  };
-  const before = empty();
-  before.content.aos.push(legacy);
-  let linked = linkWizardRegion(before, catalog);
-  linked = applyWizardAction(
-    applyWizardAction(linked, 'next'),
-    'edit_ao',
-    linked.content.aos[0].id,
-  );
-  const view = wizardView({
-    ...linked,
-    _id: crypto.randomUUID(),
-    teamId: 'TONE',
-    regionId: crypto.randomUUID(),
-    actorUserId: 'UADMIN',
-    version: 1,
-    status: 'editing',
-    expiresAt: new Date(),
-  });
-  assert.match(JSON.stringify(view), /Keep existing AO identity/);
-  linked = mergeWizardValues(linked, {
-    ao_legacy: { value: { selected_option: { value: legacy.id } } },
-    ao_channel: { value: { selected_channel: 'CFORGED' } },
-  });
-  const mapping = linked.content.aos.find((a) => a.f3NationAoId === 20);
-  assert.equal(mapping?.id, legacy.id);
-  assert.equal(mapping?.channelId, legacy.channelId);
-  assert.equal(linkWizardRegion(linked, catalog).content.aos[0].id, legacy.id);
-  assert.throws(
-    () =>
-      mergeWizardValues(linked, {
-        ao_legacy: { value: { selected_option: { value: legacy.id } } },
-      }),
-    /F3_AO_IDENTITY_CONFLICT/,
-  );
-  const current = { ...wizardProposal(linked).configuration, revision: 1 } as ReadyConfiguration;
-  assert.throws(
-    () => configurationChange(current, { ...current, f3NationRegionId: 99 }, false),
-    /F3_REGION_HISTORY_READ_ONLY/,
-  );
-  assert.throws(
-    () =>
-      configurationChange(
-        current,
-        { ...current, aos: current.aos.map((a) => ({ ...a, f3NationAoId: 98 })) },
-        true,
-      ),
-    /F3_AO_IDENTITY_CONFLICT/,
-  );
-});
-
 test('refreshing a region drops excluded draft-only organizations while retaining saved history', () => {
   const draft = linkWizardRegion(empty(), catalog);
   draft.content.aos.push({
@@ -224,4 +160,57 @@ test('refreshing a region drops excluded draft-only organizations while retainin
     false,
   );
   assert.equal(refreshed.content.aos.find((a) => a.f3NationAoId === 98)?.active, false);
+});
+
+test('linked AO workouts display aligned full weekdays in Monday-first order without changing source order', () => {
+  const linked = linkWizardRegion(empty(), catalog);
+  const ao = linked.content.aos[0];
+  ao.workouts = [
+    { id: crypto.randomUUID(), day: 'sun', time: '06:00' },
+    { id: crypto.randomUUID(), day: 'thu', time: '05:00' },
+    { id: crypto.randomUUID(), day: 'mon', time: '06:00' },
+    { id: crypto.randomUUID(), day: 'mon', time: '05:00' },
+    { id: crypto.randomUUID(), day: 'sat', time: '06:00' },
+  ];
+  linked.route = { step: 'ao-editor', id: ao.id, page: 0 };
+  const before = structuredClone(ao.workouts);
+  const view = wizardView({
+    ...linked,
+    _id: crypto.randomUUID(),
+    teamId: 'TONE',
+    regionId: crypto.randomUUID(),
+    actorUserId: 'UADMIN',
+    version: 1,
+    status: 'editing',
+    expiresAt: new Date(),
+  });
+  const schedule = view.blocks.find(
+    (block) =>
+      'text' in block &&
+      typeof block.text === 'object' &&
+      block.text?.text.startsWith('*Workouts*'),
+  );
+  assert.ok(schedule && 'text' in schedule && typeof schedule.text === 'object');
+  assert.equal(
+    schedule.text?.text,
+    '*Workouts*\n```Monday     05:00\nMonday     06:00\nThursday   05:00\nSaturday   06:00\nSunday     06:00```',
+  );
+  assert.deepEqual(ao.workouts, before);
+  assert.ok(
+    view.blocks.findIndex((b) => 'block_id' in b && b.block_id === 'ao_channel') <
+      view.blocks.indexOf(schedule),
+  );
+});
+
+test('setup rejects missing official region/AO references even when manual directory facts are supplied', () => {
+  const input = wizardProposal(linkWizardRegion(empty(), catalog)).configuration;
+  assert.throws(
+    () => validateSetup({ ...input, f3NationRegionId: undefined }),
+    /F3_REGION_REQUIRED/,
+  );
+  assert.throws(
+    () =>
+      validateSetup({ ...input, aos: input.aos.map((a) => ({ ...a, f3NationAoId: undefined })) }),
+    /F3_AO_MAPPING_REQUIRED/,
+  );
 });

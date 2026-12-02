@@ -12,9 +12,9 @@ Required valid and admin-confirmed settings:
 
 | Setting | Readiness requirement |
 |---|---|
-| Region | Selected F3 Nation region ID (name queried from API) and an explicit valid IANA timezone; existing legacy manual regions remain readable |
+| Region | Selected F3 Nation region ID (name queried from API) and an explicit valid IANA timezone; manual region names are unsupported |
 | Administration | At least one designated local Yeti Man admin |
-| AOs | Verified public channel mapping for every active AO in the linked region, with stable local and F3 AO IDs; schedules queried from API, with explicit entry times for unscheduled AOs. Legacy manual setup retains its schedule validation |
+| AOs | Verified public channel mapping for every active AO in the linked region, with stable local and F3 AO IDs; schedules queried from API, with explicit entry times for unscheduled AOs. No manual AO or schedule capture is supported |
 | Competition dates | At least one admin-confirmed season with explicit valid inclusive start/end dates in region timezone; no overlapping seasons in the region |
 | Scoring | A valid, admin-confirmed versioned table of integer Fahrenheit bands and integer points, initially the supplied defaults |
 | Automatic replies | Explicitly reviewed boolean `automaticBackblastRepliesEnabled`, seeded **true**; a verified trusted F3 Nation Slack source identity is additionally required when true |

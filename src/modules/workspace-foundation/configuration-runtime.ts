@@ -21,7 +21,7 @@ export function registerConfigurationRuntime(options: {
   backend: AdminBackend;
   tenantSlack: ReturnType<typeof createTenantSlackClients>;
   operations: ReturnType<typeof createOperationRepository>;
-  directory?: F3Directory;
+  directory: F3Directory;
   adminPanels?: (context: WorkspaceContext) => Promise<Block[]>;
 }) {
   const { app, contexts, configuration, tenantSlack } = options;

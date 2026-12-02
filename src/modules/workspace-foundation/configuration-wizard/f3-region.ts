@@ -25,11 +25,11 @@ export function linkWizardRegion(before: Wizard, catalog: F3Catalog): Wizard {
       ),
     };
   });
-  // Unlinked legacy AOs keep their identities. The admin must explicitly map them when migrating.
+  // Referenced upstream AOs retain their identities after upstream removal.
   const retained = prior
     .filter((a) => a.persisted && !aos.some((n) => n.id === a.id))
     .map((a) => ({ ...a, active: false }));
-  if (aos.length + retained.length > 100) throw new Error('F3_AO_MIGRATION_REQUIRED');
+  if (aos.length + retained.length > 100) throw new Error('F3_CATALOG_LIMIT');
   return {
     ...before,
     content: {

@@ -16,7 +16,7 @@ test('local signed HTTP flow confirms setup, private Save/Modify/Cancel and real
     assert.equal(await db.collection('entryDrafts').countDocuments({}), 0);
     await eventually(() => s.responses.length > 0);
     assert.equal(s.responses[0].response_type, 'ephemeral');
-    assert.match(String(s.responses[0].text), /Region name and timezone/);
+    assert.match(String(s.responses[0].text), /F3 Nation region and timezone/);
     assert.equal(s.views.size, 0);
 
     const opened = await s.payload('block_actions', 'UADMIN', {

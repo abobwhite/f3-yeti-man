@@ -10,7 +10,11 @@ import {
   requireLocalDevSeed,
 } from '../../../src/dev/configuration-seed.ts';
 
-const profile = () => ({ teamId: 'TTEST', aos: [{ name: 'Sandbox AO', channelId: 'CAO' }] });
+const profile = () => ({
+  teamId: 'TTEST',
+  f3NationRegionId: 10,
+  aos: [{ f3NationAoId: 20, channelId: 'CAO' }],
+});
 test('dev seed is opt-in and argument parsing preserves memory/Docker modes', () => {
   assert.deepEqual(devOptions(['memory']), { mode: 'memory' });
   assert.deepEqual(devOptions(['docker', '--seed']), {
@@ -52,53 +56,35 @@ test('minimal profiles produce usable defaults around region-local today, while 
   assert.equal(result.seasons[0].startDate, '2026-10-02');
   assert.equal(result.seasons[0].endDate, '2027-03-31');
   assert.equal(result.seasons[0].locked, false);
-  assert.deepEqual(result.configuration.aos[0].schedule, { mon: ['05:15'], wed: ['05:30'] });
+  assert.deepEqual(result.configuration.aos[0].schedule, {});
+  assert.equal(result.configuration.regionName, '');
+  assert.equal(result.configuration.aos[0].name, '');
   const custom = buildDevSeed({
     ...profile(),
-    regionName: 'Custom',
     timezone: 'UTC',
     scoringBands: [{ minF: -40, maxF: 120, points: 8 }],
     seasons: [
       { selector: 'winter', label: 'Winter', startDate: '2026-01-01', endDate: '2026-12-31' },
     ],
   });
-  assert.equal(custom.configuration.regionName, 'Custom');
+  assert.equal(custom.configuration.f3NationRegionId, 10);
   assert.equal(custom.configuration.scoringBands[0].points, 8);
   assert.equal(custom.seasons[0].selector, 'winter');
 });
-test('default example binds General/Random AOs with two and three varied weekly workouts; omitted schedules match', () => {
+test('seed captures only official references and channel mappings; manual directory fields are rejected', () => {
   const example = JSON.parse(
     readFileSync(new URL('../../../config/dev-seed.example.json', import.meta.url), 'utf8'),
   );
   example.teamId = 'TTEST';
-  example.aos[0].channelId = 'CGENERAL';
-  example.aos[1].channelId = 'CRANDOM';
-  const { configuration } = buildDevSeed(example);
-  assert.deepEqual(
-    configuration.aos.map((ao) => ao.name),
-    ['General AO', 'Random AO'],
-  );
-  assert.deepEqual(
-    configuration.aos.map((ao) => Object.values(ao.schedule).flat().length),
-    [2, 3],
-  );
-  const days = new Set(configuration.aos.flatMap((ao) => Object.keys(ao.schedule)));
-  assert.ok(days.size >= 3);
-  const starts = new Set(configuration.aos.flatMap((ao) => Object.values(ao.schedule).flat()));
-  assert.deepEqual(starts, new Set(['05:15', '05:30', '06:30']));
-  const omitted = buildDevSeed({
-    ...example,
-    aos: example.aos.map(({ schedule: _schedule, ...ao }: { schedule: unknown }) => ao),
-  });
-  assert.deepEqual(
-    omitted.configuration.aos.map((ao) => ao.schedule),
-    configuration.aos.map((ao) => ao.schedule),
-  );
-  const custom = buildDevSeed({
-    ...example,
-    aos: [{ ...example.aos[0], schedule: { sat: ['06:17'] } }],
-  });
-  assert.deepEqual(custom.configuration.aos[0].schedule, { sat: ['06:17'] });
+  example.aos[0].channelId = 'CAO';
+  assert.equal(buildDevSeed(example).configuration.f3NationRegionId, 12345);
+  for (const input of [
+    { ...profile(), regionName: 'Manual' },
+    { ...profile(), aos: [{ ...profile().aos[0], name: 'Manual' }] },
+    { ...profile(), aos: [{ ...profile().aos[0], schedule: { mon: ['05:30'] } }] },
+    { ...profile(), f3NationRegionId: undefined },
+  ])
+    assert.throws(() => buildDevSeed(input));
 });
 test('invalid seed profiles fail before installation or configuration writes', () => {
   for (const input of [

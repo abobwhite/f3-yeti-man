@@ -21,7 +21,7 @@ export function createWizardService(options: {
   suggested: () => SetupInput;
   enqueue: ReturnType<typeof createOperationRepository>['enqueue'];
   now?: () => Date;
-  directory?: F3Directory;
+  directory: F3Directory;
 }) {
   const { drafts, contexts, backend } = options,
     now = options.now ?? (() => new Date());
@@ -82,16 +82,7 @@ export function createWizardService(options: {
       const snapshot = await backend.load(c);
       return drafts.create(
         c,
-        {
-          ...initialWizard(snapshot, options.suggested(), now()),
-          ...(options.directory
-            ? {
-                f3DirectoryAvailable: true,
-                f3DirectoryEnabled:
-                  !snapshot.configuration || !!snapshot.configuration.f3NationRegionId,
-              }
-            : {}),
-        },
+        initialWizard(snapshot, options.suggested(), now()),
         new Date(now().getTime() + 60 * 60_000),
       );
     },
@@ -106,12 +97,7 @@ export function createWizardService(options: {
       const d = await get(c, id);
       editing(d, version);
       let merged = mergeWizardValues(d, values);
-      if (
-        options.directory &&
-        d.f3DirectoryEnabled &&
-        d.route.step === 'region' &&
-        action === 'next'
-      ) {
+      if (d.route.step === 'region' && action === 'next') {
         if (!merged.content.f3NationRegionId) throw new Error('F3_REGION_REQUIRED');
         if (
           d.content.f3NationRegionId &&
@@ -155,6 +141,7 @@ export function createWizardService(options: {
         if (d.status === 'queued' && d.version === version + 1) return d;
         editing(d, version);
         if (d.route.step !== 'review') throw new Error('REVIEW_REQUIRED');
+        if (!d.content.f3NationRegionId) throw new Error('F3_REGION_REQUIRED');
         validateSetup(wizardProposal(d).configuration);
         const operationKey = `configuration:${id}:${version}`;
         const next = await drafts.replace(

@@ -4,6 +4,7 @@ import type { ChannelClient } from '../../../src/modules/workspace-foundation/ch
 import { createConfigurationProvider } from '../../../src/modules/workspace-foundation/configuration.ts';
 import { wizardError } from '../../../src/modules/workspace-foundation/configuration-wizard/errors.ts';
 import { configurationRuntimeFixture } from '../../fixtures/configuration-runtime.ts';
+import { fixtureDirectory } from '../../fixtures/f3-directory.ts';
 import { manualFixture } from '../../fixtures/manual-entry.ts';
 
 async function fixture() {
@@ -32,8 +33,14 @@ async function fixture() {
       members: async () => ({ ok: true, members: ['UADMIN'] }),
     },
   };
-  const configuration = createConfigurationProvider(f.db as never, f.contexts);
-  return { ...f, input, missing, client, configuration };
+  const directory = fixtureDirectory(input);
+  const configuration = createConfigurationProvider(
+    f.db as never,
+    f.contexts,
+    () => new Date(),
+    directory,
+  );
+  return { ...f, input, missing, client, configuration, directory };
 }
 test('admin-selected public channels need no AO naming prefix', async () => {
   const f = await fixture();
@@ -114,7 +121,13 @@ test('Slack not_in_channel responses retain the selected IDs without leaking tra
 
 test('other invalid channels do not hide verified invitation targets later in the list', async () => {
   const f = await fixture();
-  f.input.aos.splice(1, 0, { ...f.input.aos[0], aoId: crypto.randomUUID(), channelId: 'CINVALID' });
+  f.input.aos.splice(1, 0, {
+    ...f.input.aos[0],
+    aoId: crypto.randomUUID(),
+    f3NationAoId: 22,
+    channelId: 'CINVALID',
+  });
+  f.directory.set(f.input);
   f.missing.add('CAO');
   f.missing.add('COTHER');
   const original = f.client.conversations.info;

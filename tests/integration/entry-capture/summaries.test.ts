@@ -16,6 +16,8 @@ import {
   provisionConfigurationIndexes,
 } from '../../../src/modules/workspace-foundation/configuration.ts';
 import { createWorkspaceContextProvider } from '../../../src/modules/workspace-foundation/context.ts';
+import { fixtureDirectory } from '../../fixtures/f3-directory.ts';
+import { manualFixture } from '../../fixtures/manual-entry.ts';
 import { openIntegrationDatabase } from '../database-harness.ts';
 
 async function setup() {
@@ -67,10 +69,20 @@ async function setup() {
     actorUserId: 'UADMIN',
     appId: 'AAPP',
   });
-  const config = createConfigurationProvider(db, contexts);
+  const upstream = {
+    ...manualFixture().config,
+    regionName: 'Test',
+    aos: [{ ...manualFixture().config.aos[0], name: 'Test AO', channelId: 'CAO' }],
+  };
+  const config = createConfigurationProvider(
+    db,
+    contexts,
+    () => new Date(),
+    fixtureDirectory(upstream),
+  );
   const seasons = createSeasonProvider(db, contexts);
   config.registerSetupCheck(seasons.rawSeasonReadiness);
-  const suggested = config.getSuggestedSetup();
+  const suggested = { ...config.getSuggestedSetup(), f3NationRegionId: 10, aos: upstream.aos };
   await config.confirmInitialSetup(
     context,
     {

@@ -35,9 +35,8 @@ export function wizardError(error: unknown): string | undefined {
       'The F3 Nation catalog changed. Go back to Region and continue to refresh AOs and schedules, then review again.',
     F3_REGION_HISTORY_READ_ONLY:
       'This installation is already linked to a region. Relinking requires a separately reviewed migration.',
-    F3_AO_IDENTITY_CONFLICT:
-      'Keep the saved AO identity and channel. Linking history requires the explicit existing-AO selection.',
-    F3_AO_MIGRATION_REQUIRED: 'This region needs an operator-reviewed AO migration before linking.',
+    F3_AO_IDENTITY_CONFLICT: 'Keep the saved F3 Nation AO identity and channel.',
+    F3_CATALOG_LIMIT: 'The upstream AO catalog exceeds the supported setup size.',
     F3_DIRECTORY_READ_ONLY: 'Manage AO names and workout schedules in F3 Nation.',
     SCORING_UPDATE_IN_PROGRESS:
       'A scoring update is in progress. Configuration changes must wait until publication. Your draft was kept.',
@@ -72,8 +71,8 @@ export function wizardError(error: unknown): string | undefined {
     TRUSTED_F3_BOT_REQUIRED: 'Choose the F3 Nation app user or turn automatic replies Off.',
     TRUSTED_F3_BOT_INVALID:
       'Choose an active F3 Nation app/bot user from this workspace, not a human account.',
-    ACTIVE_AO_REQUIRED: 'Add at least one active AO.',
-    AO_SCHEDULE_REQUIRED: 'Add at least one workout to each active AO.',
+    ACTIVE_AO_REQUIRED: 'Configure at least one active workout AO in F3 Nation.',
+    F3_NO_WORKOUT_AOS: 'This region has no active public first-F workout AOs in F3 Nation.',
     DUPLICATE_AO_OR_CHANNEL:
       'Each AO must use a different channel. Restore an existing inactive AO to reuse its channel.',
     DUPLICATE_AO_SCHEDULE_SLOT: 'Remove duplicate workout days and start times.',

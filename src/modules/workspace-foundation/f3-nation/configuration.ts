@@ -30,12 +30,10 @@ export function validateLinkedSetup(value: SetupInput, catalog: F3Catalog): Setu
 }
 /** Current configuration stores links; audit snapshots retain the facts actually reviewed. */
 export function configurationStorage(value: ReadyConfiguration) {
-  if (!value.f3NationRegionId) return value;
   const { regionName: _name, ...rest } = value;
   return {
     ...rest,
     aos: value.aos.map((a) => {
-      if (!a.f3NationAoId) return a;
       const { name: _aoName, schedule: _schedule, ...mapping } = a;
       return mapping;
     }),

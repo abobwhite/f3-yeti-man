@@ -140,22 +140,44 @@ export async function httpSmoke(options: { seedProfile?: unknown } = {}) {
     };
     if (url.pathname === '/v1/org/id/10') return Response.json({ org });
     if (url.pathname === '/v1/org') {
-      const rows =
-        url.searchParams.get('orgTypes[0]') === 'region'
-          ? [org]
-          : [
+      const multi =
+        options.seedProfile &&
+        typeof options.seedProfile === 'object' &&
+        'aos' in options.seedProfile &&
+        Array.isArray(options.seedProfile.aos) &&
+        options.seedProfile.aos.length === 2;
+      const aos = [
+        {
+          id: 20,
+          parentId: 10,
+          name: 'Smoke AO',
+          orgType: 'ao',
+          isActive: true,
+          meta: { slack_channel_id: 'CAO' },
+        },
+        ...(multi
+          ? [
               {
-                id: 20,
+                id: 21,
                 parentId: 10,
-                name: 'Smoke AO',
+                name: 'Other AO',
                 orgType: 'ao',
                 isActive: true,
-                meta: { slack_channel_id: 'CAO' },
+                meta: { slack_channel_id: 'CRANDOM' },
               },
-            ];
+            ]
+          : []),
+      ];
+      const rows = url.searchParams.get('orgTypes[0]') === 'region' ? [org] : aos;
       return Response.json({ orgs: rows, total: rows.length });
     }
     if (url.pathname === '/v1/event') {
+      const multi =
+        options.seedProfile &&
+        typeof options.seedProfile === 'object' &&
+        'aos' in options.seedProfile &&
+        Array.isArray(options.seedProfile.aos) &&
+        options.seedProfile.aos.length === 2;
       const events = [
         'monday',
         'tuesday',
@@ -174,6 +196,23 @@ export async function httpSmoke(options: { seedProfile?: unknown } = {}) {
         regions: [{ regionId: 10 }],
         eventTypes: [{ eventCategory: 'first_f' }],
       }));
+      if (multi) {
+        const slots = [
+          [20, 'monday', '0515'],
+          [20, 'wednesday', '0530'],
+          [21, 'tuesday', '0530'],
+          [21, 'thursday', '0630'],
+          [21, 'friday', '0515'],
+        ] as const;
+        const workouts = slots.map(([ao, dayOfWeek, startTime], i) => ({
+          ...events[0],
+          id: 100 + i,
+          parents: [{ parentId: ao }],
+          dayOfWeek,
+          startTime,
+        }));
+        return Response.json({ events: workouts, totalCount: workouts.length });
+      }
       return Response.json({ events, totalCount: events.length });
     }
     throw new Error('Unexpected synthetic F3 request');

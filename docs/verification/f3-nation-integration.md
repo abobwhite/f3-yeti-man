@@ -1,5 +1,7 @@
 # F3 Nation integration evidence
 
+Current user clarification: there are no deployed legacy configurations. F3 Nation exclusively owns the region/AO/workout directory. Manual directory fields, add/remove controls, legacy linking modes and identity-migration selectors are removed; seed profiles now accept official IDs/channel mappings and resolve directory facts from the API. Earlier compatibility descriptions below record previous verification, not current supported behavior. The user confirmed the corrected AO names and workouts natively; the latest Workouts row layout awaits native retest.
+
 Task: [#101](https://github.com/abobwhite/f3-yeti-man/issues/101). Requirements: [F3API-01–07](../spec/f3-nation-integration.md). Base: `0912845` (reviewed PR #89).
 
 ## Contract and live read probes — December 2, 2026
@@ -33,3 +35,14 @@ The user confirmed native Slack steps 1–3 (opening configuration, linking acti
 Regression tests cover specialty/no-event, second-F, private and inactive-only organizations; retain first-F AOs without weekly defaults; and remove excluded draft-only rows on refresh while retaining saved historical identities as inactive. The membership regression failed before the fix. To retest an already open native draft, return to Region and click Next to reload the AO list (directory cache lifetime is 60 seconds). Native steps 4 onward remain pending.
 
 Correction validation: `caffeinate -i npm run check` exit 0, 192 unit / 113 integration tests, 99.31% lines / 92.07% branches (305 tests during coverage). Log: `/tmp/yeti-f3-ao-filter-check.log`; checked source snapshot is recorded in `PROGRESS.md`.
+
+
+## API-only setup and workout layout
+
+AO details now render a bold Workouts heading and aligned rows using full weekday names, Monday–Sunday order and ascending times within a day. Source arrays are not reordered. The empty-state guidance remains. The complete synthetic AO modal passed Slack's public `blocks.validate` without authentication or posting. Formatting follows Slack's [mrkdwn code-block support](https://docs.slack.dev/messaging/formatting-message-text/#code-blocks); native table blocks are documented for message publication, so the modal uses aligned preformatted text.
+
+Removed manual setup paths and legacy flags/identity controls. The normal setup flow always searches F3 regions. Setup validation rejects missing official region/AO IDs and checks canonical facts against the directory provider. Persisted configurations require official references and store mappings rather than editable directory facts. Local seed profiles reject manual `regionName`, AO `name` and `schedule`; their application resolves names, activity and times from F3 Nation before the normal atomic configuration/season save. Existing OAuth, tenant/admin, channel access, optimistic version, duplicate, lock and immutable-history assertions remain covered. Removed tests exercised deleted manual directory controls; replacement tests assert the controls/forged actions are rejected and API-provided facts cannot be edited.
+
+The broader domain tests now use explicit synthetic F3 directory ports. Child crash-recovery fixtures recreate their synthetic upstream snapshot from test audits. No production directory fallback or manually invented local workout schedule remains. Full-gate results and the checked source fingerprint are recorded in PROGRESS.md.
+
+Final API-only/display gate: isolated random-port Docker replica set, `caffeinate -i npm run check` exit 0; 190 unit / 113 integration tests, 99.28% lines / 92.00% branches (303 tests during coverage). Log `/tmp/yeti-api-only-check.log`. No deadlines, thresholds or invariant assertions were relaxed. Only documentation followed the checked executable snapshot in PROGRESS.md.

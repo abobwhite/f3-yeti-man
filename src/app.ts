@@ -418,6 +418,7 @@ const adminConfiguration = createAdminConfiguration(
 );
 if (devSeed) {
   developmentSeeder = createDevConfigurationSeed({
+    directory: f3Directory,
     seed: devSeed,
     installerFor: (teamId) => readActiveInstaller(database.db, appId, teamId),
     appId,
