@@ -6,6 +6,8 @@ export interface RuntimeConfig {
   tokenEncryptionKeysJson: string;
   port: number;
   slackApiUrl: string | undefined;
+  f3NationBaseUrl: string | undefined;
+  f3NationAppKey: string | undefined;
 }
 
 export function readRuntimeConfig(
@@ -35,5 +37,7 @@ export function readRuntimeConfig(
     tokenEncryptionKeysJson,
     port,
     slackApiUrl: environment.SLACK_API_URL,
+    f3NationBaseUrl: environment.F3_NATION_BASE_URL,
+    f3NationAppKey: environment.F3_NATION_APP_KEY,
   };
 }

@@ -108,8 +108,17 @@ async function applyDevelopmentSeed() {
   }
 }
 
-const { signingSecret, clientId, clientSecret, appId, tokenEncryptionKeysJson, port, slackApiUrl } =
-  readRuntimeConfig(process.env);
+const {
+  signingSecret,
+  clientId,
+  clientSecret,
+  appId,
+  tokenEncryptionKeysJson,
+  port,
+  slackApiUrl,
+  f3NationBaseUrl,
+  f3NationAppKey,
+} = readRuntimeConfig(process.env);
 const uri = process.env.MONGODB_URI;
 requireProductionDatabase(process.env);
 if (!uri) throw new Error('MONGODB_URI is required for persistent Slack OAuth installations.');
@@ -167,7 +176,7 @@ const workspaceContexts = createWorkspaceContextProvider(database.db, database.c
 });
 const seasons = createSeasonProvider(database.db, workspaceContexts);
 const f3Directory = createF3Directory(
-  createF3NationClient({ apiKey: process.env.F3_NATION_APP_KEY }),
+  createF3NationClient({ baseUrl: f3NationBaseUrl, apiKey: f3NationAppKey }),
 );
 const configuration = createConfigurationProvider(
   database.db,

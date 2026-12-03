@@ -8,6 +8,8 @@ On December 2, 2026 the existing local development endpoint responded to its hea
 
 Use the normal configuration flow with official F3 Nation region/AO IDs and verified public channel mappings. Verify the chosen origin is unconfigured before treating it as a non-AO channel. Keep all writes within the designated sandbox, use a past date within an open test season, and preserve existing records. See the [manual-entry harness](manual-entry.md) for isolation, actor and evidence requirements.
 
+December 3 update: the user designated `f3slackapptesters.slack.com` as the staging test workspace. Local development now selects the staging F3 API through `F3_NATION_BASE_URL`, paired with its server-side `F3_NATION_APP_KEY`. OAuth installation, official staging-region selection and verified channel mappings still precede live acceptance; no completed staging UI checks are claimed here.
+
 ## Required live scenarios
 
 1. From a configured AO channel, save a synthetic entry with known temperature and PAX. Verify the compact bold heading, AO/date/HH:mm, Temperature and linked bold PAX in that order. Audit metadata starts hidden. Confirm the actual entry has committed before recording Save as passed.
