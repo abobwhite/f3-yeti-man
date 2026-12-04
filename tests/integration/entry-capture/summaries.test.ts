@@ -132,7 +132,7 @@ async function setup() {
   const receipt = await entries.saveEntry(context, input, 0, 1, 'save');
   const views = createMessageViews(db);
   const outbox = createSummaryOutbox(db);
-  const sent: { mode: string; channel: string; text: string }[] = [];
+  const sent: { mode: string; channel: string; text: string; blocks: string }[] = [];
   let fail = false;
   let clock = new Date('2026-02-01T00:00:00Z');
   const delivery = createSummaryDelivery({
@@ -150,12 +150,22 @@ async function setup() {
     async slack() {
       return {
         async post(channel, message) {
-          sent.push({ mode: 'post', channel, text: message.text });
+          sent.push({
+            mode: 'post',
+            channel,
+            text: message.text,
+            blocks: JSON.stringify(message.blocks),
+          });
           if (fail) throw new Error('timeout');
           return { channelId: channel, messageTs: '123.456' };
         },
         async update(ref, message) {
-          sent.push({ mode: 'update', channel: ref.channelId, text: message.text });
+          sent.push({
+            mode: 'update',
+            channel: ref.channelId,
+            text: message.text,
+            blocks: JSON.stringify(message.blocks),
+          });
           if (fail) throw { retryAfter: 1 };
         },
       };
@@ -374,6 +384,7 @@ test('runtime uses tenant installation credentials and validates the selected pu
     });
     let posted = 0;
     const app = {
+      action() {},
       logger: { error() {} },
       client: {
         users: {
@@ -432,6 +443,286 @@ test('runtime uses tenant installation credentials and validates the selected pu
       (await runtime.delivery.confirmation(s.context, s.receipt.entryId)).text,
       /View entry/,
     );
+  } finally {
+    await s.harness.close();
+  }
+});
+
+test('revisioned details requests serialize with summary jobs, retain presentation and never mutate credit', async () => {
+  const s = await setup();
+  try {
+    const index = (await s.db.collection('entryMessageViews').listIndexes().toArray()).find(
+      (item) => item.name === 'pending_entry_details',
+    );
+    assert.deepEqual(index?.key, { detailsAvailableAt: 1 });
+    assert.deepEqual(index?.partialFilterExpression, { detailsRequested: { $exists: true } });
+    await s.delivery.deliver(s.context, 'save');
+    const reference = { channelId: 'CAO', messageTs: '123.456' };
+    const request = () =>
+      s.delivery.requestDetails(s.context, s.receipt.entryId, reference, 0, true);
+    const results = await Promise.all([request(), request()]);
+    assert.deepEqual(results.sort(), [false, true]);
+    assert.equal((await s.views.nextDetails(new Date('2027-01-01')))?.detailsRequested, true);
+    await Promise.all([
+      s.delivery.refreshDetails(s.context, s.receipt.entryId),
+      s.delivery.refreshDetails(s.context, s.receipt.entryId),
+    ]);
+    let view = await s.views.get(s.context, s.receipt.entryId);
+    assert.equal(view?.detailsExpanded, true);
+    assert.equal(view?.detailsRequested, undefined);
+    assert.match(s.sent.at(-1)?.blocks ?? '', /Created by/);
+    assert.equal(await request(), false);
+    await assert.rejects(
+      s.delivery
+        .requestDetails(
+          s.context,
+          s.receipt.entryId,
+          { ...reference, messageTs: '999.999' },
+          1,
+          false,
+        )
+        .then((accepted) => {
+          if (!accepted) throw new Error('Wrong message');
+        }),
+    );
+    const changed = await s.entries.saveEntry(
+      s.context,
+      { ...s.input, entryId: s.receipt.entryId, temperatureF: 0 },
+      1,
+      1,
+      'change',
+    );
+    assert.equal(
+      await s.delivery.requestDetails(s.context, changed.entryId, reference, 1, true),
+      true,
+    );
+    await Promise.all([
+      s.delivery.deliver(s.context, 'change'),
+      s.delivery.refreshDetails(s.context, changed.entryId),
+    ]);
+    await s.delivery.refreshDetails(s.context, changed.entryId);
+    await s.delivery.deliver(s.context, 'change');
+    assert.equal((await s.views.get(s.context, changed.entryId))?.detailsExpanded, true);
+    assert.match(s.sent.at(-1)?.text ?? '', /5 points/);
+    await s.seasons.setSeasonLock(s.context, s.season.seasonId, true, 1, 'lock-details', 'Final');
+    assert.equal(
+      await s.delivery.requestDetails(s.context, changed.entryId, reference, 2, false),
+      true,
+    );
+    s.setFail(true);
+    await s.delivery.refreshDetails(s.context, changed.entryId);
+    assert.equal((await s.views.get(s.context, changed.entryId))?.detailsRequested, false);
+    s.setFail(false);
+    await s.delivery.refreshDetails(s.context, changed.entryId);
+    view = await s.views.get(s.context, changed.entryId);
+    assert.equal(view?.detailsExpanded, false);
+    assert.equal(view?.detailsRequested, undefined);
+    assert.match(s.sent.at(-1)?.text ?? '', /Season locked/);
+    assert.doesNotMatch(s.sent.at(-1)?.blocks ?? '', /Created by|yeti_entry_modify/);
+    assert.equal(s.sent.filter((message) => message.mode === 'post').length, 1);
+    assert.equal(await s.db.collection('entries').countDocuments({}), 1);
+    assert.equal(await s.db.collection('entryRevisions').countDocuments({}), 2);
+    assert.equal(await s.db.collection('operationReceipts').countDocuments({}), 2);
+  } finally {
+    await s.harness.close();
+  }
+});
+
+for (const relocation of [false, true]) {
+  test(`late confirmed details updates quarantine takeover and retry latest state${relocation ? ' after relocation' : ''}`, async () => {
+    const s = await setup();
+    try {
+      await s.delivery.deliver(s.context, 'save');
+      const reference = { channelId: 'CAO', messageTs: '123.456' };
+      let clock = new Date('2026-02-01');
+      let destination = 'CAO';
+      let announceStarted: () => void = () => {};
+      let completeRemote: () => void = () => {};
+      const started = new Promise<void>((resolve) => {
+        announceStarted = resolve;
+      });
+      const held = new Promise<void>((resolve) => {
+        completeRemote = resolve;
+      });
+      let first = true;
+      let sends = 0;
+      const physical = new Map<string, string>();
+      const authorized: string[] = [];
+      const delivery = createSummaryDelivery({
+        views: s.views,
+        outbox: s.outbox,
+        now: () => clock,
+        async loadState(context, entryId) {
+          return { ...(await s.entries.getSummaryState(context, entryId)), channelId: destination };
+        },
+        async authorizeDestination(_context, channel, purpose) {
+          authorized.push(`${channel}:${purpose}`);
+        },
+        async reserveSlot() {
+          return 0;
+        },
+        async deferSlot() {},
+        async slack() {
+          return {
+            async post(channelId, message) {
+              sends++;
+              physical.set(channelId, message.text);
+              return { channelId, messageTs: '456.789' };
+            },
+            async update(ref, message) {
+              sends++;
+              if (first) {
+                first = false;
+                announceStarted();
+                await held;
+              }
+              physical.set(ref.channelId, message.text);
+            },
+          };
+        },
+      });
+      await delivery.requestDetails(s.context, s.receipt.entryId, reference, 0, true);
+      const late = delivery.refreshDetails(s.context, s.receipt.entryId);
+      await started;
+      const other = await s.contexts.resolveWorkspaceContext({
+        teamId: 'TONE',
+        actorUserId: 'UOTHER',
+        appId: 'AAPP',
+      });
+      assert.equal(
+        await delivery.requestDetails(other, s.receipt.entryId, reference, 1, false),
+        true,
+      );
+      clock = new Date(clock.getTime() + 31_000);
+      await s.entries.saveEntry(
+        s.context,
+        { ...s.input, entryId: s.receipt.entryId, temperatureF: 0 },
+        1,
+        1,
+        'latest',
+      );
+      if (relocation) destination = 'CNEW';
+      // An expired remote send is quarantined, never reclaimed for a competing remote write.
+      await delivery.refreshDetails(s.context, s.receipt.entryId);
+      for (let attempt = 0; attempt < 7; attempt++) {
+        await delivery.deliver(s.context, 'latest');
+        clock = new Date(clock.getTime() + 1100);
+      }
+      const blocked = await s.db.collection('messageOutbox').findOne({ operationKey: 'latest' });
+      assert.equal(blocked?.status, 'pending');
+      assert.equal(blocked?.attempts, 0);
+      assert.equal(sends, 1);
+      assert.equal((await s.views.get(s.context, s.receipt.entryId))?.status, 'uncertain');
+      completeRemote();
+      await late;
+      const pending = await s.views.get(s.context, s.receipt.entryId);
+      assert.equal(pending?.status, 'idle');
+      assert.equal(pending?.detailsRequested, false);
+      assert.equal(pending?.detailsActorUserId, 'UOTHER');
+      await delivery.deliver(s.context, 'latest');
+      await delivery.refreshDetails(s.context, s.receipt.entryId);
+      assert.match(physical.get(destination) ?? '', /5 points/);
+      assert.equal((await s.views.get(s.context, s.receipt.entryId))?.detailsExpanded, false);
+      if (relocation) {
+        assert.match(physical.get('CAO') ?? '', /Entry moved.*CNEW/);
+        assert.ok(authorized.includes('CAO:previous'));
+      }
+      assert.equal(await s.db.collection('entries').countDocuments({}), 1);
+      assert.equal(await s.db.collection('entryRevisions').countDocuments({}), 2);
+    } finally {
+      await s.harness.close();
+    }
+  });
+}
+
+test('unknown details update failures remain quarantined with pending intent instead of allowing stale takeover', async () => {
+  const s = await setup();
+  try {
+    await s.delivery.deliver(s.context, 'save');
+    await s.delivery.requestDetails(
+      s.context,
+      s.receipt.entryId,
+      { channelId: 'CAO', messageTs: '123.456' },
+      0,
+      true,
+    );
+    const delivery = createSummaryDelivery({
+      views: s.views,
+      outbox: s.outbox,
+      loadState: s.entries.getSummaryState,
+      async authorizeDestination() {},
+      async reserveSlot() {
+        return 0;
+      },
+      async deferSlot() {},
+      async slack() {
+        return {
+          async post() {
+            throw new Error('unexpected post');
+          },
+          async update() {
+            throw new Error('remote outcome unknown');
+          },
+        };
+      },
+    });
+    await delivery.refreshDetails(s.context, s.receipt.entryId);
+    const view = await s.views.get(s.context, s.receipt.entryId);
+    assert.equal(view?.status, 'uncertain');
+    assert.equal(view?.detailsRequested, true);
+    assert.equal(await s.views.claim(s.context, s.receipt.entryId, new Date('2027-01-01')), null);
+    assert.equal(await s.db.collection('entryRevisions').countDocuments({}), 1);
+  } finally {
+    await s.harness.close();
+  }
+});
+
+test('quarantine between checkpoint and finish retains pending details and unattempted outbox deferral is replay-safe', async () => {
+  const s = await setup();
+  try {
+    await s.delivery.deliver(s.context, 'save');
+    await s.delivery.requestDetails(
+      s.context,
+      s.receipt.entryId,
+      { channelId: 'CAO', messageTs: '123.456' },
+      0,
+      true,
+    );
+    const now = new Date('2026-02-01');
+    const view = await s.views.claim(s.context, s.receipt.entryId, now);
+    assert.ok(view?.canonical);
+    await s.views.markSending(s.context, view, now);
+    await s.views.checkpoint(s.context, view, view.canonical, [], 1);
+    assert.equal(
+      await s.views.claim(s.context, s.receipt.entryId, new Date(now.getTime() + 31_000)),
+      null,
+    );
+    await assert.rejects(s.views.finishDetails(s.context, view, true), /LEASE_LOST/);
+    assert.equal((await s.views.get(s.context, s.receipt.entryId))?.detailsRequested, true);
+    await s.entries.saveEntry(
+      s.context,
+      { ...s.input, entryId: s.receipt.entryId, temperatureF: 0 },
+      1,
+      1,
+      'unsent',
+    );
+    const job = await s.outbox.claim(s.context, 'unsent', now);
+    assert.ok(job);
+    await s.outbox.deferUnattempted(s.context, job, now, 1000);
+    await s.outbox.deferUnattempted(s.context, job, now, 1000);
+    const deferred = await s.db.collection('messageOutbox').findOne({ operationKey: 'unsent' });
+    assert.equal(deferred?.attempts, 0);
+    assert.equal(deferred?.status, 'pending');
+    const newer = await s.outbox.claim(s.context, 'unsent', new Date(now.getTime() + 31_000));
+    assert.ok(newer);
+    assert.notEqual(newer.leaseId, job.leaseId);
+    await s.outbox.deferUnattempted(s.context, job, now, 1000);
+    const protectedLease = await s.db
+      .collection('messageOutbox')
+      .findOne({ operationKey: 'unsent' });
+    assert.equal(protectedLease?.leaseId, newer.leaseId);
+    assert.equal(protectedLease?.attempts, 1);
+    assert.equal(protectedLease?.status, 'leased');
   } finally {
     await s.harness.close();
   }

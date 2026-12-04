@@ -13,7 +13,7 @@ Status: proposed specification, based on the completed user interview. The user 
 | D05 | Any workspace PAX may submit or modify; retain original/latest attribution |
 | D06 | Editable prefilled date/time/temperature/attendance; AO fixed in AO channels and required/configured-select elsewhere |
 | D07 | Year-round historical entry/correction until admin lock; designated admins can lock and unlock |
-| D08 | Only Slack workspace owners/admins may install; all workspace owners/admins inherit Yeti Man administration and may designate other local members independently of Slack roles |
+| D08 | Slack app policy authorizes member/app-manager installation and removal; all workspace owners/admins inherit Yeti Man administration and may designate other local members independently of Slack roles |
 | D09 | Manual competition entry reused when its referenced workout's Backblast arrives; matching reference AO/date/time preserves saved values |
 | D10 | Multiple Qs supported; matching Preblast can supply time, AO schedule is fallback; posting order is unreliable |
 | D11 | PAX rank by points then days, ties share rank; AO rank by total attendee points |

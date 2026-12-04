@@ -21,14 +21,24 @@ const viewSchema = z.object({
   version: z.number().int().nonnegative().default(0),
   generationId: z.string().optional(),
   fixedChannelId: z.string().optional(),
+  detailsExpanded: z.boolean().optional(),
+  detailsRevision: z.number().int().nonnegative().optional(),
+  detailsRequested: z.boolean().optional(),
+  detailsActorUserId: z.string().optional(),
+  detailsAvailableAt: z.date().optional(),
 });
 export type MessageView = z.infer<typeof viewSchema>;
 export type MessageReference = z.infer<typeof ref>;
 
 export async function provisionMessageViewIndexes(db: Db) {
-  await db
-    .collection('entryMessageViews')
-    .createIndexes([{ key: { teamId: 1, regionId: 1, entryId: 1 }, unique: true }]);
+  await db.collection('entryMessageViews').createIndexes([
+    { key: { teamId: 1, regionId: 1, entryId: 1 }, unique: true },
+    {
+      key: { detailsAvailableAt: 1 },
+      name: 'pending_entry_details',
+      partialFilterExpression: { detailsRequested: { $exists: true } },
+    },
+  ]);
 }
 
 export function createMessageViews(db: Db) {
@@ -44,6 +54,70 @@ export function createMessageViews(db: Db) {
     };
   };
   return {
+    async requestDetails(
+      context: WorkspaceContext,
+      entryId: string,
+      reference: MessageReference,
+      revision: number,
+      expanded: boolean,
+    ) {
+      const result = await views.updateOne(
+        {
+          ...scope(context, entryId),
+          'canonical.channelId': ref.parse(reference).channelId,
+          'canonical.messageTs': reference.messageTs,
+          status: { $ne: 'uncertain' },
+          ...(revision === 0
+            ? { $or: [{ detailsRevision: 0 }, { detailsRevision: { $exists: false } }] }
+            : { detailsRevision: revision }),
+        },
+        {
+          $set: { detailsRequested: expanded, detailsActorUserId: context.actorUserId },
+          $inc: { detailsRevision: 1 },
+          $unset: { detailsAvailableAt: '' },
+        },
+      );
+      return result.modifiedCount === 1;
+    },
+    async deferDetails(context: WorkspaceContext, view: MessageView, until: Date) {
+      await views.updateOne(
+        { ...scope(context, view.entryId), leaseId: view.leaseId },
+        { $set: { detailsAvailableAt: until } },
+      );
+    },
+    async nextDetails(now: Date) {
+      const raw = await views.findOneAndUpdate(
+        {
+          detailsRequested: { $exists: true },
+          status: { $ne: 'uncertain' },
+          $or: [{ detailsAvailableAt: { $exists: false } }, { detailsAvailableAt: { $lte: now } }],
+        },
+        { $set: { detailsAvailableAt: new Date(now.getTime() + 30_000) } },
+        { returnDocument: 'after' },
+      );
+      return raw ? viewSchema.parse(raw) : null;
+    },
+    async finishDetails(context: WorkspaceContext, view: MessageView, expanded: boolean) {
+      const result = await views.updateOne(
+        {
+          ...scope(context, view.entryId),
+          leaseId: view.leaseId,
+          status: 'sending',
+        },
+        { $set: { detailsExpanded: expanded } },
+      );
+      if (result.matchedCount !== 1) throw new Error('MESSAGE_VIEW_LEASE_LOST');
+      // A newer click during the remote update retains its own pending request.
+      await views.updateOne(
+        {
+          ...scope(context, view.entryId),
+          leaseId: view.leaseId,
+          detailsRevision: view.detailsRevision,
+          status: 'sending',
+        },
+        { $unset: { detailsRequested: '', detailsActorUserId: '', detailsAvailableAt: '' } },
+      );
+    },
     async get(context: WorkspaceContext, entryId: string) {
       const raw = await views.findOne(scope(context, entryId));
       return raw ? viewSchema.parse(raw) : null;
@@ -64,7 +138,10 @@ export function createMessageViews(db: Db) {
         { $set: { status: 'uncertain' } },
       );
       const raw = await views.findOneAndUpdate(
-        { ...tenant, $or: [{ status: 'idle' }, { status: 'leased', leaseUntil: { $lte: now } }] },
+        {
+          ...tenant,
+          $or: [{ status: 'idle' }, { status: 'leased', leaseUntil: { $lte: now } }],
+        },
         {
           $set: {
             status: 'leased',
@@ -98,7 +175,11 @@ export function createMessageViews(db: Db) {
       generationId?: string,
     ) {
       const result = await views.updateOne(
-        { ...scope(context, view.entryId), leaseId: view.leaseId, status: 'sending' },
+        {
+          ...scope(context, view.entryId),
+          leaseId: view.leaseId,
+          status: 'sending',
+        },
         {
           $set: {
             canonical: ref.parse(canonical),

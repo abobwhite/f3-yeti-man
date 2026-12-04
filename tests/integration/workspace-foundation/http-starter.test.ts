@@ -33,7 +33,8 @@ function close(server: Server): Promise<void> {
 test('HTTP starter serves liveness and rejects an unsigned Slack request', async () => {
   const harness = await openIntegrationDatabase();
   let oauthExchanges = 0;
-  let installerAdmin = true;
+  const installerAdmin = false;
+  let installerDeleted = false;
   const slackApi = createServer((request, response) => {
     response.setHeader('content-type', 'application/json');
     if (request.url?.endsWith('/oauth.v2.access')) {
@@ -58,7 +59,12 @@ test('HTTP starter serves liveness and rejects an unsigned Slack request', async
       response.end(
         JSON.stringify({
           ok: true,
-          user: { id: 'UINSTALL1', team_id: 'TOAUTH', deleted: false, is_admin: installerAdmin },
+          user: {
+            id: 'UINSTALL1',
+            team_id: 'TOAUTH',
+            deleted: installerDeleted,
+            is_admin: installerAdmin,
+          },
         }),
       );
       return;
@@ -137,7 +143,7 @@ test('HTTP starter serves liveness and rejects an unsigned Slack request', async
     const retained = await harness.connection.db
       .collection('installations')
       .findOne({ teamId: 'TOAUTH' });
-    installerAdmin = false;
+    installerDeleted = true;
     const secondInstall = await fetch(`${baseUrl}/slack/install`);
     const secondPage = await secondInstall.text();
     const secondState = /state=([0-9a-f]{64})/.exec(secondPage)?.[1];
@@ -149,12 +155,12 @@ test('HTTP starter serves liveness and rejects an unsigned Slack request', async
       { headers: { cookie: secondCookie } },
     );
     assert.equal(rejected.status, 403);
-    assert.match(await rejected.text(), /workspace owner or admin must install/);
+    assert.match(await rejected.text(), /installer could not be verified/);
     assert.deepEqual(
       await harness.connection.db.collection('installations').findOne({ teamId: 'TOAUTH' }),
       retained,
     );
-    installerAdmin = true;
+    installerDeleted = false;
     const unsigned = await fetch(`${baseUrl}/slack/events`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },

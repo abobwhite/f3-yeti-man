@@ -108,8 +108,17 @@ async function applyDevelopmentSeed() {
   }
 }
 
-const { signingSecret, clientId, clientSecret, appId, tokenEncryptionKeysJson, port, slackApiUrl } =
-  readRuntimeConfig(process.env);
+const {
+  signingSecret,
+  clientId,
+  clientSecret,
+  appId,
+  tokenEncryptionKeysJson,
+  port,
+  slackApiUrl,
+  f3NationBaseUrl,
+  f3NationAppKey,
+} = readRuntimeConfig(process.env);
 const uri = process.env.MONGODB_URI;
 requireProductionDatabase(process.env);
 if (!uri) throw new Error('MONGODB_URI is required for persistent Slack OAuth installations.');
@@ -167,7 +176,7 @@ const workspaceContexts = createWorkspaceContextProvider(database.db, database.c
 });
 const seasons = createSeasonProvider(database.db, workspaceContexts);
 const f3Directory = createF3Directory(
-  createF3NationClient({ apiKey: process.env.F3_NATION_APP_KEY }),
+  createF3NationClient({ baseUrl: f3NationBaseUrl, apiKey: f3NationAppKey }),
 );
 const configuration = createConfigurationProvider(
   database.db,
@@ -204,11 +213,11 @@ const receiver = new ExpressReceiver({
     clientOptions: { slackApiUrl },
     callbackOptions: {
       failure(error, options, request, response) {
-        if (error.message !== 'SLACK_WORKSPACE_ADMIN_REQUIRED')
+        if (error.message !== 'SLACK_INSTALLER_UNVERIFIED')
           return defaultCallbackFailure(error, options, request, response);
         response.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' });
         response.end(
-          'A Slack workspace owner or admin must install Yeti Man. Ask one to complete installation. A designated Yeti Man app admin without a Slack admin role cannot install it.',
+          'The Slack installer could not be verified as an active local workspace member. Start a fresh installation with an eligible member account. Workspace app approval and removal permissions are managed in Slack.',
         );
       },
     },

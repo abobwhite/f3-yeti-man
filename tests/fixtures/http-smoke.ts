@@ -128,7 +128,14 @@ export async function httpSmoke(options: { seedProfile?: unknown } = {}) {
   const f3Requests: URL[] = [];
   globalThis.fetch = async (input, init) => {
     const url = new URL(input instanceof Request ? input.url : String(input));
-    if (url.origin !== 'https://api.f3nation.com') return originalFetch(input, init);
+    if (url.origin !== 'https://f3-fixture.invalid') {
+      if (url.protocol !== 'http:' || !['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname))
+        throw new Error('UNEXPECTED_HTTP_SMOKE_ORIGIN');
+      return originalFetch(input, init);
+    }
+    const authorization = new Headers(init?.headers).get('Authorization');
+    if (authorization && authorization !== 'Bearer synthetic-http-fixture-key')
+      throw new Error('UNEXPECTED_HTTP_SMOKE_CREDENTIAL');
     f3Requests.push(url);
     const org = {
       id: 10,
@@ -254,6 +261,8 @@ export async function httpSmoke(options: { seedProfile?: unknown } = {}) {
         keys: { v1: Buffer.alloc(32, 7).toString('base64') },
       }),
       SLACK_API_URL: `http://127.0.0.1:${slackPort}/api/`,
+      F3_NATION_BASE_URL: 'https://f3-fixture.invalid',
+      F3_NATION_APP_KEY: 'synthetic-http-fixture-key',
       PORT: String(appPort),
       DEV_DB_MODE: harness.mode,
       MONGODB_URI: harness.uri,

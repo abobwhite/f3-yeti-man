@@ -287,12 +287,16 @@ export function summaries(messages, config, botId) {
       (message) =>
         message.app_id === config.appId &&
         message.bot_id === botId &&
-        message.text?.startsWith('Yeti Man entry'),
+        /^\*?Yeti Man [Ee]ntry/.test(message.text ?? ''),
     )
     .flatMap((message) => {
-      const text = summaryBody(message);
+      const text = message.text?.startsWith('*Yeti Man Entry*')
+        ? message.text
+        : summaryBody(message);
       const reference =
-        /· (\d{4}-\d{2}-\d{2}|\d{2}-\d{2}-\d{4}) · (\d{2}:\d{2}) ([A-Za-z0-9_+/-]+)/.exec(text);
+        /· (\d{4}-\d{2}-\d{2}|\d{2}-\d{2}-\d{4}) · (\d{2}:\d{2})(?: ([A-Za-z0-9_+/-]+))?/.exec(
+          text,
+        );
       requireSmoke(reference, 'SUMMARY_SHAPE');
       const date = /^\d{2}-/.test(reference[1])
         ? reference[1].replace(/^(\d{2})-(\d{2})-(\d{4})$/, '$3-$1-$2')
@@ -304,23 +308,24 @@ export function summaries(messages, config, botId) {
         /Actual starting temperature: (-?\d+)°F · (\d+) points per PAX/.exec(text);
       const id = /Entry ID\*?: ([0-9a-f-]{36})/.exec(text)?.[1];
       const createdBy =
-        /Created by\*: <@([A-Z0-9]+)>/.exec(text)?.[1] ??
+        /Created by\*: \*?<@([A-Z0-9]+)>/.exec(text)?.[1] ??
         /Submitted by <@([A-Z0-9]+)>/.exec(text)?.[1];
-      const updatedBy = /Last modified by(?:\*:)? <@([A-Z0-9]+)>/.exec(text)?.[1];
+      const updatedBy = /Last modified by(?:\*:)? \*?<@([A-Z0-9]+)>/.exec(text)?.[1];
       const attendance =
-        /PAX\*: ((?:<@[A-Z0-9]+>(?:, )?)+)/.exec(text)?.[1] ??
+        /PAX\*: ((?:\*?<@[A-Z0-9]+>\*?(?:, )?)+)/.exec(text)?.[1] ??
         /Attendance: ((?:<@[A-Z0-9]+>(?:, )?)+)/.exec(text)?.[1];
       requireSmoke(
         score && z.uuid().safeParse(id).success && createdBy && updatedBy && attendance,
         'SUMMARY_SHAPE',
       );
-      requireSmoke(reference[3] === config.timezone, 'SUMMARY_TIMEZONE');
+      const timezone = reference[3] ?? /Timezone\*: ([A-Za-z0-9_+/-]+)/.exec(text)?.[1];
+      requireSmoke(timezone === config.timezone, 'SUMMARY_TIMEZONE');
       return [
         {
           entryId: id,
           date,
           time: reference[2],
-          timezone: reference[3],
+          timezone,
           temperature: Number(score[1]),
           points: Number(score[2]),
           createdBy,

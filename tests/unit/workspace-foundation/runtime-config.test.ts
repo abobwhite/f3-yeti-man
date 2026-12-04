@@ -19,12 +19,29 @@ test('runtime config supplies the local HTTP port and keeps secrets out of error
     tokenEncryptionKeysJson: credentials.TOKEN_ENCRYPTION_KEYS_JSON,
     port: 3000,
     slackApiUrl: undefined,
+    f3NationBaseUrl: undefined,
+    f3NationAppKey: undefined,
   });
   assert.equal(readRuntimeConfig({ ...credentials, PORT: '4321' }).port, 4321);
   assert.equal(
     readRuntimeConfig({ ...credentials, SLACK_API_URL: 'http://127.0.0.1/api/' }).slackApiUrl,
     'http://127.0.0.1/api/',
   );
+});
+
+test('F3 URL and key are read directly from the injected environment', () => {
+  for (const F3_NATION_BASE_URL of [
+    'https://staging.api.f3nation.com',
+    'https://api.f3nation.com',
+  ]) {
+    const configured = readRuntimeConfig({
+      ...credentials,
+      F3_NATION_BASE_URL,
+      F3_NATION_APP_KEY: 'synthetic-environment-key',
+    });
+    assert.equal(configured.f3NationBaseUrl, F3_NATION_BASE_URL);
+    assert.equal(configured.f3NationAppKey, 'synthetic-environment-key');
+  }
 });
 
 test('runtime config rejects missing credentials and invalid ports', () => {

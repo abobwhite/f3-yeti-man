@@ -21,6 +21,54 @@ const event = (id: number, dayOfWeek = 'monday', startTime = '0530') => ({
   regions: [{ regionId: 10 }],
   eventTypes: [{ eventCategory: 'first_f' }],
 });
+
+test('configured API origin confines authenticated requests and keeps public reads key-free', async () => {
+  for (const baseUrl of ['https://staging.api.f3nation.com/', 'https://f3-fixture.invalid']) {
+    const calls: string[] = [];
+    const api = createF3NationClient({
+      baseUrl,
+      apiKey: 'synthetic-environment-key',
+      fetch: async (input, init) => {
+        const url = new URL(String(input));
+        assert.equal(url.origin, new URL(baseUrl).origin);
+        calls.push(url.pathname);
+        assert.equal(init?.redirect, 'error');
+        assert.equal(
+          new Headers(init?.headers).get('Authorization'),
+          calls.length === 1 ? null : 'Bearer synthetic-environment-key',
+        );
+        return Response.json({});
+      },
+    });
+    await api.get('/v1/org');
+    await api.get('/v1/event', {}, true);
+    for (const path of ['https://api.f3nation.com/v1/org', '//foreign.invalid/v1/org', '/other'])
+      await assert.rejects(api.get(path, {}, true), /F3_API_INVALID_REQUEST/);
+    assert.deepEqual(calls, ['/v1/org', '/v1/event']);
+  }
+});
+
+test('invalid configured origins fail without exposing credentials or configuration values', () => {
+  for (const baseUrl of [
+    'not-a-url',
+    'http://staging.api.f3nation.com',
+    'https://secret@staging.api.f3nation.com',
+    'https://staging.api.f3nation.com/v1',
+    'https://staging.api.f3nation.com?key=secret',
+    'https://staging.api.f3nation.com#secret',
+  ])
+    assert.throws(() => createF3NationClient({ baseUrl }), /^Error: F3_API_INVALID_BASE_URL$/);
+});
+
+test('the transport fallback is the staging API', async () => {
+  const api = createF3NationClient({
+    fetch: async (input) => {
+      assert.equal(new URL(String(input)).origin, 'https://staging.api.f3nation.com');
+      return Response.json({});
+    },
+  });
+  await api.get('/v1/org');
+});
 test('directory pages all AOs/events, uses official IDs, deduplicates times and retains workout AOs without weekly defaults', async () => {
   const calls: URL[] = [];
   const api = createF3NationClient({

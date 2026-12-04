@@ -12,6 +12,8 @@ F3API-03: Query regional AO organizations and first-F events, joining them by st
 
 F3API-04: Validate responses and cross-check returned region/AO IDs even when filtered endpoints are used. Bound requests, pagination, response sizes and cache lifetime; fail visibly on unavailable/incomplete data rather than returning a partial region. No raw upstream errors, credentials, roster/prose or contact information in logs. Public directory reads need only `Client: f3-yeti-man`; use server-side `F3_NATION_APP_KEY` as Bearer credentials only for reads requiring additional access. Never expose the key in Slack/UI.
 
+Deployment environments inject their trusted HTTPS API origin through `F3_NATION_BASE_URL`, paired with that environment's `F3_NATION_APP_KEY`. Both settings are read directly from the environment. Local `.env` configuration and the client's fallback select `https://staging.api.f3nation.com`; production deployments explicitly supply `https://api.f3nation.com` with their production key. Reject URL credentials, paths, query strings and fragments, enforce the selected origin on every request, and never follow redirects with credentials. The designated live staging Slack workspace is `f3slackapptesters.slack.com`; normal tenant authorization and verified region/AO/channel setup remain required.
+
 ## Backblast reads
 
 F3API-05: The inspected OpenAPI 6.14.0 documents no webhook/subscription contract. Retain verified signed Slack Backblast events as triggers; do not invent a webhook receiver or introduce national polling/history harvesting. Prefer an exact event-instance reference when available; otherwise query the linked region/AO and workout date, validate every result and require an unambiguous match. Never choose the first same-day result. An instance must have actual Backblast evidence; merely creating a planned instance is insufficient.
@@ -41,7 +43,7 @@ Contract inspected December 2, 2026: [API reference](https://api.f3nation.com/do
 - Directory: `GET /v1/org` (`orgTypes[0]`, `parentOrgIds[0]`, `searchTerm`, `pageIndex/pageSize`), `/v1/org/id/{id}`, `/v1/event` (`regionIds[0]`, `eventCategories[0]=first_f`).
 - Instances: `GET /v1/event-instance` (`regionOrgId`, `aoOrgId`, `startDate`, `startDateTo`), `/v1/event-instance/id/{id}?includeSlackChannelId=true`.
 - Actual roster: `GET /v1/attendance/event-instance/{id}?isPlanned=false`.
-- Runtime: fixed HTTPS origin, required Client header, authenticated GETs only where needed, no arbitrary linked URLs or redirects carrying credentials. Documented limit: 500 requests/60 seconds; honor rate limits without unbounded retry.
+- Runtime: configured HTTPS origin, required Client header, authenticated GETs only where needed, no arbitrary linked URLs or redirects carrying credentials. Documented limit: 500 requests/60 seconds; honor rate limits without unbounded retry.
 
 Acceptance: searchable region selection; every active AO mapped; absent/foreign/private/uninvited channels rejected; all pages read; schedule defaults come from API and change without re-entering local schedules; directory outages/added AOs fail visibly; stable local identities and historical/locked facts survive linking. Unit tests cover adapters, validation, normalization, ambiguity, errors and wizard rules. Real-MongoDB tests verify minimal linked persistence, audit/version guards and tenant isolation. Ingestion activation remains subject to T24–T30/C4's actual trusted-source fixture, durable delivery and capture acceptance; implementing read adapters does not complete those tasks.
 
