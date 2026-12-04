@@ -213,11 +213,11 @@ const receiver = new ExpressReceiver({
     clientOptions: { slackApiUrl },
     callbackOptions: {
       failure(error, options, request, response) {
-        if (error.message !== 'SLACK_WORKSPACE_ADMIN_REQUIRED')
+        if (error.message !== 'SLACK_INSTALLER_UNVERIFIED')
           return defaultCallbackFailure(error, options, request, response);
         response.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' });
         response.end(
-          'A Slack workspace owner or admin must install Yeti Man. Ask one to complete installation. A designated Yeti Man app admin without a Slack admin role cannot install it.',
+          'The Slack installer could not be verified as an active local workspace member. Start a fresh installation with an eligible member account. Workspace app approval and removal permissions are managed in Slack.',
         );
       },
     },

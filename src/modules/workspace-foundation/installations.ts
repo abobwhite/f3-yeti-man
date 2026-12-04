@@ -7,7 +7,7 @@ import {
 } from '@slack/oauth';
 import type { Db } from 'mongodb';
 import { z } from 'zod';
-import { isSlackWorkspaceAdmin, type SlackUserLookup } from './slack-roles.ts';
+import { isSlackWorkspaceInstaller, type SlackUserLookup } from './slack-roles.ts';
 import { encryptedTokenSchema, type TokenCipher } from './token-crypto.ts';
 
 export const BOT_SCOPES = [
@@ -119,8 +119,8 @@ export function createInstallationStore(
       }
       const value = parsed.data;
       const installer = await lookupUser(value.bot.token, value.user.id);
-      if (!isSlackWorkspaceAdmin(installer, value.team.id, value.user.id))
-        throw new Error('SLACK_WORKSPACE_ADMIN_REQUIRED');
+      if (!isSlackWorkspaceInstaller(installer, value.team.id, value.user.id))
+        throw new Error('SLACK_INSTALLER_UNVERIFIED');
       const now = new Date();
       await collection.updateOne(
         { _id: value.team.id },
