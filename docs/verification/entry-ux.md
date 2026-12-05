@@ -2,13 +2,31 @@
 
 Scope: [#91](https://github.com/abobwhite/f3-yeti-man/issues/91) and [#93](https://github.com/abobwhite/f3-yeti-man/issues/93). [#92's platform investigation](../entry-save-navigation-investigation.md) records the approved immediate-close direction for implementation after #91 review; this batch preserves the current success flow.
 
-## Live prerequisites and current evidence
+## December 5 live staging evidence
 
-On December 2, 2026 the existing local development endpoint responded to its health check and its local database contained an active sandbox installation, but no saved region configuration. The visible sandbox Home also reported incomplete setup. The user confirmed they cannot configure this sandbox now and are arranging a separate F3 workspace with real region/AO data. No configuration, credentials, tunnel, or competition records were changed to bypass this prerequisite. Live duplicate-and-correct and disclosure validation remain pending; automated signed HTTP fixtures are not live Slack evidence.
+The user confirmed normal OAuth installation and completed setup in the designated `f3slackapptesters.slack.com` test workspace. The configured official region/AO mappings and an open test season were checked through App Home and tenant-scoped, read-only local database queries. An unmapped origin was verified against the actual saved channel mappings. Executable revision: `229bedc`; starting checkout: `24e62bd` (later documentation only). The existing app, database, credentials and tunnel were preserved; competition settings, locks and upstream data were not changed.
 
-Use the normal configuration flow with official F3 Nation region/AO IDs and verified public channel mappings. Verify the chosen origin is unconfigured before treating it as a non-AO channel. Keep all writes within the designated sandbox, use a past date within an open test season, and preserve existing records. See the [manual-entry harness](manual-entry.md) for isolation, actor and evidence requirements.
+Authorized UI automation exercised Chrome Slack web in dark mode and the native macOS Slack app in light mode, using only normal slash commands, modal controls and summary actions. A single local human test actor received all synthetic credit; no other PAX were selected. Database snapshots were diagnostic reads only: no direct writes or forged Slack interactions. Identifiers, rosters and detailed snapshots remain in private temporary evidence, outside tracked files.
 
-December 3 update: the user designated `f3slackapptesters.slack.com` as the staging test workspace. Local development now selects the staging F3 API through `F3_NATION_BASE_URL`, paired with its server-side `F3_NATION_APP_KEY`. OAuth installation, official staging-region selection and verified channel mappings still precede live acceptance; no completed staging UI checks are claimed here.
+| Scenario | Observed result |
+|---|---|
+| Configured-AO manual Save | Passed: committed one synthetic entry/revision before success; compact title, AO/date/time, temperature/points and linked bold PAX rendered in order. Audit details started hidden. |
+| Web duplicate and correction | Passed with a recovered availability error: red actionable duplicate alert and existing-entry link; date/time/temperature/PAX/offset retained in editable fields. Original entry and audit were byte-for-byte unchanged. Correcting to an unused time committed exactly one new entry with retained values. A directory-unavailable setup error intervened; Review current settings and retry recovered the same draft. |
+| Web Modify conflict and Cancel | Passed: conflicting reference produced a red alert; proposed temperature/reference, saved attendance and offset remained. Cancel added no entry revision and retained committed values. |
+| Non-AO-origin Save | Destination passed: selected the configured AO explicitly; summary published only in that AO. **Latency failed:** Slack showed `/yeti` `operation_timeout` before the loading editor appeared. The eventual editor/save succeeded; this is not a clean latency pass. |
+| Desktop Modify conflict and correction | Passed: native light-mode red alert retained reference, temperature, saved attendance and offset. Correcting back to the entry's own reference committed one Modify revision and updated the existing summary. |
+| Desktop/web disclosure | Passed in both directions: collapsing in native Slack updated web, and expanding in web updated native Slack. Same canonical message; Modify remained available. Post-Modify expansion used current temperature/points and actual creator/modifier timestamps formatted `MM-DD-YYYY @ HH:mm:ss` in America/Chicago. |
+| Presentation-only invariants | Passed: toggles did not change entries, credit, revisions or canonical-summary count. Final readback: 3 synthetic entries, 4 audit revisions, 3 canonical summaries; 4 successful outbox jobs account for 3 creations plus 1 Modify update. Original entry unchanged; configuration and season dates/lock unchanged. |
+
+Additional observation: the first web Modify click displayed a Slack warning and opened no editor; retry succeeded. Together with the non-AO command timeout, interactive latency requires investigation before claiming clean live acceptance. The user may inspect the three retained synthetic entries; none were deleted to hide the test results.
+
+**Still pending:** native Slack mobile; a distinct second test actor/roster and foreign-actor recovery; locked/archived summary rendering in a suitable pre-existing test context. No season was locked/archived merely to manufacture visual evidence. Concurrency, scoring, lock and authorization automated fixtures remain separate evidence, not substitutes for these client checks. PR #103 remains draft; no issue closure or merge is authorized by this pass.
+
+Private local evidence: `/tmp/yeti-live-redacted-result.json` summarizes results without identifiers; `/tmp/yeti-live-*.json` snapshots hold detailed tenant-scoped comparisons and must not be committed. Temporary evidence is not a durable backup. This was a live verification/documentation batch, with no executable changes or repeat application gate; the last full gate remains the one recorded in PROGRESS.md.
+
+## Live prerequisites
+
+Use the normal configuration flow with official F3 Nation region/AO IDs and verified public channel mappings. Verify the chosen origin is unconfigured before treating it as a non-AO channel. Keep all writes within the designated test workspace, use a past date within an open test season, and preserve existing records. See the [manual-entry harness](manual-entry.md) for isolation, actor and evidence requirements.
 
 ## Required live scenarios
 
