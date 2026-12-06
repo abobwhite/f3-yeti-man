@@ -53,7 +53,7 @@ test('seeded two-AO HTTP capture retains a fenced Modify, resumes scoring throug
     const save = await s.payload('view_submission', 'UADMIN', {
       view: { ...initial, state: { values } },
     });
-    assert.match(await save.text(), /Save accepted/);
+    assert.deepEqual(await save.json(), { response_action: 'clear' });
     await eventually(() => s.messages.size === 1);
     const entry = await db.collection('entries').findOne({ teamId: 'TLOCAL' });
     assert.ok(entry);
@@ -67,7 +67,23 @@ test('seeded two-AO HTTP capture retains a fenced Modify, resumes scoring throug
     await eventually(() => latest('yeti_manual_submit')?.id !== initial.id);
     const edit = latest('yeti_manual_submit');
     assert.ok(edit);
-    const draftId = JSON.parse(String(edit.private_metadata)).id;
+    let draftId = JSON.parse(String(edit.private_metadata)).id;
+    let activeViewId = String(edit.id);
+    const currentEditor = () => s.views.get(activeViewId);
+    async function recoverFromReceipt() {
+      await eventually(() =>
+        [...s.privateMessages.values()].some((message) =>
+          message.text.includes(`/yeti resume ${draftId}`),
+        ),
+      );
+      const previousViewId = activeViewId;
+      await s.command('UOTHER', 'CRANDOM', `resume ${draftId}`);
+      await eventually(() => latest('yeti_manual_submit')?.id !== previousViewId);
+      const recovered = latest('yeti_manual_submit');
+      assert.ok(recovered);
+      activeViewId = String(recovered.id);
+      draftId = JSON.parse(String(recovered.private_metadata)).id;
+    }
     const proposed = { ...values, temperature: field('-10') };
 
     await s.payload('block_actions', 'UADMIN', {
@@ -114,7 +130,7 @@ test('seeded two-AO HTTP capture retains a fenced Modify, resumes scoring throug
     const blocked = await s.payload('view_submission', 'UOTHER', {
       view: { ...edit, state: { values: proposed } },
     });
-    assert.match(await blocked.text(), /Save accepted/);
+    assert.deepEqual(await blocked.json(), { response_action: 'clear' });
     await eventually(
       async () =>
         (await db.collection('entryDrafts').findOne({ _id: draftId }))?.errorCode ===
@@ -125,6 +141,19 @@ test('seeded two-AO HTTP capture retains a fenced Modify, resumes scoring throug
     assert.equal(retained?.status, 'editing');
     assert.equal((await db.collection('entries').findOne({ entryId: entry.entryId }))?.version, 1);
     assert.match(summary.text, /2 points/);
+    await recoverFromReceipt();
+    const recoveredVersion = JSON.parse(String(currentEditor()?.private_metadata)).version;
+    await s.payload('block_actions', 'UOTHER', {
+      view: { ...currentEditor(), state: { values: proposed } },
+      actions: [{ type: 'button', action_id: 'yeti_manual_review' }],
+    });
+    await eventually(
+      () => JSON.parse(String(currentEditor()?.private_metadata)).version > recoveredVersion,
+    );
+    assert.equal(
+      (await db.collection('entryDrafts').findOne({ _id: draftId }))?.errorCode,
+      'SCORING_UPDATE_IN_PROGRESS',
+    );
 
     // A later preview made while work is pending also becomes stale at publication.
     const earlierProposalForm = latest('yeti_scoring_propose')?.id;
@@ -187,21 +216,17 @@ test('seeded two-AO HTTP capture retains a fenced Modify, resumes scoring throug
       [[4, 1, 1]],
     );
 
-    const currentEditor = () => s.views.get(String(edit.id));
     await eventually(() => currentEditor()?.callback_id === 'yeti_manual_submit');
     const stale = await s.payload('view_submission', 'UOTHER', {
       view: { ...currentEditor(), state: { values: proposed } },
     });
-    assert.match(await stale.text(), /Save accepted/);
+    assert.deepEqual(await stale.json(), { response_action: 'clear' });
     await eventually(
       async () =>
         (await db.collection('entryDrafts').findOne({ _id: draftId }))?.errorCode ===
         'CONFIGURATION_REVISION_CONFLICT',
     );
-    const staleDraft = await db.collection('entryDrafts').findOne({ _id: draftId });
-    await eventually(
-      () => JSON.parse(String(currentEditor()?.private_metadata)).version === staleDraft?.version,
-    );
+    await recoverFromReceipt();
     assert.equal(
       (await db.collection('entries').findOne({ entryId: entry.entryId }))?.temperatureF,
       20,
@@ -224,7 +249,7 @@ test('seeded two-AO HTTP capture retains a fenced Modify, resumes scoring throug
     const changed = await s.payload('view_submission', 'UOTHER', {
       view: { ...currentEditor(), state: { values: proposed } },
     });
-    assert.match(await changed.text(), /Save accepted/);
+    assert.deepEqual(await changed.json(), { response_action: 'clear' });
     await eventually(
       async () =>
         (await db.collection('entries').findOne({ entryId: entry.entryId }))?.version === 2,

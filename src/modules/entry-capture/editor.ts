@@ -196,6 +196,9 @@ export function editorView(draft: EntryDraft, config: ReadyConfiguration) {
     submit: plainText('Save'),
     close: plainText('Cancel'),
     blocks: [
+      sectionBlock(
+        `Save closes this form after the request is accepted, before competition credit is confirmed. Yeti Man will send you a private result. If needed, run /yeti resume ${draft._id} to check your save or recover your inputs.`,
+      ),
       ...(config.scoringUpdate
         ? [
             sectionBlock(

@@ -248,12 +248,29 @@ test('local signed HTTP flow confirms setup, private Save/Modify/Cancel and real
     assert.equal(await db.collection('entries').countDocuments({}), 0);
     assert.equal(s.messages.size, 0);
 
+    s.blockPublicSummaries(true);
+    const originalModal = JSON.stringify(s.views.get(String(draft.id)));
     const accepted = await s.payload('view_submission', 'UADMIN', {
       view: { ...draft, state: { values } },
     });
     assert.equal(accepted.status, 200);
-    assert.match(await accepted.text(), /Save accepted/);
+    assert.deepEqual(await accepted.json(), { response_action: 'clear' });
+    await eventually(() =>
+      [...s.privateMessages.values()].some((message) => /committed.*pending/i.test(message.text)),
+    );
+    assert.equal(await db.collection('entries').countDocuments({}), 1);
+    assert.equal(s.messages.size, 0);
+    assert.equal(JSON.stringify(s.views.get(String(draft.id))), originalModal);
+    const receiptCount = s.privateMessages.size;
+    s.blockPublicSummaries(false);
     await eventually(() => s.messages.size === 1);
+    await eventually(() =>
+      [...s.privateMessages.values()].some(
+        (message) =>
+          message.text.includes('Your entry is committed.') && message.text.includes('View entry'),
+      ),
+    );
+    assert.equal(s.privateMessages.size, receiptCount);
     await eventually(
       async () => (await db.collection('entryDrafts').countDocuments({ status: 'saved' })) === 1,
     );
@@ -281,24 +298,30 @@ test('local signed HTTP flow confirms setup, private Save/Modify/Cancel and real
     const duplicateSave = await s.payload('view_submission', 'UADMIN', {
       view: { ...duplicateView, state: { values: duplicateValues } },
     });
-    assert.match(await duplicateSave.text(), /Save accepted/);
+    assert.deepEqual(await duplicateSave.json(), { response_action: 'clear' });
     const duplicateId = JSON.parse(String(duplicateView.private_metadata)).id;
     await eventually(
       async () =>
         (await db.collection('entryDrafts').findOne({ _id: duplicateId }))?.duplicate === true,
     );
-    await eventually(
-      () =>
-        JSON.stringify(s.views.get(String(duplicateView.id))).includes('ENTRY_ALREADY_EXISTS') ||
-        JSON.stringify(s.views.get(String(duplicateView.id))).includes(
-          'No attendance was replaced',
-        ),
+    await eventually(() =>
+      [...s.privateMessages.values()].some((message) =>
+        message.text.includes(`/yeti resume ${duplicateId}`),
+      ),
     );
-    const recovered = s.views.get(String(duplicateView.id));
+    assert.ok([...s.privateMessages.values()].every((message) => message.channel === 'DUADMIN'));
+    // Closure cannot reopen a rejected editor; a fresh user interaction recovers all inputs.
+    await s.command('UADMIN', 'CAO', 'resume');
+    await eventually(() => !!modal() && modal()?.id !== duplicateView.id);
+    const recovered = modal();
     assert.ok(recovered);
     assert.equal(recovered.callback_id, 'yeti_manual_submit');
     assert.match(JSON.stringify(recovered), /"level":"error"/);
     assert.match(JSON.stringify(recovered), /View existing entry/);
+    const freshId = JSON.parse(String(recovered.private_metadata)).id;
+    const fresh = await db.collection('entryDrafts').findOne({ _id: freshId });
+    assert.equal(fresh?.errorCode, 'DRAFT_REVIEW_REQUIRED');
+    assert.notEqual(freshId, duplicateId);
     const retained = await db.collection('entryDrafts').findOne({ _id: duplicateId });
     assert.deepEqual(retained?.values, {
       aoId,
@@ -308,6 +331,7 @@ test('local signed HTTP flow confirms setup, private Save/Modify/Cancel and real
       paxUserIds: ['UOTHER'],
       offset: '-06:00',
     });
+    assert.deepEqual(fresh?.values, retained?.values);
     assert.equal((await db.collection('entries').findOne({ entryId: saved.entryId }))?.version, 1);
     await s.payload('view_closed', 'UADMIN', { view: recovered });
     assert.equal(await db.collection('entries').countDocuments({}), 1);
@@ -360,7 +384,7 @@ test('local signed HTTP flow confirms setup, private Save/Modify/Cancel and real
       view: { ...edit, state: { values: edited } },
     });
     assert.equal(modify.status, 200);
-    assert.match(await modify.text(), /Save accepted/);
+    assert.deepEqual(await modify.json(), { response_action: 'clear' });
     await eventually(() => summary.text.includes('*Last modified by*: *<@UOTHER>*'));
     assert.match(summary.text, /Created by\*: \*<@UADMIN>\*/);
     assert.match(summary.text, /5 points/);

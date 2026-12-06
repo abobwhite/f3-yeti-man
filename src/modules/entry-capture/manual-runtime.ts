@@ -62,14 +62,16 @@ export function registerManualCapture(options: {
     try {
       if (command.text.trim().split(/\s+/)[0]?.toLowerCase() === 'resume') {
         const parts = command.text.trim().split(/\s+/);
-        if (parts.length !== 2) throw new Error('DRAFT_ID_REQUIRED');
+        if (parts.length > 2) throw new Error('DRAFT_ID_REQUIRED');
+        const draftId = parts[1] ?? (await options.drafts.latestSubmitted(context))?._id;
+        if (!draftId) throw new Error('DRAFT_NOT_FOUND_OR_FORBIDDEN');
         const opened = await client.views.open({
           trigger_id: command.trigger_id,
           view: privateStatusView('Recovering your private inputs…'),
         });
         if (opened.view?.id) {
           try {
-            const view = await capture.resume(context, parts[1], client);
+            const view = await capture.resume(context, draftId, client);
             await client.views.update({ view_id: opened.view.id, view });
           } catch (error) {
             await client.views.update({
@@ -91,7 +93,7 @@ export function registerManualCapture(options: {
     } catch {
       await respond({
         response_type: 'ephemeral',
-        text: 'Use /yeti edit <entry ID>. Find the ID on the saved summary. For retained private input use /yeti resume <draft ID> shown on its recovery notice.',
+        text: 'Use /yeti edit <entry ID>. Find the ID on the saved summary. Use /yeti resume to check your latest save, or /yeti resume <draft ID> for a specific retained proposal.',
       });
       return;
     }
@@ -259,21 +261,15 @@ export function registerManualCapture(options: {
       try {
         const context = await resolve(body.team?.id ?? '', body.user.id);
         const metadata = readMetadata(view.private_metadata);
-        const queued = await capture.submit(
+        await capture.submit(
           context,
           metadata.id,
           metadata.version,
           view.state.values,
           view.id,
+          'private-receipt',
         );
-        await ack({
-          response_action: 'update',
-          view: privateStatusView(
-            'Save accepted; validating and committing your entry. Competition credit is not confirmed yet.',
-            undefined,
-            queued,
-          ),
-        });
+        await ack({ response_action: 'clear' });
       } catch (error) {
         const code = error instanceof Error ? error.message : 'INVALID_ENTRY';
         try {
@@ -314,7 +310,7 @@ export function registerManualCapture(options: {
       | ReturnType<typeof import('./editor.ts').editorView>,
     expected?: EntryDraft,
   ) {
-    if (!viewId) return;
+    if (!viewId || expected?.resultDelivery === 'private-receipt') return;
     try {
       const token = await options.tenantSlack.token(context.teamId);
       let hash: string | undefined;

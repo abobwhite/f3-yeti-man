@@ -144,8 +144,8 @@ export async function manualDatabase(configured = true) {
     operations,
     drafts,
     capture,
-    advance() {
-      clock = new Date(clock.getTime() + 31 * 60_000);
+    advance(milliseconds = 31 * 60_000) {
+      clock = new Date(clock.getTime() + milliseconds);
     },
   };
 }

@@ -275,7 +275,8 @@ test('submission queues complete state and replaces expired forms with a form-le
   const h = setup();
   await h.invoke('yeti_manual_submit:view_submission');
   assert.deepEqual(h.calls, ['submit', 'ack']);
-  assert.match(JSON.stringify(h.responses), /not confirmed yet/);
+  assert.deepEqual(h.responses.at(-1), { response_action: 'clear' });
+  assert.doesNotMatch(JSON.stringify(h.responses), /Saved/);
   h.setFailure(true);
   await h.invoke('yeti_manual_submit:view_submission');
   const expired = h.responses.at(-1) as {
