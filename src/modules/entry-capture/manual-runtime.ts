@@ -1,4 +1,4 @@
-import type { App } from '@slack/bolt';
+import type { App, SlackViewMiddlewareArgs, ViewSubmitAction } from '@slack/bolt';
 import { timeSuggestions } from '../../shared/clock-times.ts';
 import type { createConfigurationProvider } from '../workspace-foundation/configuration.ts';
 import type {
@@ -255,53 +255,57 @@ export function registerManualCapture(options: {
       }
     }
   });
-  app.view(
-    { callback_id: 'yeti_manual_submit', type: 'view_submission' },
-    async ({ ack, body, view }) => {
+  const submit = async ({ ack, body, view }: SlackViewMiddlewareArgs<ViewSubmitAction>) => {
+    try {
+      const context = await resolve(body.team?.id ?? '', body.user.id);
+      const metadata = readMetadata(view.private_metadata);
+      if (view.callback_id === 'yeti_manual_review_submit') {
+        await ack({
+          response_action: 'update',
+          view: await capture.review(context, metadata.id, metadata.version, view.state.values),
+        });
+        return;
+      }
+      await capture.submit(
+        context,
+        metadata.id,
+        metadata.version,
+        view.state.values,
+        view.id,
+        'private-receipt',
+      );
+      await ack({ response_action: 'clear' });
+    } catch (error) {
+      const code = error instanceof Error ? error.message : 'INVALID_ENTRY';
       try {
         const context = await resolve(body.team?.id ?? '', body.user.id);
         const metadata = readMetadata(view.private_metadata);
-        await capture.submit(
-          context,
-          metadata.id,
-          metadata.version,
-          view.state.values,
-          view.id,
-          'private-receipt',
-        );
-        await ack({ response_action: 'clear' });
-      } catch (error) {
-        const code = error instanceof Error ? error.message : 'INVALID_ENTRY';
-        try {
-          const context = await resolve(body.team?.id ?? '', body.user.id);
-          const metadata = readMetadata(view.private_metadata);
-          await ack({
-            response_action: 'update',
-            view: await capture.recover(
-              context,
-              metadata.id,
-              metadata.version,
-              code,
-              view.state.values,
-            ),
-          });
-        } catch {
-          // Identical block/action IDs preserve Slack's existing private input state.
-          // No stored draft is exposed when the actor's current access cannot be resolved.
-          await ack({ response_action: 'update', view: retainedEditorError(view, code) });
-        }
+        await ack({
+          response_action: 'update',
+          view: await capture.recover(
+            context,
+            metadata.id,
+            metadata.version,
+            code,
+            view.state.values,
+          ),
+        });
+      } catch {
+        // Identical block/action IDs preserve Slack's existing private input state.
+        // No stored draft is exposed when the actor's current access cannot be resolved.
+        await ack({ response_action: 'update', view: retainedEditorError(view, code) });
       }
-    },
-  );
-  app.view(
-    { callback_id: 'yeti_manual_submit', type: 'view_closed' },
-    async ({ ack, body, view }) => {
+    }
+  };
+  for (const callbackId of ['yeti_manual_submit', 'yeti_manual_review_submit']) {
+    app.view({ callback_id: callbackId, type: 'view_submission' }, submit);
+    app.view({ callback_id: callbackId, type: 'view_closed' }, async ({ ack, body, view }) => {
       await ack();
       const context = await resolve(body.team?.id ?? '', body.user.id);
       const metadata = readMetadata(view.private_metadata);
       await capture.cancel(context, metadata.id, metadata.version);
-    },
-  );
+    });
+  }
   async function update(
     context: WorkspaceContext,
     viewId: string | undefined,

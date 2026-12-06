@@ -495,3 +495,44 @@ test('recovery access failure remains a read-only red status with an explicit re
   assert.match(JSON.stringify(result.view), /yeti_manual_recover/);
   assert.doesNotMatch(JSON.stringify(result.view), /"type":"input"/);
 });
+
+test('primary Review submission updates the proposal without queuing a save or closing the editor', async () => {
+  const h = setup();
+  await h.invoke('yeti_manual_review_submit:view_submission', {
+    view: {
+      ...editorView({ ...h.draft, errorCode: 'DRAFT_REVIEW_REQUIRED' }, h.config),
+      callback_id: 'yeti_manual_review_submit',
+      id: 'VONE',
+      state: { values: h.state(h.values) },
+    },
+  });
+  assert.deepEqual(h.calls, ['review', 'ack']);
+  const response = h.responses.at(-1) as {
+    response_action: string;
+    view: { callback_id: string; submit: { text: string } };
+  };
+  assert.equal(response.response_action, 'update');
+  assert.equal(response.view.submit.text, 'Save');
+  assert.equal(response.view.callback_id, 'yeti_manual_submit');
+});
+
+test('primary Review access failure preserves the review action and current private inputs', async () => {
+  const h = setup();
+  h.deny();
+  const view = {
+    ...editorView({ ...h.draft, errorCode: 'DRAFT_REVIEW_REQUIRED' }, h.config),
+    id: 'VONE',
+    state: { values: h.state(h.values) },
+  };
+  await h.invoke('yeti_manual_review_submit:view_submission', { view });
+  assert.deepEqual(h.calls, ['ack']);
+  const response = h.responses.at(-1) as {
+    response_action: string;
+    view: { callback_id: string; submit: { text: string }; blocks: unknown[] };
+  };
+  assert.equal(response.response_action, 'update');
+  assert.equal(response.view.callback_id, 'yeti_manual_review_submit');
+  assert.equal(response.view.submit.text, 'Review');
+  assert.match(JSON.stringify(response.view.blocks), /Current workspace access/);
+  assert.ok(response.view.blocks.length >= view.blocks.length);
+});

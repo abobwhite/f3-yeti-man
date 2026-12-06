@@ -333,7 +333,8 @@ test('recovery preserves full proposals, expires into fresh review and rejects s
       undefined,
       true,
     );
-    assert.equal(fresh.callback_id, 'yeti_manual_submit');
+    assert.equal(fresh.callback_id, 'yeti_manual_review_submit');
+    assert.equal('submit' in fresh && fresh.submit?.text, 'Review');
     const metadata = JSON.parse('private_metadata' in fresh ? (fresh.private_metadata ?? '') : '');
     assert.notEqual(metadata.id, draft._id);
     const freshDraft = await s.drafts.get(s.context, metadata.id);
@@ -465,7 +466,8 @@ test('unknown initial view delivery recovers through a newly scoped draft rather
     assert.match(JSON.stringify(notice), /yeti resume/);
     await assert.rejects(s.capture.resume(s.other, draft._id, s.slack), /FORBIDDEN/);
     const freshView = await s.capture.resume(s.context, draft._id, s.slack);
-    assert.equal(freshView.callback_id, 'yeti_manual_submit');
+    assert.equal(freshView.callback_id, 'yeti_manual_review_submit');
+    assert.equal(freshView.submit?.text, 'Review');
     const meta = JSON.parse(freshView.private_metadata ?? '');
     assert.notEqual(meta.id, draft._id);
     const fresh = await s.drafts.get(s.context, meta.id);

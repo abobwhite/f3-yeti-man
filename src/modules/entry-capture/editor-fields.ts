@@ -35,7 +35,7 @@ export function reviewSections(text: string) {
 }
 export function editorErrorMessage(code: string, entryId?: string): string {
   if (code === 'DRAFT_REVIEW_REQUIRED')
-    return 'Your retained inputs were recovered into a fresh private form. Review current settings and the latest saved entry before saving again.';
+    return 'Your retained inputs were recovered into a fresh private form. Choose Review below to confirm current settings and the latest saved entry. Save becomes available after review.';
   if (/SCORING_UPDATE_IN_PROGRESS/.test(code))
     return 'A scoring update is in progress. Your proposed values are retained in this private form. After publication, review the current policy and points before saving again.';
   if (/REVIEW_SCORING_POLICY_REQUIRED/.test(code))
