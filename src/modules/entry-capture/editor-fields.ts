@@ -34,6 +34,8 @@ export function reviewSections(text: string) {
   return chunks.map(sectionBlock);
 }
 export function editorErrorMessage(code: string, entryId?: string): string {
+  if (code === 'DRAFT_REVIEW_REQUIRED')
+    return 'Your retained inputs were recovered into a fresh private form. Review current settings and the latest saved entry before saving again.';
   if (/SCORING_UPDATE_IN_PROGRESS/.test(code))
     return 'A scoring update is in progress. Your proposed values are retained in this private form. After publication, review the current policy and points before saving again.';
   if (/REVIEW_SCORING_POLICY_REQUIRED/.test(code))
@@ -42,8 +44,12 @@ export function editorErrorMessage(code: string, entryId?: string): string {
     return `The channel AO mapping changed. Reopen this saved entry with /yeti edit ${entryId ?? '<entry ID>'} from the intended channel.`;
   if (/VERSION_CONFLICT|REVIEW_CURRENT_ENTRY/.test(code))
     return 'The saved entry may have changed. Proposed values are preserved. Review the latest saved entry and current settings before retrying; no changes have been committed.';
-  if (/ENTRY_REFERENCE_CONFLICT/.test(code))
+  if (/ENTRY_ALREADY_EXISTS|ENTRY_REFERENCE_CONFLICT/.test(code))
     return `Another entry already exists for that AO and workout time. No attendance was replaced. Review it privately with /yeti edit ${code.match(/[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}/i)?.[0] ?? '<entry ID>'}.`;
+  if (/RETRY|SAVE_FAILED/.test(code))
+    return 'The save could not be completed yet. Your complete proposed input is retained privately. Retry after checking current settings; no successful save is confirmed.';
+  if (/SETUP_REQUIRED|INSTALLATION|AUTHORIZATION|NOT_ACTIVE/.test(code))
+    return 'Current workspace access or setup does not allow saving. Your proposed values are retained privately. Restore access/setup before editing and retrying.';
   if (/ARCHIVED/.test(code)) return 'This entry is archived and cannot be modified.';
   if (/CONFIGURATION|CONFIG_VERSION/.test(code))
     return 'Settings changed. Your proposed values are preserved. Review current settings before saving again.';

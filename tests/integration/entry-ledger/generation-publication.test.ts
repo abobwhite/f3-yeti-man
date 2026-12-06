@@ -610,3 +610,84 @@ test('pagination receipts expire and authorization retries are bounded before th
     await s.harness.close();
   }
 });
+
+test('season lock and unlock durably refresh every retained summary in bounded idempotent batches', async () => {
+  const s = await recalculationDatabase(3);
+  try {
+    const scope = { teamId: s.context.teamId, regionId: s.context.regionId };
+    const before = await s.db.collection('entries').find(scope).sort({ entryId: 1 }).toArray();
+    const season = await s.db.collection('seasons').findOne({ ...scope, seasonId: s.seasonId });
+    assert.ok(season);
+    const locked = await s.seasons.setSeasonLock(
+      s.context,
+      s.seasonId,
+      true,
+      season.version,
+      'summary-lock',
+      'Close summaries',
+    );
+    await s.seasons.setSeasonLock(
+      s.context,
+      s.seasonId,
+      true,
+      season.version,
+      'summary-lock',
+      'Close summaries',
+    );
+    assert.equal(await s.db.collection('scoreSummaryRefreshes').countDocuments(scope), 1);
+    const refresh = await s.entries.nextPublicationRefresh();
+    assert.ok(refresh);
+    assert.equal(refresh.phase, 'season-state');
+    await s.db.collection('installations').insertOne({
+      _id: 'TTWO',
+      teamId: 'TTWO',
+      appId: 'AAPP',
+      installerUserId: 'UADMIN',
+      active: true,
+      botToken: {},
+    });
+    const foreign = await s.contexts.resolveWorkspaceContext({
+      teamId: 'TTWO',
+      actorUserId: 'UADMIN',
+      appId: 'AAPP',
+    });
+    await assert.rejects(s.entries.queuePublicationRefresh(foreign, refresh), /NOT_FOUND/);
+    assert.equal(await s.entries.queuePublicationRefresh(s.context, refresh, 1), 1);
+    await Promise.all([
+      s.entries.queuePublicationRefresh(s.context, refresh, 1),
+      s.entries.queuePublicationRefresh(s.context, refresh, 1),
+    ]);
+    assert.equal(await s.entries.queuePublicationRefresh(s.context, refresh, 1), 0);
+    assert.equal(await s.entries.nextPublicationRefresh(), null);
+    assert.equal(
+      await s.db
+        .collection('messageOutbox')
+        .countDocuments({ ...scope, operationKey: { $regex: '^season:' } }),
+      3,
+    );
+    await s.seasons.setSeasonLock(
+      s.context,
+      s.seasonId,
+      false,
+      locked.version,
+      'summary-unlock',
+      'Reopen summaries',
+    );
+    const reopened = await s.entries.nextPublicationRefresh();
+    assert.ok(reopened);
+    await s.entries.queuePublicationRefresh(s.context, reopened);
+    const jobs = await s.db
+      .collection('messageOutbox')
+      .find({ ...scope, operationKey: { $regex: '^season:' } })
+      .toArray();
+    assert.equal(jobs.length, 6);
+    assert.ok(jobs.every((j) => j.desiredRevision === 1 && j.desiredGenerationId === undefined));
+    assert.deepEqual(
+      await s.db.collection('entries').find(scope).sort({ entryId: 1 }).toArray(),
+      before,
+    );
+    assert.equal(await s.db.collection('entryRevisions').countDocuments(scope), 3);
+  } finally {
+    await s.harness.close();
+  }
+});

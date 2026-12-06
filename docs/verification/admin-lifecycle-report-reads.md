@@ -34,7 +34,7 @@ Live credited-entry Save/Modify, public-summary delivery and two-region UI smoke
 ## Engineering defaults and boundaries
 
 - Any valid local public AO channel name is supported. Channel IDs survive renames; only region timezone freezes after saved history.
-- Current Slack workspace owners/admins inherit app administration. Independent explicit app admins remain supported; only workspace owners/admins install/reinstall. Role evidence refreshes outside each transaction attempt; three attempts / ten seconds and five explicit error resumes remain bounded.
+- Current Slack workspace owners/admins inherit app administration. Independent explicit app admins remain supported; Slack app policy now authorizes member/app-manager installs/reinstalls (December 4 override; see slack-admin-access.md). Role evidence refreshes outside each transaction attempt; three attempts / ten seconds and five explicit error resumes remain bounded.
 - Policy previews retain the existing 10,000-entry bound. Reporting reads at most 10,000 active entries and 500 configured seasons, fails closed on excess, and resolves published projections in bounded batches from one committed snapshot.
 - Report pages default to 20 rows, preserve competition ties, and use opaque actor/tenant/season/query-bound cursors. Disposable snapshot lifetime is 15 minutes, aligned to the ledger read receipt; expiration requires refresh and review. Snapshot storage is never authoritative competition data.
 - Locked seasons keep their recorded policy/generation. Only an explicit reviewed unlock starts catch-up. Public summaries reload the latest committed generation through the existing outbox.

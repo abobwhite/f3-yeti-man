@@ -389,3 +389,33 @@ test('readback handles Slack-flattened fallback text and the concise regional su
     });
   }
 });
+
+test('collapsed UX3 summary readback uses complete fallback for audit, bold users and timezone', () => {
+  const c = config();
+  const id = crypto.randomUUID();
+  const body = `*Yeti Man Entry*\n*AO* · 11-28-2026 · ${c.time}\n*Temperature*: 20°F (2 points)\n*PAX*: *<@UALPHA>*, *<@UBETA>*`;
+  const text = `${body}\n    *Created by*: *<@UALPHA>* · 11-29-2026 @ 12:00:00\n    *Last modified by*: *<@UBETA>* · 11-29-2026 @ 12:00:00\n    *Entry ID*: ${id}\n    *Timezone*: UTC`;
+  const entries = summaries(
+    [
+      {
+        app_id: 'ATEST',
+        bot_id: 'BBOT',
+        ts: '1.1',
+        text,
+        blocks: [{ type: 'section', text: { type: 'mrkdwn', text: body } }],
+      },
+    ],
+    c,
+    'BBOT',
+  );
+  assert.equal(entries.length, 1);
+  verifySummary(entries, {
+    entryId: id,
+    time: c.time,
+    temperature: 20,
+    points: 2,
+    pax: ['UALPHA', 'UBETA'],
+    createdBy: 'UALPHA',
+    updatedBy: 'UBETA',
+  });
+});

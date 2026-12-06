@@ -10,8 +10,10 @@ import type { WorkspaceContext } from '../workspace-foundation/context.ts';
 import { requireMember } from '../workspace-foundation/members.ts';
 import type { createDraftRepository, EntryDraft } from './drafts.ts';
 import {
+  editorErrorMessage,
   editorView,
   localToday,
+  privateStatusView,
   readEditorValues,
   refreshDraft,
   scheduleTimes,
@@ -58,7 +60,109 @@ export function createManualCapture(options: {
     assertEditingDraft(draft, version, now());
     return draft;
   }
+  async function recover(
+    context: WorkspaceContext,
+    id: string,
+    version: number,
+    code: string,
+    raw?: unknown,
+    restart = false,
+    forceFresh = false,
+  ) {
+    // Actor scope is checked before retaining any input; stale responses never replace newer forms.
+    const draft = await options.drafts.get(context, id);
+    // Explicit Check result carries no proposed edits and may recover the latest actor-owned result.
+    if (restart && raw === undefined) version = draft.version;
+    if (draft.version !== version && draft.status === 'editing')
+      return privateStatusView(
+        'This form is no longer current. Your newer private draft is retained. Close this view and reopen the entry.',
+        'error',
+      );
+    if (draft.status === 'queued') {
+      await options.assertActive(context);
+      return privateStatusView(
+        'Save is still processing. Your complete input is retained privately; no successful save is confirmed yet. Check again after processing completes.',
+        undefined,
+        draft,
+      );
+    }
+    if (draft.status === 'saved' && draft.receiptEntryId) {
+      await options.assertActive(context);
+      const link = await options.entryLink?.(context, draft.receiptEntryId);
+      return privateStatusView(
+        `Your entry is committed.${link ? ` <${link}|View entry>` : ' Its Slack summary may still be pending; delivery retries automatically.'}`,
+      );
+    }
+    if (draft.version !== version || draft.status !== 'editing')
+      return privateStatusView(
+        'This form is no longer current. Another Save may be processing or completed. Your current draft is retained; reopen the entry after checking its summary.',
+        'error',
+      );
+    if (!forceFresh && draft.resultViewStarted && !draft.resultViewHash) {
+      await options.assertActive(context);
+      return privateStatusView(
+        `The previous private result delivery is uncertain. Your complete proposed input is retained. Close this window and run /yeti resume ${draft._id} to open a fresh private form safely.`,
+        'error',
+        draft,
+      );
+    }
+    const values = raw === undefined ? draft.values : readEditorValues(raw, draft);
+    const retained = {
+      ...draft,
+      values,
+      errorCode: draft.errorCode === 'DRAFT_REVIEW_REQUIRED' ? draft.errorCode : code,
+      version: draft.version + 1,
+    };
+    await options.drafts.replace(context, draft, retained, undefined, true);
+    try {
+      await options.assertActive(context);
+      const config = await options.configuration.assertConfigured(context);
+      if (draft.expiresAt <= now() || forceFresh) {
+        if (!restart)
+          return privateStatusView(
+            `${editorErrorMessage('DRAFT_EXPIRED', draft.entryId)} Your inputs are retained. Back / Edit inputs opens a fresh form for review.`,
+            'error',
+            retained,
+          );
+        const {
+          _id,
+          teamId: _team,
+          regionId: _region,
+          actorUserId: _actor,
+          version: _version,
+          status: _status,
+          resultViewStarted: _rendered,
+          resultViewHash: _hash,
+          operationKey: _operation,
+          receiptEntryId: _receipt,
+          duplicate: _duplicate,
+          ...seed
+        } = retained;
+        const fresh = await options.drafts.create(context, {
+          ...seed,
+          errorCode: 'DRAFT_REVIEW_REQUIRED',
+          expiresAt: new Date(now().getTime() + 30 * 60_000),
+          createdAt: now(),
+        });
+        await options.drafts.replace(context, retained, {
+          ...retained,
+          status: 'cancelled',
+          version: retained.version + 1,
+        });
+        return editorView(fresh, config);
+      }
+      return editorView(retained, config);
+    } catch {
+      return privateStatusView(editorErrorMessage('SETUP_REQUIRED'), 'error', retained);
+    }
+  }
   return {
+    recover,
+    async resume(context: WorkspaceContext, id: string, slack: ChannelClient) {
+      await requireMember(context, context.actorUserId, slack, options.assertActive);
+      const draft = await options.drafts.get(context, id);
+      return recover(context, id, draft.version, 'DRAFT_REVIEW_REQUIRED', undefined, true, true);
+    },
     async modify(
       context: WorkspaceContext,
       entryId: string,
@@ -177,6 +281,7 @@ export function createManualCapture(options: {
     ) {
       const draft = await current(context, id, version);
       const config = await options.configuration.assertConfigured(context);
+      if (draft.errorCode === 'DRAFT_REVIEW_REQUIRED') throw new Error('DRAFT_REVIEW_REQUIRED');
       if (draft.reviewTarget) throw new Error('REVIEW_CURRENT_ENTRY');
       const values = readEditorValues(raw, draft);
       assertEditOrigin(draft, config);
@@ -200,11 +305,13 @@ export function createManualCapture(options: {
         );
       }
       const operationKey = `manual:${draft._id}:${draft.version}`;
+      const { resultViewHash: _previousHash, ...queueSeed } = draft;
       const queued: EntryDraft = {
-        ...draft,
+        ...queueSeed,
         values,
         status: 'queued',
         viewId,
+        resultViewStarted: false,
         operationKey,
         version: draft.version + 1,
       };
@@ -240,7 +347,10 @@ export function createManualCapture(options: {
     ) {
       const draft = await options.drafts.get(context, id);
       if (draft.operationKey !== operationKey) throw new Error('DRAFT_OPERATION_MISMATCH');
-      if (draft.status === 'saved' && draft.receiptEntryId)
+      if (
+        (draft.status === 'saved' || (draft.status === 'editing' && draft.duplicate)) &&
+        draft.receiptEntryId
+      )
         return {
           draft,
           entry: await options.entries.getEntry(context, draft.receiptEntryId),
@@ -315,11 +425,21 @@ export function createManualCapture(options: {
       }
       const saved: EntryDraft = {
         ...draft,
-        status: 'saved',
+        status: receipt.outcome === 'duplicate' ? 'editing' : 'saved',
+        ...(receipt.outcome === 'duplicate'
+          ? { errorCode: `ENTRY_ALREADY_EXISTS:${receipt.entryId}` }
+          : {}),
         receiptEntryId: receipt.entryId,
         duplicate: receipt.outcome === 'duplicate',
         version: draft.version + 1,
       };
+      if (receipt.outcome === 'duplicate' && options.entryLink) {
+        try {
+          saved.conflictLink = await options.entryLink(context, receipt.entryId);
+        } catch {
+          /* The actionable entry ID remains available without a rendered summary. */
+        }
+      }
       await options.drafts.replace(context, draft, saved);
       return {
         draft: saved,
@@ -329,6 +449,7 @@ export function createManualCapture(options: {
     },
     async reopen(context: WorkspaceContext, id: string) {
       const draft = await options.drafts.get(context, id);
+      await options.assertActive(context);
       const config = await options.configuration.assertConfigured(context);
       return { draft, view: editorView(draft, config) };
     },

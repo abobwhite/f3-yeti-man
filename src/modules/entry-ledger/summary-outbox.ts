@@ -69,6 +69,22 @@ export function createSummaryOutbox(db: Db) {
       );
       return raw ? jobSchema.parse(raw) : null;
     },
+    /** A claimed intent that never acquired the message lease has not attempted delivery. */
+    async deferUnattempted(context: WorkspaceContext, job: SummaryJob, now: Date, delay: number) {
+      await jobs.updateOne(
+        {
+          ...scope(context),
+          operationKey: job.operationKey,
+          leaseId: job.leaseId,
+          status: 'leased',
+        },
+        {
+          $set: { status: 'pending', availableAt: new Date(now.getTime() + delay) },
+          $inc: { attempts: -1 },
+          $unset: { leaseId: '', leaseUntil: '' },
+        },
+      );
+    },
     async finish(
       context: WorkspaceContext,
       job: SummaryJob,

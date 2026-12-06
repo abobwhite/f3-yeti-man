@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import type { ClientSession, Db, MongoClient } from 'mongodb';
 import { z } from 'zod';
 import { assertWorkspaceContext, type WorkspaceContext } from '../workspace-foundation/context.ts';
@@ -6,17 +7,22 @@ import { type Entry, entrySchema, outboxSchema } from './entry-repository.ts';
 const keySchema = z.object({
   operationId: z.uuid(),
   seasonId: z.uuid(),
-  phase: z.enum(['published', 'completed']),
+  phase: z.enum(['published', 'completed', 'season-state']),
 });
-export const refreshSchema = keySchema.extend({
-  teamId: z.string(),
-  regionId: z.uuid(),
-  generationId: z.string(),
-  actorUserId: z.string(),
-  status: z.enum(['pending', 'completed']),
-  cursor: z.string().optional(),
-  createdAt: z.date(),
-});
+export const refreshSchema = keySchema
+  .extend({
+    teamId: z.string(),
+    regionId: z.uuid(),
+    generationId: z.string().min(1).optional(),
+    actorUserId: z.string(),
+    status: z.enum(['pending', 'completed']),
+    cursor: z.string().optional(),
+    createdAt: z.date(),
+  })
+  .refine(
+    (refresh) => refresh.phase === 'season-state' || refresh.generationId !== undefined,
+    'Scoring publication refresh requires a generation',
+  );
 export function buildRefreshJobs(entries: Entry[], refresh: z.infer<typeof refreshSchema>) {
   return entries.map((entry) => {
     if (
@@ -28,10 +34,10 @@ export function buildRefreshJobs(entries: Entry[], refresh: z.infer<typeof refre
     return outboxSchema.parse({
       teamId: refresh.teamId,
       regionId: refresh.regionId,
-      operationKey: `scoring:${refresh.operationId}:${refresh.phase}:${entry.entryId}`,
+      operationKey: `${refresh.phase === 'season-state' ? 'season' : 'scoring'}:${refresh.operationId}:${refresh.phase}:${entry.entryId}`,
       entryId: entry.entryId,
       desiredRevision: entry.version,
-      desiredGenerationId: refresh.generationId,
+      ...(refresh.generationId === undefined ? {} : { desiredGenerationId: refresh.generationId }),
       // Delivery reloads the authoritative destination and latest generation; these versions are hints.
       kind: 'entry-summary',
       status: 'pending',
@@ -39,7 +45,30 @@ export function buildRefreshJobs(entries: Entry[], refresh: z.infer<typeof refre
     });
   });
 }
-/** Publication enqueues durable manifests; ordinary summary workers expand them in bounded transactions. */
+/** Insert in the season transaction so a committed lock/unlock cannot lose its refresh. */
+export async function queueSeasonSummaryRefresh(
+  db: Db,
+  context: WorkspaceContext,
+  seasonId: string,
+  session: ClientSession,
+  createdAt: Date,
+) {
+  assertWorkspaceContext(context);
+  await db.collection('scoreSummaryRefreshes').insertOne(
+    refreshSchema.parse({
+      teamId: context.teamId,
+      regionId: context.regionId,
+      seasonId,
+      operationId: randomUUID(),
+      phase: 'season-state',
+      actorUserId: context.actorUserId,
+      status: 'pending',
+      createdAt,
+    }),
+    { session },
+  );
+}
+/** Publication/lifecycle transactions enqueue manifests; summary workers expand bounded batches. */
 export function createGenerationRefreshes(
   db: Db,
   client: MongoClient,

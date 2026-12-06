@@ -57,40 +57,34 @@ export function summaryFixture(): SummaryState {
   };
 }
 
-test('summary includes complete fallback content and safe Modify identity', () => {
+test('compact summary starts collapsed and expands audit details without hiding Modify', () => {
   const state = summaryFixture();
   const summary = renderSummary(state);
-  for (const text of [
-    'AO &lt;test&gt;',
-    '10-01-2026',
-    '05:30 UTC',
-    '20°F',
-    '2 points',
-    '<@UPAX>',
-    '<@UORIGINAL>',
-    '<@UMODIFIER>',
-    'Unresolved &lt;name&gt;',
-  ])
-    assert.ok(summary.text.includes(text), text);
-  const last = summary.blocks.at(-1);
-  assert.equal(last?.type, 'actions');
-  if (last?.type === 'actions') assert.equal(last.elements[0].value, entryId);
-  assert.equal(
-    renderSummary({ ...state, locked: true }).blocks.some((block) => block.type === 'actions'),
-    false,
-  );
-  assert.match(renderSummary({ ...state, locked: true }).text, /Season locked/);
-  assert.match(
-    renderSummary({ ...state, entry: { ...state.entry, status: 'archived', sourceQUserIds: [] } })
-      .text,
-    /Archived/,
-  );
-  assert.equal(
-    renderSummary({ ...state, entry: { ...state.entry, status: 'archived' } }).blocks.some(
-      (block) => block.type === 'actions',
-    ),
-    false,
-  );
+  const body = summary.blocks[0];
+  assert.equal(body.type, 'section');
+  if (body.type === 'section') {
+    assert.equal(
+      body.text.text,
+      '*Yeti Man Entry*\n*AO &lt;test&gt;* · 10-01-2026 · 05:30\n*Temperature*: 20°F (2 points)\n*PAX*: *<@UPAX>*\nWarning: Unresolved &lt;name&gt;',
+    );
+  }
+  assert.doesNotMatch(JSON.stringify(summary.blocks), /Created by/);
+  assert.match(summary.text, /Created by.*UORIGINAL/);
+  const expanded = renderSummary(state, { expanded: true, revision: 4 });
+  assert.match(JSON.stringify(expanded.blocks), /Created by/);
+  assert.match(JSON.stringify(expanded.blocks), /11-01-2026 @ 00:00:00/);
+  assert.match(JSON.stringify(expanded.blocks), /Timezone.*UTC/);
+  for (const message of [summary, expanded]) {
+    assert.match(JSON.stringify(message.blocks), /yeti_entry_details/);
+    assert.match(JSON.stringify(message.blocks.at(-1)), /yeti_entry_modify/);
+  }
+  for (const variant of [
+    { ...state, locked: true },
+    { ...state, entry: { ...state.entry, status: 'archived' as const } },
+  ]) {
+    assert.doesNotMatch(JSON.stringify(renderSummary(variant).blocks), /yeti_entry_modify/);
+    assert.match(JSON.stringify(renderSummary(variant).blocks), /yeti_entry_details/);
+  }
 });
 
 test('large rosters split sections while oversized messages reject before delivery', () => {
@@ -183,6 +177,9 @@ function harness() {
     views,
     now: () => now,
     outbox: {
+      async deferUnattempted() {
+        outcomes.push('pending');
+      },
       async claim() {
         return job;
       },
@@ -371,18 +368,11 @@ test('summary uses concise bold labels, MM-DD-YYYY and region-local audit timest
   };
   state.entry.createdAt = new Date('2026-11-30T16:14:57.552Z');
   state.entry.updatedAt = new Date('2026-07-01T05:04:03Z');
-  const result = renderSummary(state);
-  assert.deepEqual(
-    result.blocks.filter((b) => b.type === 'section').map((b) => b.text.text),
-    [
-      '*Colosseum* · 11-29-2026 · 05:31 America/Chicago',
-      '*Temperature*: 20°F (2 points)',
-      '*PAX*: <@UPAX>',
-      '*Created by*: <@UORIGINAL> · 11-30-2026 @ 10:14:57 America/Chicago',
-      '*Last modified by*: <@UMODIFIER> · 07-01-2026 @ 00:04:03 America/Chicago',
-      `*Entry ID*: ${state.entry.entryId}`,
-    ],
-  );
+  const result = renderSummary(state, { expanded: true });
+  assert.match(result.text, /\*Colosseum\* · 11-29-2026 · 05:31/);
+  assert.match(result.text, /11-30-2026 @ 10:14:57/);
+  assert.match(result.text, /07-01-2026 @ 00:04:03/);
+  assert.match(result.text, /Timezone.*America\/Chicago/);
   assert.equal(result.text.includes('Source Qs'), false);
   assert.equal(result.text.includes('/yeti edit'), false);
   assert.equal(state.entry.sourceQUserIds[0], 'UQ');

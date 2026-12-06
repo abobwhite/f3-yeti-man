@@ -22,6 +22,12 @@ export function createSummaryDelivery(options: {
   views: ReturnType<typeof createMessageViews>;
   outbox: {
     claim(context: WorkspaceContext, key: string, now: Date): Promise<SummaryJob | null>;
+    deferUnattempted(
+      context: WorkspaceContext,
+      job: SummaryJob,
+      now: Date,
+      delay: number,
+    ): Promise<void>;
     finish(
       context: WorkspaceContext,
       job: SummaryJob,
@@ -54,18 +60,74 @@ export function createSummaryDelivery(options: {
   }
   return {
     currentLink,
+    async requestDetails(
+      context: WorkspaceContext,
+      entryId: string,
+      reference: MessageReference,
+      revision: number,
+      expanded: boolean,
+    ) {
+      const state = await options.loadState(context, entryId);
+      if (state.channelId !== reference.channelId) throw new Error('SUMMARY_LOCATION_CHANGED');
+      await options.authorizeDestination(context, reference.channelId, 'destination');
+      return options.views.requestDetails(context, entryId, reference, revision, expanded);
+    },
+    async refreshDetails(context: WorkspaceContext, entryId: string) {
+      const view = await options.views.claim(context, entryId, now());
+      if (!view) return;
+      let remoteStarted = false;
+      let remoteConfirmed = false;
+      let releaseStatus: 'idle' | 'uncertain' = 'idle';
+      try {
+        if (view.detailsRequested === undefined || !view.canonical) return;
+        const client = await options.slack(context);
+        const wait = await options.reserveSlot(context, now());
+        if (wait > 0) {
+          await options.views.deferDetails(context, view, new Date(now().getTime() + wait));
+          return;
+        }
+        const state = await options.loadState(context, entryId);
+        if (state.channelId !== view.canonical.channelId) return;
+        await options.authorizeDestination(context, state.channelId, 'destination');
+        if (!(await options.views.markSending(context, view, now()))) return;
+        remoteStarted = true;
+        await client.update(
+          view.canonical,
+          renderSummary(state, { expanded: view.detailsRequested, revision: view.detailsRevision }),
+        );
+        remoteConfirmed = true;
+        await options.views.checkpoint(
+          context,
+          view,
+          view.canonical,
+          view.previous,
+          state.entry.version,
+          view.pendingRedirects,
+          state.entry.generationId,
+        );
+        await options.views.finishDetails(context, view, view.detailsRequested);
+      } catch (error) {
+        const delay = retryDelay(error);
+        // No takeover while a remote update is ambiguous. A late confirmed response can
+        // release its own quarantined lease so pending work reloads the latest state.
+        releaseStatus = remoteStarted && !remoteConfirmed && delay === null ? 'uncertain' : 'idle';
+        if (delay !== null) await options.deferSlot(context, new Date(now().getTime() + delay));
+        await options.views.deferDetails(
+          context,
+          view,
+          new Date(now().getTime() + (delay ?? 1000)),
+        );
+        // Unknown remote outcomes retain the existing summary quarantine.
+      } finally {
+        await options.views.release(context, view, releaseStatus);
+      }
+    },
     async deliver(context: WorkspaceContext, operationKey: string) {
       const job = await options.outbox.claim(context, operationKey, now());
       if (!job) return;
       const view = await options.views.claim(context, job.entryId, now());
       if (!view) {
-        const current = await options.views.get(context, job.entryId);
-        await options.outbox.finish(
-          context,
-          job,
-          current?.status === 'uncertain' ? 'uncertain' : 'pending',
-          now(),
-        );
+        await options.outbox.deferUnattempted(context, job, now(), 30_000);
         return;
       }
       let sending = false;
@@ -79,7 +141,10 @@ export function createSummaryDelivery(options: {
         // Reload after acquiring serialization/rate-limit boundaries. Job revisions are hints only.
         const state = await options.loadState(context, job.entryId);
         await options.authorizeDestination(context, state.channelId, 'destination');
-        const message = renderSummary(state);
+        const message = renderSummary(state, {
+          expanded: view.detailsExpanded,
+          revision: view.detailsRevision,
+        });
         if (!(await options.views.markSending(context, view, now()))) {
           await options.outbox.finish(context, job, 'pending', now());
           return;

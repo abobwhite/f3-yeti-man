@@ -92,7 +92,7 @@ scenario('ao_cancel', async () => {
 });
 scenario('ao_save', async () => {
   await confirm(
-    `As actor A in the AO channel run /yeti log. Use ${config.date} at ${config.time}, 20°F, and only actor A as PAX. Save. Wait for a saved confirmation and public summary (accepted/pending alone is insufficient). Verify entry wording, 2 points, actor A attribution and the unresolved-attendee/no-provisional-credit guidance.`,
+    `As actor A in the AO channel run /yeti log. Use ${config.date} at ${config.time}, 20°F, and only actor A as PAX. Save. Wait for a saved confirmation and public summary (accepted/pending alone is insufficient). Verify the bold Yeti Man Entry heading, compact AO/date/time, Temperature (2 points) and bold linked PAX, with audit details initially hidden. Expand More details, verify actor A attribution, regional audit timestamps and Entry ID, then collapse again. Modify must remain available in both states. Verify the unresolved-attendee/no-provisional-credit guidance.`,
   );
   firstId = verifySummary(await read(), {
     time: config.time,
@@ -152,7 +152,7 @@ scenario('modify_save', async () => {
 scenario('duplicate', async () => {
   const before = await snapshot();
   await confirm(
-    `Attempt a fresh manual Save for ${config.date} at ${config.time}, with different temperature/attendance. Verify a private existing-entry/Modify response, no new public record and no replaced attendance.`,
+    `Attempt a fresh manual Save for ${config.date} at ${config.time}, with different temperature/attendance. Verify a red actionable duplicate alert and existing-summary link in the private editable form. Check the complete proposed AO/date/time/temperature/PAX/DST offset is preserved. Change an input to verify it remains editable, then Cancel. Verify no new public record and no replaced attendance.`,
   );
   requireSmoke((await snapshot()) === before, 'DUPLICATE_CHANGED_PUBLIC_STATE');
 });
@@ -180,7 +180,7 @@ scenario('invalid_future', async () => {
 scenario('expired', async () => {
   const before = await snapshot();
   await confirm(
-    'Open and fill a fresh private form, then leave it untouched for 31 minutes after the last interaction. Save must report expiry without creating credit. Close it and reopen; verify current committed/settings state rather than a stale Save replay.',
+    'Open and fill a fresh private form, then leave it untouched for 31 minutes after the last interaction. Save must report expiry in a red alert without creating credit. Use Back / Edit inputs and verify a fresh form preserves all proposed values, requires explicit review of current settings/entry state and cannot replay the expired Save. Cancel afterward.',
   );
   requireSmoke((await snapshot()) === before, 'EXPIRED_ENTRY_CHANGED_PUBLIC_STATE');
 });

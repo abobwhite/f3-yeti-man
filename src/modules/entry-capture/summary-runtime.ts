@@ -1,5 +1,6 @@
 import type { App } from '@slack/bolt';
 import type { Db } from 'mongodb';
+import { z } from 'zod';
 import type { createEntryProvider } from '../entry-ledger/entries.ts';
 import { createSummaryOutbox } from '../entry-ledger/summary-outbox.ts';
 import {
@@ -91,6 +92,39 @@ export function createSummaryRuntime(options: {
       };
     },
   });
+  options.app.action('yeti_entry_details', async ({ ack, body }) => {
+    await ack();
+    try {
+      if (!('actions' in body) || !body.team?.id || !('container' in body)) return;
+      const action = z.object({ value: z.string() }).parse(body.actions[0]);
+      const target = z
+        .object({
+          entryId: z.uuid(),
+          revision: z.number().int().nonnegative(),
+          expanded: z.boolean(),
+        })
+        .parse(JSON.parse(action.value));
+      const origin = z
+        .object({ type: z.literal('message'), channel_id: z.string(), message_ts: z.string() })
+        .parse(body.container);
+      const context = await options.contexts.resolveWorkspaceContext({
+        teamId: body.team.id,
+        actorUserId: body.user.id,
+        appId: options.appId,
+      });
+      await delivery.requestDetails(
+        context,
+        target.entryId,
+        { channelId: origin.channel_id, messageTs: origin.message_ts },
+        target.revision,
+        target.expanded,
+      );
+    } catch {
+      options.app.logger.info(
+        'Entry details require a current canonical message and authorized local member.',
+      );
+    }
+  });
   return {
     delivery,
     async runOnce() {
@@ -104,6 +138,17 @@ export function createSummaryRuntime(options: {
         if (context.regionId !== refresh.regionId)
           throw new Error('SUMMARY_TENANT_MAPPING_CHANGED');
         await options.entries.queuePublicationRefresh(context, refresh);
+      }
+      const details = await views.nextDetails(new Date());
+      if (details?.detailsActorUserId) {
+        const context = await options.contexts.resolveWorkspaceContext({
+          teamId: details.teamId,
+          actorUserId: details.detailsActorUserId,
+          appId: options.appId,
+        });
+        if (context.regionId !== details.regionId)
+          throw new Error('SUMMARY_TENANT_MAPPING_CHANGED');
+        await delivery.refreshDetails(context, details.entryId);
       }
       const next = await outbox.next();
       if (!next) return;

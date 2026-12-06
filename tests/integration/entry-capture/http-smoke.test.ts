@@ -210,7 +210,7 @@ test('local signed HTTP flow confirms setup, private Save/Modify/Cancel and real
 
     await s.command('UADMIN', 'COTHER');
     await eventually(() => !!modal() && modal()?.id !== initial.id);
-    const draft = modal();
+    let draft = modal();
     assert.ok(draft);
     assert.match(JSON.stringify(draft), /static_select/);
     const config = await db.collection('regionConfigurations').findOne({ teamId: 'TLOCAL' });
@@ -230,12 +230,12 @@ test('local signed HTTP flow confirms setup, private Save/Modify/Cancel and real
       },
     });
     assert.equal(future.status, 200);
-    assert.deepEqual(await future.json(), {
-      response_action: 'errors',
-      errors: {
-        date: 'Workout start cannot be in the future. Choose a date and time at or before now in your region.',
-      },
-    });
+    const invalid = await future.json();
+    assert.equal(invalid.response_action, 'update');
+    assert.match(JSON.stringify(invalid.view), /cannot be in the future/);
+    assert.match(JSON.stringify(invalid.view), /"level":"error"/);
+    assert.match(JSON.stringify(invalid.view), /"initial_value":"20"/);
+    draft = { ...invalid.view, id: draft.id, hash: draft.hash };
     const futureDraftId = JSON.parse(String(draft.private_metadata)).id;
     assert.equal(
       await db.collection('operationalJobs').countDocuments({ payloadRef: futureDraftId }),
@@ -261,10 +261,56 @@ test('local signed HTTP flow confirms setup, private Save/Modify/Cancel and real
     assert.ok(saved);
     const summary = [...s.messages.values()][0];
     assert.equal(summary.channel, 'CAO');
-    assert.match(summary.text, /Created by\*: <@UADMIN>/);
+    assert.match(summary.text, /Created by\*: \*<@UADMIN>\*/);
     assert.match(summary.text, /2 points/);
     assert.equal(saved.version, 1);
     assert.deepEqual(saved.paxUserIds, ['UPAX']);
+
+    // A duplicate is rejected into the complete private draft, then corrected without rebuilding it.
+    const beforeDuplicateModal = modal()?.id;
+    await s.command('UADMIN', 'COTHER');
+    await eventually(() => !!modal() && modal()?.id !== beforeDuplicateModal);
+    const duplicateView = modal();
+    assert.ok(duplicateView);
+    const duplicateValues = {
+      ...values,
+      temperature: field('-10'),
+      offset: field('-06:00'),
+      pax: { value: { selected_users: ['UOTHER'] } },
+    };
+    const duplicateSave = await s.payload('view_submission', 'UADMIN', {
+      view: { ...duplicateView, state: { values: duplicateValues } },
+    });
+    assert.match(await duplicateSave.text(), /Save accepted/);
+    const duplicateId = JSON.parse(String(duplicateView.private_metadata)).id;
+    await eventually(
+      async () =>
+        (await db.collection('entryDrafts').findOne({ _id: duplicateId }))?.duplicate === true,
+    );
+    await eventually(
+      () =>
+        JSON.stringify(s.views.get(String(duplicateView.id))).includes('ENTRY_ALREADY_EXISTS') ||
+        JSON.stringify(s.views.get(String(duplicateView.id))).includes(
+          'No attendance was replaced',
+        ),
+    );
+    const recovered = s.views.get(String(duplicateView.id));
+    assert.ok(recovered);
+    assert.equal(recovered.callback_id, 'yeti_manual_submit');
+    assert.match(JSON.stringify(recovered), /"level":"error"/);
+    assert.match(JSON.stringify(recovered), /View existing entry/);
+    const retained = await db.collection('entryDrafts').findOne({ _id: duplicateId });
+    assert.deepEqual(retained?.values, {
+      aoId,
+      localDate: yesterday,
+      localStartTime: '05:30',
+      temperatureF: '-10',
+      paxUserIds: ['UOTHER'],
+      offset: '-06:00',
+    });
+    assert.equal((await db.collection('entries').findOne({ entryId: saved.entryId }))?.version, 1);
+    await s.payload('view_closed', 'UADMIN', { view: recovered });
+    assert.equal(await db.collection('entries').countDocuments({}), 1);
 
     const action = () => ({
       container: { type: 'message', channel_id: 'CAO', message_ts: summary.ts },
@@ -315,15 +361,15 @@ test('local signed HTTP flow confirms setup, private Save/Modify/Cancel and real
     });
     assert.equal(modify.status, 200);
     assert.match(await modify.text(), /Save accepted/);
-    await eventually(() => summary.text.includes('*Last modified by*: <@UOTHER>'));
-    assert.match(summary.text, /Created by\*: <@UADMIN>/);
+    await eventually(() => summary.text.includes('*Last modified by*: *<@UOTHER>*'));
+    assert.match(summary.text, /Created by\*: \*<@UADMIN>\*/);
     assert.match(summary.text, /5 points/);
     const current = await db.collection('entries').findOne({ entryId: saved.entryId });
     assert.equal(current?.version, 2);
     assert.deepEqual(new Set(current?.paxUserIds), new Set(['UPAX', 'UOTHER']));
     assert.equal(await db.collection('entries').countDocuments({}), 1);
     assert.equal(await db.collection('entryRevisions').countDocuments({}), 2);
-    assert.equal(await db.collection('operationReceipts').countDocuments({}), 2);
+    assert.equal(await db.collection('operationReceipts').countDocuments({}), 3);
     assert.equal(s.messages.size, 1);
     // A replayed/stale Cancel only closes that actor's disposable form.
     await s.payload('view_closed', 'UOTHER', { view: cancelled });
@@ -352,7 +398,7 @@ test('local signed HTTP flow confirms setup, private Save/Modify/Cancel and real
     assert.equal('errors' in notice, false);
     assert.ok(notice.view.blocks.every((block: { type: string }) => block.type !== 'input'));
     assert.match(JSON.stringify(notice.view), /expired/);
-    assert.match(JSON.stringify(notice.view), /No entry was saved/);
+    assert.match(JSON.stringify(notice.view), /inputs are retained/);
     assert.equal(notice.view.blocks[0].type, 'alert');
     assert.equal(notice.view.blocks[0].level, 'error');
     assert.equal(

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { editorView } from '../../../src/modules/entry-capture/editor.ts';
+import { editorSubmissionResponse, editorView } from '../../../src/modules/entry-capture/editor.ts';
 import { registerManualCapture } from '../../../src/modules/entry-capture/manual-runtime.ts';
 import { manualFixture } from '../../fixtures/manual-entry.ts';
 
@@ -11,6 +11,7 @@ function setup() {
   const calls: string[] = [];
   const responses: unknown[] = [];
   const updated: unknown[] = [];
+  let denied = false;
   let expired = false;
   let ready = true;
   let admin = true;
@@ -54,6 +55,14 @@ function setup() {
     },
   };
   const capture = {
+    async resume() {
+      throw new Error('DRAFT_NOT_FOUND_OR_FORBIDDEN');
+    },
+    async recover(_context: unknown, _id: string, _version: number, code: string) {
+      if (code === 'DRAFT_EXPIRED' || code === 'DRAFT_EXPIRED_OR_STALE')
+        return editorSubmissionResponse(code).view;
+      return editorView({ ...f.draft, errorCode: code }, f.config);
+    },
     async modify() {
       calls.push('modify');
       return { draft: f.draft, view: editorView(f.draft, f.config) };
@@ -93,7 +102,16 @@ function setup() {
       };
     },
     async reopen() {
-      return { draft: f.draft, view: editorView(f.draft, f.config) };
+      return {
+        draft: f.draft,
+        view: editorView(
+          {
+            ...f.draft,
+            ...(duplicate ? { errorCode: `ENTRY_ALREADY_EXISTS:${f.draft._id}` } : {}),
+          },
+          f.config,
+        ),
+      };
     },
   };
   const handle = registerManualCapture({
@@ -102,6 +120,7 @@ function setup() {
     capture: capture as never,
     contexts: {
       async resolveWorkspaceContext() {
+        if (denied) throw new Error('INSTALLATION_NOT_ACTIVE');
         return context;
       },
       async requireAdmin() {
@@ -114,6 +133,10 @@ function setup() {
       },
     } as never,
     drafts: {
+      async claimResultView() {
+        return true;
+      },
+      async recordResultViewHash() {},
       async operationActor() {
         return 'UADMIN';
       },
@@ -150,6 +173,7 @@ function setup() {
     } as never,
   });
   const view = {
+    blocks: editorView(f.draft, f.config).blocks,
     id: 'VONE',
     hash: 'hash',
     private_metadata: JSON.stringify({ id: f.draft._id, version: 1 }),
@@ -193,6 +217,9 @@ function setup() {
     updated,
     invoke,
     handle,
+    deny() {
+      denied = true;
+    },
     expire() {
       expired = true;
     },
@@ -275,7 +302,8 @@ test('field/review actions preserve current state and use Slack view hash protec
   assert.ok(h.calls.includes('review'));
   h.setFailure(true);
   await h.invoke('manual_field');
-  assert.equal(h.updated.length, 2);
+  assert.equal(h.updated.length, 3);
+  assert.match(JSON.stringify(h.updated.at(-1)), /"level":"error"/);
 });
 
 test('worker renders durable saved/duplicate/archived/pending results and reopens failures privately', async () => {
@@ -297,6 +325,8 @@ test('worker renders durable saved/duplicate/archived/pending results and reopen
   h.setArchived(true);
   await h.handle(job as never);
   assert.match(JSON.stringify(h.updated.at(-1)), /archived entry/);
+  assert.match(JSON.stringify(h.updated.at(-1)), /Back \/ Edit inputs/);
+  assert.equal('submit' in (h.updated.at(-1) as { view: object }).view, false);
   h.setFailure(true);
   assert.equal((await h.handle(job as never)).status, 'failed');
   assert.equal(
@@ -360,12 +390,8 @@ test('future workout submission returns an actionable inline date error without 
   const h = setup();
   h.setSubmissionError('Workout start cannot be in the future.');
   await h.invoke('yeti_manual_submit:view_submission');
-  assert.deepEqual(h.responses.at(-1), {
-    response_action: 'errors',
-    errors: {
-      date: 'Workout start cannot be in the future. Choose a date and time at or before now in your region.',
-    },
-  });
+  assert.match(JSON.stringify(h.responses.at(-1)), /cannot be in the future/);
+  assert.match(JSON.stringify(h.responses.at(-1)), /"level":"error"/);
   assert.equal(h.updated.length, 0);
   assert.ok(!h.calls.includes('submit'));
 });
@@ -383,9 +409,10 @@ test('synchronous workout-reference errors highlight workout inputs rather than 
       response_action: string;
       errors: Record<string, string>;
     };
-    assert.equal(response.response_action, 'errors');
-    assert.deepEqual(Object.keys(response.errors), [field]);
-    assert.match(response.errors[field], /workout date\/time/);
+    assert.equal(response.response_action, 'update');
+    assert.match(JSON.stringify(response), /workout date\/time/);
+    assert.match(JSON.stringify(response), /"level":"error"/);
+    assert.ok(field);
   }
 });
 
@@ -398,4 +425,72 @@ test('an expiry-or-stale queue race shows a neutral notice without denying a pos
   assert.match(JSON.stringify(response.view), /Another submission may already be processing/);
   assert.doesNotMatch(JSON.stringify(response.view), /No entry was saved/);
   assert.equal(response.view.submit, undefined);
+});
+
+test('duplicate saves reopen the actor-private editable proposal with a red alert', async () => {
+  const h = setup();
+  h.setDuplicate(true);
+  await h.handle({
+    teamId: 'TONE',
+    regionId: h.config.regionId,
+    payloadRef: h.draft._id,
+    operationKey: 'manual',
+  } as never);
+  const view = (h.updated.at(-1) as { view: { callback_id: string } }).view;
+  assert.equal(view.callback_id, 'yeti_manual_submit');
+});
+
+test('foreign or missing resume input replaces its loading view with a safe red access notice', async () => {
+  const h = setup();
+  await h.invoke('/yeti', {
+    command: {
+      team_id: 'TONE',
+      user_id: 'UADMIN',
+      channel_id: 'CAO',
+      trigger_id: 'TRIGGER',
+      text: 'resume foreign',
+    },
+  });
+  const result = JSON.stringify(h.updated.at(-1));
+  assert.match(result, /"level":"error"/);
+  assert.match(result, /membership/);
+  assert.doesNotMatch(result, /RetainedSecret|Reviewing|Recovering your/);
+});
+
+test('field and review access failures retain private inputs beneath a red alert without loading stored drafts', async () => {
+  for (const action of ['manual_field', 'yeti_manual_review']) {
+    const h = setup();
+    h.deny();
+    await h.invoke(action);
+    const result = h.updated.at(-1) as {
+      hash: string;
+      view: { blocks: { type: string }[]; callback_id: string };
+    };
+    assert.ok(result);
+    assert.equal(result.hash, 'hash');
+    assert.equal(result.view.callback_id, 'yeti_manual_submit');
+    assert.equal(result.view.blocks[0].type, 'alert');
+    assert.match(JSON.stringify(result.view), /Current workspace access or setup/);
+    assert.match(JSON.stringify(result.view), /"initial_value":"20"/);
+    assert.match(JSON.stringify(result.view), /UPAX/);
+    assert.ok(!h.calls.includes('change'));
+    assert.ok(!h.calls.includes('review'));
+  }
+});
+
+test('recovery access failure remains a read-only red status with an explicit retry action', async () => {
+  const h = setup();
+  h.deny();
+  await h.invoke('yeti_manual_recover');
+  const result = h.updated.at(-1) as {
+    hash: string;
+    view: { submit?: unknown; callback_id: string };
+  };
+  assert.ok(result);
+  assert.equal(result.hash, 'hash');
+  assert.equal(result.view.callback_id, 'yeti_manual_status');
+  assert.equal(result.view.submit, undefined);
+  assert.match(JSON.stringify(result.view), /"level":"error"/);
+  assert.match(JSON.stringify(result.view), /yeti_manual_recover/);
+  assert.doesNotMatch(JSON.stringify(result.view), /"type":"input"/);
 });

@@ -39,6 +39,8 @@ export const draftSchema = z.object({
   expiresAt: z.date(),
   createdAt: z.date(),
   viewId: z.string().optional(),
+  resultViewStarted: z.boolean().optional(),
+  resultViewHash: z.string().optional(),
   operationKey: z.string().optional(),
   receiptEntryId: z.uuid().optional(),
   duplicate: z.boolean().optional(),
@@ -90,9 +92,20 @@ export function createDraftRepository(db: Db, client: MongoClient) {
       before: EntryDraft,
       after: EntryDraft,
       session?: ClientSession,
+      guardResultView = false,
     ) {
       const result = await drafts.replaceOne(
-        { ...scope(context, before._id), version: before.version, status: before.status },
+        {
+          ...scope(context, before._id),
+          version: before.version,
+          status: before.status,
+          ...(guardResultView
+            ? {
+                resultViewStarted: before.resultViewStarted ?? { $exists: false },
+                resultViewHash: before.resultViewHash ?? { $exists: false },
+              }
+            : {}),
+        },
         draftSchema.parse(after),
         { session },
       );
@@ -129,6 +142,24 @@ export function createDraftRepository(db: Db, client: MongoClient) {
       } finally {
         await session.endSession();
       }
+    },
+    async claimResultView(context: WorkspaceContext, draft: EntryDraft) {
+      const result = await drafts.updateOne(
+        {
+          ...scope(context, draft._id),
+          version: draft.version,
+          status: draft.status,
+          resultViewStarted: { $ne: true },
+        },
+        { $set: { resultViewStarted: true } },
+      );
+      return result.matchedCount === 1;
+    },
+    async recordResultViewHash(context: WorkspaceContext, draft: EntryDraft, hash: string) {
+      await drafts.updateOne(
+        { ...scope(context, draft._id), version: draft.version, operationKey: draft.operationKey },
+        { $set: { resultViewHash: hash } },
+      );
     },
     async operationActor(teamId: string, regionId: string, id: string) {
       const raw = await drafts.findOne({ _id: z.uuid().parse(id), teamId, regionId });

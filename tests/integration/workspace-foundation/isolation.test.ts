@@ -293,9 +293,12 @@ test('verified contexts isolate same labels, member and destination checks, and 
           { $set: { adminUserIds: ['UOTHER'] } },
           { session: revocation },
         );
-      const pendingCommit = provider.withAdminCommit(first, async () => true);
+      const pendingCommit = assert.rejects(
+        provider.withAdminCommit(first, async () => true),
+        /NOT_FOUND_OR_FORBIDDEN/,
+      );
       await revocation.commitTransaction();
-      await assert.rejects(pendingCommit, /NOT_FOUND_OR_FORBIDDEN/);
+      await pendingCommit;
     } finally {
       await revocation.endSession();
     }

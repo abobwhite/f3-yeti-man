@@ -1,9 +1,24 @@
-type Options = { apiKey?: string; fetch?: typeof fetch };
-const origin = 'https://api.f3nation.com';
+type Options = { baseUrl?: string; apiKey?: string; fetch?: typeof fetch };
 const maximumBytes = 1_048_576;
 
-/** Fixed-origin, read-only transport. Upstream bodies/errors never become user messages. */
+/** Configured-origin, read-only transport. Upstream bodies/errors never become user messages. */
 export function createF3NationClient(options: Options = {}) {
+  let base: URL;
+  try {
+    base = new URL(options.baseUrl ?? 'https://staging.api.f3nation.com');
+  } catch {
+    throw new Error('F3_API_INVALID_BASE_URL');
+  }
+  if (
+    base.protocol !== 'https:' ||
+    base.username ||
+    base.password ||
+    base.pathname !== '/' ||
+    base.search ||
+    base.hash
+  )
+    throw new Error('F3_API_INVALID_BASE_URL');
+  const origin = base.origin;
   const request = options.fetch ?? fetch;
   return {
     async get(

@@ -18,6 +18,8 @@ test('opt-in startup seed waits for real OAuth then makes private capture usable
     );
     assert.equal(await db.collection('seasons').countDocuments({ teamId: 'TLOCAL' }), 1);
     assert.equal(await db.collection('configurationRevisions').countDocuments({}), 1);
+    assert.ok(s.f3Requests.length > 0);
+    assert.ok(s.f3Requests.every((url) => url.origin === 'https://f3-fixture.invalid'));
     assert.equal(await db.collection('entries').countDocuments({}), 0);
     assert.equal(s.messages.size, 0);
     assert.equal((await s.command('UADMIN', 'CAO')).status, 200);

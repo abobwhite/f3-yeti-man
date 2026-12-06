@@ -1,3 +1,4 @@
+import type { Block } from '@slack/types';
 import { z } from 'zod';
 import { timeOption } from '../../shared/clock-times.ts';
 import {
@@ -100,9 +101,18 @@ export function readEditorValues(raw: unknown, draft: EntryDraft): EditorValues 
         : (field(`time_${draft.timeGeneration}`)?.selected_option?.value ??
           field(`time_${draft.timeGeneration}`)?.selected_time ??
           draft.values.localStartTime),
-    temperatureF: field('temperature')?.value ?? '',
-    paxUserIds: [...new Set([...(field('pax')?.selected_users ?? []), ...retained])],
-    offset: field('offset')?.value ?? '',
+    temperatureF: field('temperature')
+      ? (field('temperature')?.value ?? '')
+      : draft.values.temperatureF,
+    paxUserIds: [
+      ...new Set([
+        ...(field('pax')
+          ? (field('pax')?.selected_users ?? [])
+          : draft.values.paxUserIds.filter((id) => !historical.includes(id))),
+        ...retained,
+      ]),
+    ],
+    offset: field('offset') ? (field('offset')?.value ?? '') : draft.values.offset,
   };
 }
 export function refreshDraft(
@@ -305,13 +315,32 @@ export function editorView(draft: EntryDraft, config: ReadyConfiguration) {
     ],
   };
 }
-export function privateStatusView(text: string, level?: 'error') {
+export function privateStatusView(
+  text: string,
+  level?: 'error',
+  recovery?: Pick<EntryDraft, '_id' | 'version'> & Partial<Pick<EntryDraft, 'status'>>,
+) {
   return {
     type: 'modal' as const,
     callback_id: 'yeti_manual_status',
     title: plainText('Yeti Man entry'),
     close: plainText('Close'),
-    blocks: [level === 'error' ? modalErrorBlock(text) : sectionBlock(text)],
+    ...(recovery
+      ? { private_metadata: JSON.stringify({ id: recovery._id, version: recovery.version }) }
+      : {}),
+    blocks: [
+      level === 'error' ? modalErrorBlock(text) : sectionBlock(text),
+      ...(recovery
+        ? [
+            actionBlock(
+              button(
+                recovery.status === 'queued' ? 'Check save result' : 'Back / Edit inputs',
+                'yeti_manual_recover',
+              ),
+            ),
+          ]
+        : []),
+    ],
   };
 }
 
@@ -327,4 +356,27 @@ export function editorSubmissionResponse(code: string) {
     };
   }
   return { response_action: 'errors' as const, errors: editorSubmissionErrors(code) };
+}
+
+/** A failed context lookup must not echo another actor's draft or discard Slack's current inputs. */
+export function retainedEditorError(
+  view: { private_metadata: string; blocks: Block[] },
+  code: string,
+) {
+  return {
+    type: 'modal' as const,
+    callback_id: 'yeti_manual_submit',
+    notify_on_close: true,
+    private_metadata: view.private_metadata,
+    title: plainText('Yeti Man entry'),
+    submit: plainText('Save'),
+    close: plainText('Cancel'),
+    blocks: [
+      modalErrorBlock(editorErrorMessage(code)),
+      ...view.blocks.filter(
+        (block) =>
+          typeof block === 'object' && block !== null && 'type' in block && block.type !== 'alert',
+      ),
+    ].slice(0, 100),
+  };
 }

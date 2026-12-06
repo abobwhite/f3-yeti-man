@@ -243,3 +243,36 @@ test('form-wide failures use error alerts while retaining proposals and review c
   }
   assert.ok(privateStatusView('Saved.').blocks.every((block) => String(block.type) !== 'alert'));
 });
+
+test('partial intermediate view state retains every absent proposal field', () => {
+  const f = manualFixture();
+  const draft = {
+    ...f.draft,
+    values: { ...f.values, offset: '-06:00', paxUserIds: ['UPAX', 'UOTHER'] },
+  };
+  assert.deepEqual(readEditorValues({}, draft), draft.values);
+  const status = privateStatusView('Inputs retained', 'error', draft);
+  assert.match(JSON.stringify(status), /yeti_manual_recover/);
+  assert.match(JSON.stringify(status), /Back \/ Edit inputs/);
+  assert.deepEqual(readMetadata(status.private_metadata ?? ''), {
+    id: draft._id,
+    version: draft.version,
+  });
+});
+
+test('explicit null text values clear temperature and DST offset rather than restoring old input', () => {
+  const f = manualFixture();
+  const draft = { ...f.draft, values: { ...f.values, offset: '-06:00' } };
+  const cleared = readEditorValues(
+    { temperature: { value: { value: null } }, offset: { value: { value: null } } },
+    draft,
+  );
+  assert.equal(cleared.temperatureF, '');
+  assert.equal(cleared.offset, '');
+  assert.deepEqual(
+    readEditorValues({ pax: { value: { selected_users: null } } }, draft).paxUserIds,
+    [],
+  );
+  assert.equal(readEditorValues({}, draft).temperatureF, '20');
+  assert.equal(readEditorValues({}, draft).offset, '-06:00');
+});

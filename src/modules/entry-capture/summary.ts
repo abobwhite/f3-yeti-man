@@ -12,41 +12,63 @@ export interface SummaryState {
 const escapeSlackText = (text: string) =>
   text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
 
-export function renderSummary({ entry, aoName, locked, warnings }: SummaryState) {
+/** A shared message disclosure, rendered with supported buttons and chat.update. */
+export function renderSummary(
+  { entry, aoName, locked, warnings }: SummaryState,
+  details: { expanded?: boolean; revision?: number } = {},
+) {
   const reference = entry.workoutReference;
-  const lines = [
-    `*${escapeSlackText(aoName)}* · ${displayWorkoutDate(reference.localDate)} · ${reference.localStartTime} ${escapeSlackText(reference.timezone)}`,
+  const body = [
+    '*Yeti Man Entry*',
+    `*${escapeSlackText(aoName)}* · ${displayWorkoutDate(reference.localDate)} · ${reference.localStartTime}`,
     `*Temperature*: ${entry.temperatureF}°F (${entry.pointsPerPax} points)`,
-    `*PAX*: ${entry.paxUserIds.map((id) => `<@${id}>`).join(', ')}`,
-    `*Created by*: <@${entry.createdBy}> · ${displayRegionalTimestamp(entry.createdAt, reference.timezone)}`,
-    `*Last modified by*: <@${entry.updatedBy}> · ${displayRegionalTimestamp(entry.updatedAt, reference.timezone)}`,
-    `*Entry ID*: ${entry.entryId}`,
+    `*PAX*: ${entry.paxUserIds.map((id) => `*<@${id}>*`).join(', ')}`,
     ...warnings.map((warning) => `Warning: ${escapeSlackText(warning)}`),
     ...(entry.status === 'archived' ? ['Archived — excluded from competition credit.'] : []),
     ...(locked ? ['Season locked — modifications unavailable.'] : []),
   ];
-  // Keep each section within Slack's 3000-character limit, including large rosters.
-  const sections = lines.flatMap((line) => {
-    if (line.length <= 2900) return [line];
-    const words = line.split(' ');
+  const timestamp = (date: Date) =>
+    displayRegionalTimestamp(date, reference.timezone).replace(` ${reference.timezone}`, '');
+  const audit = [
+    `    *Created by*: *<@${entry.createdBy}>* · ${timestamp(entry.createdAt)}`,
+    `    *Last modified by*: *<@${entry.updatedBy}>* · ${timestamp(entry.updatedAt)}`,
+    `    *Entry ID*: ${entry.entryId}`,
+    `    *Timezone*: ${escapeSlackText(reference.timezone)}`,
+  ];
+  const sections = (text: string) => {
     const chunks: string[] = [];
-    for (const word of words) {
+    for (const word of text.split(/(?<=\s)/)) {
+      if (word.length > 2900) throw new Error('SUMMARY_TOO_LARGE');
       if (!chunks.length || chunks[chunks.length - 1].length + word.length > 2900)
         chunks.push(word);
-      else chunks[chunks.length - 1] += ` ${word}`;
+      else chunks[chunks.length - 1] += word;
     }
-    return chunks;
-  });
-  if (
-    sections.length > 47 ||
-    lines.join('\n').length > 39_000 ||
-    sections.some((line) => line.length > 3000)
-  )
-    throw new Error('SUMMARY_TOO_LARGE');
+    return chunks.map(sectionBlock);
+  };
+  const fallback = [...body, ...audit].join('\n');
+  const content = sections(body.join('\n'));
+  if (fallback.length > 39_000 || content.length > 44) throw new Error('SUMMARY_TOO_LARGE');
+  const expanded = details.expanded ?? false;
+  const disclosure = {
+    ...button(
+      expanded ? 'More details ▾' : 'More details >',
+      'yeti_entry_details',
+      JSON.stringify({
+        entryId: entry.entryId,
+        revision: details.revision ?? 0,
+        expanded: !expanded,
+      }),
+    ),
+    accessibility_label: expanded
+      ? 'Collapse entry audit details for everyone'
+      : 'Expand entry audit details for everyone',
+  };
   return {
-    text: ['Yeti Man entry', ...lines].join('\n'),
+    text: fallback,
     blocks: [
-      ...sections.map(sectionBlock),
+      ...content,
+      actionBlock(disclosure),
+      ...(expanded ? sections(audit.join('\n')) : []),
       ...(entry.status === 'active' && !locked
         ? [actionBlock(button('Modify', 'yeti_entry_modify', entry.entryId))]
         : []),

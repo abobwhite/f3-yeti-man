@@ -746,3 +746,38 @@ test('season commands queue atomically and persist a replayable committed outcom
     await state.harness.close();
   }
 });
+
+test('failed durable summary refresh insertion rolls back the season lock and lifecycle audit', async () => {
+  const s = await setup();
+  try {
+    const season = await s.provider.configureSeason(
+      s.context,
+      suggestWinterSeason(2026, 'UTC'),
+      undefined,
+      'refresh-season',
+      'Setup',
+    );
+    await s.db.createCollection('scoreSummaryRefreshes', {
+      validator: { $jsonSchema: { required: ['rejectTestManifest'] } },
+    });
+    await assert.rejects(
+      s.provider.setSeasonLock(
+        s.context,
+        season.seasonId,
+        true,
+        season.version,
+        'rollback-lock',
+        'Close',
+      ),
+      /validation/,
+    );
+    assert.deepEqual(
+      await s.repository.get(s.context.teamId, s.context.regionId, season.seasonId),
+      season,
+    );
+    assert.equal(await s.db.collection('seasonAudit').countDocuments({ action: 'lock' }), 0);
+    assert.equal(await s.db.collection('scoreSummaryRefreshes').countDocuments({}), 0);
+  } finally {
+    await s.harness.close();
+  }
+});

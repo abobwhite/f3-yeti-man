@@ -178,7 +178,7 @@ test('installation store rejects unverified app and org-wide installation', asyn
   }
 });
 
-test('only current local Slack workspace admins can install or reinstall; rejected attempts preserve active credentials', async () => {
+test('Slack-authorized members can install or reinstall; invalid identities preserve active credentials', async () => {
   const harness = await openIntegrationDatabase();
   try {
     const { db } = harness.connection;
@@ -191,7 +191,7 @@ test('only current local Slack workspace admins can install or reinstall; reject
       ok: true,
       user: { id: 'UINSTALL1', team_id: 'TONE', deleted: false, is_admin: false },
     };
-    // Retained app designation alone cannot authorize installation after uninstall.
+    // Reinstall by an ordinary member preserves retained app designations.
     const retainedRegions = db.collection('regions');
     await retainedRegions.insertOne({
       _id: 'TONE',
@@ -199,19 +199,11 @@ test('only current local Slack workspace admins can install or reinstall; reject
       regionId: crypto.randomUUID(),
       adminUserIds: ['UINSTALL1'],
     });
-    await assert.rejects(
-      store.storeInstallation(installation('TONE', 'xoxb-rejected')),
-      /SLACK_WORKSPACE_ADMIN_REQUIRED/,
-    );
-    assert.equal(await db.collection('installations').countDocuments({}), 0);
-    response = {
-      ok: true,
-      user: { id: 'UINSTALL1', team_id: 'TONE', deleted: false, is_admin: true },
-    };
     await store.storeInstallation(installation('TONE', 'xoxb-valid'));
+    await store.storeInstallation(installation('TONE', 'xoxb-member-reinstalled'));
+    assert.deepEqual((await retainedRegions.findOne({ _id: 'TONE' }))?.adminUserIds, ['UINSTALL1']);
     const before = await db.collection('installations').findOne({ _id: 'TONE' });
     for (response of [
-      { ok: true, user: { id: 'UINSTALL1', team_id: 'TONE', deleted: false, is_admin: false } },
       { ok: true, user: { id: 'UINSTALL1', team_id: 'TTWO', deleted: false, is_admin: true } },
       { ok: true, user: { id: 'UINSTALL1', team_id: 'TONE', deleted: true, is_admin: true } },
       {
@@ -222,7 +214,7 @@ test('only current local Slack workspace admins can install or reinstall; reject
     ]) {
       await assert.rejects(
         store.storeInstallation(installation('TONE', 'xoxb-rejected')),
-        /SLACK_WORKSPACE_ADMIN_REQUIRED/,
+        /SLACK_INSTALLER_UNVERIFIED/,
       );
       assert.deepEqual(await db.collection('installations').findOne({ _id: 'TONE' }), before);
     }

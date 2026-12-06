@@ -9,12 +9,12 @@ import type { HandlerResult } from '../workspace-foundation/dispatcher.ts';
 import type { Operation } from '../workspace-foundation/operations.ts';
 import { setupRequiredMessage } from '../workspace-foundation/setup-status.ts';
 import type { createTenantSlackClients } from '../workspace-foundation/tenant-slack.ts';
-import type { createDraftRepository } from './drafts.ts';
+import type { createDraftRepository, EntryDraft } from './drafts.ts';
 import {
   editorErrorMessage,
-  editorSubmissionResponse,
   privateStatusView,
   readMetadata,
+  retainedEditorError,
 } from './editor.ts';
 import type { createManualCapture } from './manual-command.ts';
 import { captureHelp, manualCommandKind } from './manual-command.ts';
@@ -60,6 +60,29 @@ export function registerManualCapture(options: {
       return;
     }
     try {
+      if (command.text.trim().split(/\s+/)[0]?.toLowerCase() === 'resume') {
+        const parts = command.text.trim().split(/\s+/);
+        if (parts.length !== 2) throw new Error('DRAFT_ID_REQUIRED');
+        const opened = await client.views.open({
+          trigger_id: command.trigger_id,
+          view: privateStatusView('Recovering your private inputs…'),
+        });
+        if (opened.view?.id) {
+          try {
+            const view = await capture.resume(context, parts[1], client);
+            await client.views.update({ view_id: opened.view.id, view });
+          } catch (error) {
+            await client.views.update({
+              view_id: opened.view.id,
+              view: privateStatusView(
+                editorErrorMessage(error instanceof Error ? error.message : 'SAVE_FAILED'),
+                'error',
+              ),
+            });
+          }
+        }
+        return;
+      }
       const entryId = editCommandId(command.text);
       if (entryId) {
         await openModification(context, entryId, command.channel_id, command.trigger_id, client);
@@ -68,7 +91,7 @@ export function registerManualCapture(options: {
     } catch {
       await respond({
         response_type: 'ephemeral',
-        text: 'Use /yeti edit <entry ID>. Find the ID on the saved summary.',
+        text: 'Use /yeti edit <entry ID>. Find the ID on the saved summary. For retained private input use /yeti resume <draft ID> shown on its recovery notice.',
       });
       return;
     }
@@ -128,22 +151,107 @@ export function registerManualCapture(options: {
         body.actions[0].block_id,
       );
       await client.views.update({ view_id: body.view.id, hash: body.view.hash, view });
-    } catch {
-      app.logger.info('Private entry refresh requires current form state.');
+    } catch (error) {
+      try {
+        const context = await resolve(body.team.id, body.user.id);
+        const metadata = readMetadata(body.view.private_metadata);
+        const current = await options.drafts.get(context, metadata.id);
+        if (current.status !== 'editing' || current.version !== metadata.version) return;
+        const view = await capture.recover(
+          context,
+          metadata.id,
+          metadata.version,
+          error instanceof Error ? error.message : 'INVALID_ENTRY',
+          body.view.state.values,
+        );
+        await client.views.update({ view_id: body.view.id, hash: body.view.hash, view });
+      } catch (recoveryError) {
+        try {
+          await client.views.update({
+            view_id: body.view.id,
+            hash: body.view.hash,
+            view: retainedEditorError(
+              body.view,
+              recoveryError instanceof Error ? recoveryError.message : 'SAVE_FAILED',
+            ),
+          });
+        } catch {
+          app.logger.info('Private entry refresh requires current form state and access.');
+        }
+      }
     }
   });
   app.action('yeti_manual_review', async ({ ack, body, client }) => {
     await ack();
     if (!('view' in body) || !body.view || !body.team?.id) return;
-    const context = await resolve(body.team.id, body.user.id);
-    const metadata = readMetadata(body.view.private_metadata);
-    const view = await capture.review(
-      context,
-      metadata.id,
-      metadata.version,
-      body.view.state.values,
-    );
-    await client.views.update({ view_id: body.view.id, hash: body.view.hash, view });
+    try {
+      const context = await resolve(body.team.id, body.user.id);
+      const metadata = readMetadata(body.view.private_metadata);
+      let view: Awaited<ReturnType<typeof capture.recover>>;
+      try {
+        view = await capture.review(context, metadata.id, metadata.version, body.view.state.values);
+      } catch (error) {
+        view = await capture.recover(
+          context,
+          metadata.id,
+          metadata.version,
+          error instanceof Error ? error.message : 'SAVE_FAILED',
+          body.view.state.values,
+        );
+      }
+      await client.views.update({ view_id: body.view.id, hash: body.view.hash, view });
+    } catch (error) {
+      try {
+        await client.views.update({
+          view_id: body.view.id,
+          hash: body.view.hash,
+          view: retainedEditorError(
+            body.view,
+            error instanceof Error ? error.message : 'SAVE_FAILED',
+          ),
+        });
+      } catch {
+        app.logger.info('Private entry review requires current form state and access.');
+      }
+    }
+  });
+  app.action('yeti_manual_recover', async ({ ack, body, client }) => {
+    await ack();
+    if (!('view' in body) || !body.view || !body.team?.id) return;
+    try {
+      const context = await resolve(body.team.id, body.user.id);
+      const metadata = readMetadata(body.view.private_metadata);
+      const view = await capture.recover(
+        context,
+        metadata.id,
+        metadata.version,
+        'REVIEW_CURRENT_ENTRY',
+        undefined,
+        true,
+      );
+      await client.views.update({ view_id: body.view.id, hash: body.view.hash, view });
+    } catch (error) {
+      try {
+        let recovery: { _id: string; version: number } | undefined;
+        try {
+          const metadata = readMetadata(body.view.private_metadata);
+          recovery = { _id: metadata.id, version: metadata.version };
+        } catch {
+          /* Invalid metadata cannot supply a retry target. */
+        }
+        await client.views.update({
+          view_id: body.view.id,
+          hash: body.view.hash,
+          view: privateStatusView(
+            editorErrorMessage(error instanceof Error ? error.message : 'SAVE_FAILED'),
+            'error',
+            recovery,
+          ),
+        });
+      } catch {
+        app.logger.info('Private entry recovery requires current workspace access.');
+      }
+    }
   });
   app.view(
     { callback_id: 'yeti_manual_submit', type: 'view_submission' },
@@ -151,17 +259,41 @@ export function registerManualCapture(options: {
       try {
         const context = await resolve(body.team?.id ?? '', body.user.id);
         const metadata = readMetadata(view.private_metadata);
-        await capture.submit(context, metadata.id, metadata.version, view.state.values, view.id);
+        const queued = await capture.submit(
+          context,
+          metadata.id,
+          metadata.version,
+          view.state.values,
+          view.id,
+        );
         await ack({
           response_action: 'update',
           view: privateStatusView(
             'Save accepted; validating and committing your entry. Competition credit is not confirmed yet.',
+            undefined,
+            queued,
           ),
         });
       } catch (error) {
-        await ack(
-          editorSubmissionResponse(error instanceof Error ? error.message : 'INVALID_ENTRY'),
-        );
+        const code = error instanceof Error ? error.message : 'INVALID_ENTRY';
+        try {
+          const context = await resolve(body.team?.id ?? '', body.user.id);
+          const metadata = readMetadata(view.private_metadata);
+          await ack({
+            response_action: 'update',
+            view: await capture.recover(
+              context,
+              metadata.id,
+              metadata.version,
+              code,
+              view.state.values,
+            ),
+          });
+        } catch {
+          // Identical block/action IDs preserve Slack's existing private input state.
+          // No stored draft is exposed when the actor's current access cannot be resolved.
+          await ack({ response_action: 'update', view: retainedEditorError(view, code) });
+        }
       }
     },
   );
@@ -180,14 +312,29 @@ export function registerManualCapture(options: {
     view:
       | ReturnType<typeof privateStatusView>
       | ReturnType<typeof import('./editor.ts').editorView>,
+    expected?: EntryDraft,
   ) {
     if (!viewId) return;
     try {
-      await app.client.views.update({
-        token: await options.tenantSlack.token(context.teamId),
+      const token = await options.tenantSlack.token(context.teamId);
+      let hash: string | undefined;
+      if (expected) {
+        const current = await options.drafts.get(context, expected._id);
+        if (current.version !== expected.version || current.operationKey !== expected.operationKey)
+          return;
+        hash = current.resultViewHash;
+        // Consume the sole hashless pending -> result transition before contacting Slack.
+        // A crash or missing Slack response must fail closed, never overwrite an exposed editor.
+        if (!hash && !(await options.drafts.claimResultView(context, current))) return;
+      }
+      const result = await app.client.views.update({
+        token,
         view_id: viewId,
+        ...(hash ? { hash } : {}),
         view,
       });
+      if (expected && result.view?.hash)
+        await options.drafts.recordResultViewHash(context, expected, result.view.hash);
     } catch {
       app.logger.info('Private entry result retained; original modal is unavailable.');
     }
@@ -214,7 +361,20 @@ export function registerManualCapture(options: {
           ? `An archived entry already exists for this workout. No new credit was awarded.\n${confirmation.text.replace('Saved.', '').replace('Saved;', 'Summary:')}`
           : `An entry already exists for this workout. Use Modify on its saved summary. No attendance was replaced.\n${confirmation.text.replace('Saved.', '').replace('Saved;', 'Summary:')}`
         : confirmation.text;
-      await update(context, result.draft.viewId, privateStatusView(text));
+      const latest = await options.drafts.get(context, job.payloadRef);
+      if (latest.version !== result.draft.version || latest.status !== result.draft.status)
+        return { status: 'succeeded', resultCode: 'DRAFT_RESULT_SUPERSEDED' };
+      if (result.duplicate && result.entry.status === 'archived') {
+        await update(
+          context,
+          result.draft.viewId,
+          privateStatusView(text, 'error', result.draft),
+          result.draft,
+        );
+      } else if (result.duplicate) {
+        const reopened = await capture.reopen(context, result.draft._id);
+        await update(context, result.draft.viewId, reopened.view, result.draft);
+      } else await update(context, result.draft.viewId, privateStatusView(text), result.draft);
       if (confirmation.text.includes('pending'))
         return {
           status: 'pending',
@@ -228,11 +388,28 @@ export function registerManualCapture(options: {
       };
     } catch {
       const draft = await options.drafts.get(context, job.payloadRef);
-      if (draft.status === 'queued' || draft.status === 'saved')
+      if (draft.status === 'cancelled')
+        return { status: 'succeeded', resultCode: 'DRAFT_RESULT_SUPERSEDED' };
+      if (draft.operationKey && draft.operationKey !== job.operationKey)
+        return { status: 'succeeded', resultCode: 'DRAFT_RESULT_SUPERSEDED' };
+      if (draft.status === 'queued' || draft.status === 'saved') {
+        await update(
+          context,
+          draft.viewId,
+          privateStatusView(
+            draft.status === 'saved'
+              ? 'Your entry is committed. Its Slack summary is pending; delivery will retry automatically. Your proposed inputs are retained privately.'
+              : 'The save is still awaiting confirmation and will retry automatically. Your full proposed input is retained privately; do not submit another entry while this Save is processing.',
+            draft.status === 'queued' ? 'error' : undefined,
+            draft,
+          ),
+          draft,
+        );
         return { status: 'pending', resultCode: 'ENTRY_COMMIT_RETRY', retryAfterMs: 1000 };
+      }
       try {
         const reopened = await capture.reopen(context, draft._id);
-        await update(context, draft.viewId, reopened.view);
+        await update(context, draft.viewId, reopened.view, draft);
       } catch {
         await update(
           context,
@@ -240,7 +417,9 @@ export function registerManualCapture(options: {
           privateStatusView(
             'Setup changed or is incomplete. Your proposed values are retained privately; open /yeti configure before retrying.',
             'error',
+            draft,
           ),
+          draft,
         );
       }
       return { status: 'failed', resultCode: 'ENTRY_VALIDATION_REQUIRES_REVIEW' };
