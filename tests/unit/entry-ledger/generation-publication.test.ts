@@ -121,7 +121,7 @@ test('publication validates immutable audit intent, exact fact identity and reco
     reason: 'Reviewed',
   };
   const generationId = randomUUID();
-  const { buildRefreshJobs } = await import(
+  const { buildRefreshJobs, refreshSchema } = await import(
     '../../../src/modules/entry-ledger/generation-refreshes.ts'
   );
   const refresh = {
@@ -144,6 +144,16 @@ test('publication validates immutable audit intent, exact fact identity and reco
     buildRefreshJobs([fact], { ...refresh, phase: 'completed' })[0].operationKey,
     job.operationKey,
   );
+  const lifecycle = refreshSchema.parse({
+    ...refresh,
+    phase: 'season-state',
+    generationId: undefined,
+  });
+  const lifecycleJob = buildRefreshJobs([fact], lifecycle)[0];
+  assert.match(lifecycleJob.operationKey, /^season:/);
+  assert.equal(lifecycleJob.desiredGenerationId, undefined);
+  assert.equal(lifecycleJob.desiredRevision, fact.version);
+  assert.equal(refreshSchema.safeParse({ ...refresh, generationId: undefined }).success, false);
   assert.throws(() => buildRefreshJobs([{ ...fact, teamId: 'TTWO' }], refresh), /TENANT_MISMATCH/);
   assert.throws(
     () => buildRefreshJobs([{ ...fact, regionId: randomUUID() }], refresh),

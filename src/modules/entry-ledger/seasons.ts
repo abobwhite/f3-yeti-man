@@ -4,6 +4,7 @@ import { z } from 'zod';
 import type { ScoringBand } from '../../shared/scoring-bands.ts';
 import { assertWorkspaceContext, type WorkspaceContext } from '../workspace-foundation/context.ts';
 import { entrySchema } from './entry-repository.ts';
+import { queueSeasonSummaryRefresh } from './generation-refreshes.ts';
 import { publishedEntries } from './published-scores.ts';
 import { scoringImpact } from './scoring-preview-rules.ts';
 import {
@@ -335,6 +336,8 @@ export function createSeasonProvider(db: Db, admin: AdminBoundary, now = () => n
           after.pendingScoringOperationId = operationId;
           after.mutationFence++;
         }
+        if (before && before.locked !== after.locked)
+          await queueSeasonSummaryRefresh(db, context, after.seasonId, session, timestamp);
         await repository.audit(
           {
             teamId: context.teamId,

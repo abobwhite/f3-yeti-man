@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { createSeasonProvider } from '../../../src/modules/entry-ledger/seasons.ts';
+import { createWorkspaceContextProvider } from '../../../src/modules/workspace-foundation/context.ts';
 import { eventually, httpSmoke } from '../../fixtures/http-smoke.ts';
 
 test('signed summary disclosure updates one canonical message, rejects stale or forged origins and preserves ledger history', async () => {
@@ -84,6 +86,42 @@ test('signed summary disclosure updates one canonical message, rejects stale or 
     assert.equal(entry.version, 1);
     assert.equal(await db.collection('entryRevisions').countDocuments({}), 1);
     assert.equal(await db.collection('operationReceipts').countDocuments({}), 1);
+    // Lock/unlock must refresh the existing message without a disclosure click.
+    const contexts = createWorkspaceContextProvider(db, s.harness.connection.client, 'ALOCAL');
+    const context = await contexts.resolveWorkspaceContext({
+      teamId: 'TLOCAL',
+      actorUserId: 'UADMIN',
+      appId: 'ALOCAL',
+    });
+    const seasons = createSeasonProvider(db, contexts);
+    const season = await db
+      .collection('seasons')
+      .findOne({ teamId: 'TLOCAL', seasonId: entry.seasonId });
+    assert.ok(season);
+    const locked = await seasons.setSeasonLock(
+      context,
+      season.seasonId,
+      true,
+      season.version,
+      'lock-summary',
+      'Read-only summaries',
+    );
+    await eventually(() => !blocks().includes('yeti_entry_modify'));
+    assert.match(blocks(), /Season locked/);
+    assert.doesNotMatch(blocks(), /Created by/);
+    await seasons.setSeasonLock(
+      context,
+      season.seasonId,
+      false,
+      locked.version,
+      'unlock-summary',
+      'Editable summaries',
+    );
+    await eventually(() => blocks().includes('yeti_entry_modify'));
+    assert.doesNotMatch(blocks(), /Season locked/);
+    assert.equal(s.messages.size, 1);
+    assert.deepEqual(await db.collection('entries').findOne({ _id: entry._id }), entry);
+    assert.equal(await db.collection('entryRevisions').countDocuments({}), 1);
   } finally {
     await s.close();
   }

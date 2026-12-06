@@ -22,9 +22,17 @@ Additional observation: the first web Modify click displayed a Slack warning and
 
 **User-reported mobile evidence:** the user validated native Slack mobile on the first synthetic entry. This is human-reported evidence; individual substeps were not itemized separately.
 
-**Still pending:** a distinct second test actor/roster and foreign-actor recovery; locked/archived summary rendering in a suitable pre-existing test context. No season was locked/archived merely to manufacture visual evidence. Concurrency, scoring, lock and authorization automated fixtures remain separate evidence, not substitutes for these client checks. PR #103 remains draft; no issue closure or merge is authorized by this pass.
+**Additional user evidence:** the changed-roster duplicate/correction scenario passed. The user cannot repeat the second-actor check now but reports it previously passed in desktop/web. Locked-season Modify is rejected server-side; however, the user observed stale Modify buttons until More details refreshed the summary. This identified a missing eager refresh at lock commit. The follow-up change queues durable bounded summary refreshes transactionally for lock/unlock; automated HTTP tests verify removal/restoration without disclosure interaction. Live verification of a new lock/unlock transition remains pending; the existing test season was not changed by the agent.
+
+**Still pending:** foreign-actor recovery and archived live summary context; any second-actor scenario not covered by the user's prior validation. No season was locked/archived merely to manufacture visual evidence. Concurrency, scoring, lock and authorization automated fixtures remain separate evidence, not substitutes for these client checks. PR #103 remains draft; no issue closure or merge is authorized by this pass.
 
 Private local evidence: `/tmp/yeti-live-redacted-result.json` summarizes results without identifiers; `/tmp/yeti-live-*.json` snapshots hold detailed tenant-scoped comparisons and must not be committed. Temporary evidence is not a durable backup. This was a live verification/documentation batch, with no executable changes or repeat application gate; the last full gate remains the one recorded in PROGRESS.md.
+
+## Lock/unlock refresh follow-up
+
+The follow-up implementation inserts a durable summary refresh in the same transaction as each lock/unlock. Existing workers expand bounded jobs and reload the latest season state before updating canonical summaries. Automated HTTP checks verify Modify disappears and returns without opening More details; transaction tests verify failed refresh insertion rolls back the season lock and lifecycle audit, with no entry or revision changes.
+
+Final `npm run check` passed: typecheck, lint, build, 208 unit tests, all 333 coverage tests (99.12% lines / 91.99% branches) and 125 standalone integration tests. Earlier attempts encountered local MongoDB stalls/aborted transactions; the final successful run used normal memory fixtures with unchanged assertions and thresholds. See PROGRESS.md for logs and the checked source snapshot. During staging follow-up, the season was open: no locked-season refresh was queued, and entries, revisions and season settings were preserved. A new live lock/unlock transition remains pending.
 
 ## Live prerequisites
 
