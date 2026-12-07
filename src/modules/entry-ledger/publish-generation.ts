@@ -74,28 +74,34 @@ export function createGenerationPublication(options: {
           const tenant = { teamId: c.teamId, regionId: c.regionId };
           const config = await configuration.rawConfiguration(c, session);
           if (
-            !config ||
-            config.revision !== op.configurationRevision ||
-            config.scoringPolicyId !== op.publishedPolicyId ||
-            config.scoringPolicyRevision !== op.publishedPolicyRevision ||
-            config.scoringUpdate?.operationId !== operationId ||
-            config.scoringUpdate.desiredPolicyId !== op.desiredPolicy._id ||
-            config.scoringUpdate.desiredPolicyRevision !== op.desiredPolicy.revision
+            !op.seasonId &&
+            (!config ||
+              config.revision !== op.configurationRevision ||
+              config.scoringPolicyId !== op.publishedPolicyId ||
+              config.scoringPolicyRevision !== op.publishedPolicyRevision ||
+              config.scoringUpdate?.operationId !== operationId ||
+              config.scoringUpdate.desiredPolicyId !== op.desiredPolicy._id ||
+              config.scoringUpdate.desiredPolicyRevision !== op.desiredPolicy.revision)
           )
             throw new Error('RECALCULATION_FACTS_CHANGED');
           // Write the catalog seal: concurrent creation/reopening and other publishers serialize here.
-          const catalog = await db.collection('seasonCatalogs').updateOne(
-            {
-              ...tenant,
-              pendingScoringOperationId: operationId,
-            },
-            { $inc: { fence: 1 } },
-            { session },
-          );
-          if (catalog.matchedCount !== 1) throw new Error('RECALCULATION_CATALOG_CHANGED');
+          const catalog =
+            !op.seasonId || op.catalogCaptured
+              ? await db.collection('seasonCatalogs').updateOne(
+                  {
+                    ...tenant,
+                    pendingScoringOperationId: operationId,
+                  },
+                  { $inc: { fence: 1 } },
+                  { session },
+                )
+              : undefined;
+          if (catalog && catalog.matchedCount !== 1)
+            throw new Error('RECALCULATION_CATALOG_CHANGED');
           const open = (await seasons.list(c.teamId, c.regionId, session)).filter(
             (s) =>
               !s.locked &&
+              (!op.seasonId || s.seasonId === op.seasonId) &&
               (op.kind !== 'unlock-catchup' || op.seasons.some((p) => p.seasonId === s.seasonId)),
           );
           if (
@@ -160,11 +166,45 @@ export function createGenerationPublication(options: {
             };
             const published = {
               ...season,
+              ...(op.seasonEdit ?? {}),
               publishedScoring: pointer,
+              ...(op.seasonId
+                ? {
+                    scoring: {
+                      schemaVersion: 1 as const,
+                      applied: {
+                        scoringPolicyId: op.desiredPolicy._id,
+                        scoringPolicyRevision: op.desiredPolicy.revision,
+                        bands: op.desiredPolicy.bands,
+                      },
+                      desired: {
+                        scoringPolicyId: op.desiredPolicy._id,
+                        scoringPolicyRevision: op.desiredPolicy.revision,
+                        bands: op.desiredPolicy.bands,
+                      },
+                    },
+                  }
+                : {}),
               version: season.version + 1,
               mutationFence: season.mutationFence + 1,
             };
             await seasons.update(season, published, session);
+            if (op.seasonEdit)
+              await seasons.audit(
+                {
+                  ...tenant,
+                  seasonId: season.seasonId,
+                  version: published.version,
+                  operationKey: `scoring-details:${operationId}`,
+                  action: 'configure',
+                  actorUserId: op.confirmedBy,
+                  reason: op.reason,
+                  committedAt: now(),
+                  before: season,
+                  after: published,
+                },
+                session,
+              );
             await db.collection('scoringPublications').insertOne(
               publicationSchema.parse({
                 ...tenant,
@@ -199,15 +239,16 @@ export function createGenerationPublication(options: {
             progress.mutationFence = published.mutationFence;
           }
           if (next.seasons.every((s) => s.status === 'published')) {
-            await (op.kind === 'unlock-catchup'
-              ? configuration.completeScoringCatchup
-              : configuration.completeScoringUpdate)(
-              c,
-              operationId,
-              op.configurationRevision,
-              op.desiredPolicy,
-              session,
-            );
+            if (!op.seasonId)
+              await (op.kind === 'unlock-catchup'
+                ? configuration.completeScoringCatchup
+                : configuration.completeScoringUpdate)(
+                c,
+                operationId,
+                op.configurationRevision,
+                op.desiredPolicy,
+                session,
+              );
             for (const p of next.seasons) {
               const released = await db.collection('seasons').updateOne(
                 {
@@ -249,7 +290,8 @@ export function createGenerationPublication(options: {
             next.status = 'completed';
             next.completedAt = now();
             next.completedBy = c.actorUserId;
-          } else await configuration.setScoringUpdateStatus(c, operationId, 'publishing', session);
+          } else if (!op.seasonId)
+            await configuration.setScoringUpdateStatus(c, operationId, 'publishing', session);
           await operations.replace(c, op, next, session);
           return next;
         });
@@ -271,7 +313,8 @@ export function createGenerationPublication(options: {
               },
               session,
             );
-            await configuration.setScoringUpdateStatus(c, operationId, 'error', session);
+            if (!op.seasonId)
+              await configuration.setScoringUpdateStatus(c, operationId, 'error', session);
           });
         } catch {
           /* Retain durable fences if recording the error also fails. */

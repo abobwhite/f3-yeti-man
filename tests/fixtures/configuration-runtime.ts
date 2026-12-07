@@ -128,7 +128,7 @@ export async function configurationRuntimeFixture() {
       listeners.set(
         typeof key === 'string'
           ? key
-          : key.source.includes('yeti_setup_')
+          : key.source.includes('setup_')
             ? 'yeti_setup_open'
             : 'wizard-action',
         handler,

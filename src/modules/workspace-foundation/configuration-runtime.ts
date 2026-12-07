@@ -1,13 +1,15 @@
 import type { App } from '@slack/bolt';
-import type { Block } from '@slack/types';
+import type { Block, ModalView } from '@slack/types';
 import type { Db } from 'mongodb';
 import type { createConfigurationProvider } from './configuration.ts';
+import type { ConfigurationDraft } from './configuration-wizard/repository.ts';
 import { createWizardRepository } from './configuration-wizard/repository.ts';
 import { createWizardService } from './configuration-wizard/service.ts';
 import type { AdminBackend } from './configuration-wizard/types.ts';
 import type { createWorkspaceContextProvider, WorkspaceContext } from './context.ts';
 import type { HandlerResult } from './dispatcher.ts';
 import type { F3Directory } from './f3-nation/directory.ts';
+import type { HomeResult } from './home-results.ts';
 import type { createOperationRepository, Operation } from './operations.ts';
 import { registerSetupHandlers } from './setup-handlers.ts';
 import { setupHome } from './setup-home.ts';
@@ -22,6 +24,23 @@ export function registerConfigurationRuntime(options: {
   tenantSlack: ReturnType<typeof createTenantSlackClients>;
   operations: ReturnType<typeof createOperationRepository>;
   directory: F3Directory;
+  publishHome?(context: WorkspaceContext): Promise<void>;
+  homeResult?(context: WorkspaceContext): Promise<HomeResult | undefined>;
+  publishOutcome?(
+    context: WorkspaceContext,
+    notice: string,
+    action?: { id: string; startedAt: Date },
+  ): Promise<void>;
+  recoverScoring?(
+    context: WorkspaceContext,
+    draft: ConfigurationDraft,
+    viewId: string,
+  ): Promise<ModalView | undefined>;
+  previewScoring?(
+    context: WorkspaceContext,
+    draft: ConfigurationDraft,
+    viewId: string,
+  ): Promise<ModalView>;
   adminPanels?: (context: WorkspaceContext) => Promise<Block[]>;
 }) {
   const { app, contexts, configuration, tenantSlack } = options;
@@ -52,6 +71,33 @@ export function registerConfigurationRuntime(options: {
       );
       // Slack refreshes happen after commit and cannot roll back saved configuration.
       try {
+        if (options.publishOutcome) {
+          const scope = draft.group
+            ? {
+                region: 'Region',
+                aos: 'AOs',
+                seasons: 'Seasons',
+                scoring: 'Temperature ranges & points',
+                integrations: 'Integrations',
+              }[draft.group]
+            : 'Initial configuration';
+          await options.publishOutcome(
+            context,
+            draft.status === 'saved'
+              ? `${scope} saved.`
+              : `${scope} was not saved. ${draft.error ?? 'Reopen the affected settings section to retry.'}`,
+            {
+              id: draft.operationKey ?? draft._id,
+              startedAt: draft.actionStartedAt ?? new Date(0),
+            },
+          );
+          return {
+            status: draft.status === 'saved' ? 'succeeded' : 'failed',
+            resultCode:
+              draft.status === 'saved' ? 'CONFIGURATION_SAVED' : 'CONFIGURATION_REQUIRES_REVIEW',
+            resultRef: draft._id,
+          };
+        }
         const token = await tenantSlack.token(context.teamId);
         const client = app.client;
         await client.views.publish({

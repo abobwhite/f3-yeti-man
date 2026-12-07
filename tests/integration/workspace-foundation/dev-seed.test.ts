@@ -62,6 +62,7 @@ test('local seed waits for the named installation, atomically prepares setup and
       backend.save(
         s.context,
         {
+          group: 'integrations',
           configuration: input.configuration as NonNullable<typeof input.configuration>,
           seasons: input.seasons,
           expectedRevision: 1,

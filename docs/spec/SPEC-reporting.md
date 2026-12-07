@@ -57,7 +57,7 @@ REPORT-11: Acknowledge before expensive aggregation, then deliver the result pri
 
 REPORT-12: After archive (or restoration), newly generated reports reflect only the current active records, including PAX/AO points, distinct qualifying days, all attendance/entry counts, ranks and patch eligibility. Exclude archived entries from normal personal entry history; admin archive inspection is a separate labeled view. Invalidate affected season caches and unshared report snapshots on archive/restore: a stale Share action requires refresh and review rather than silently sharing pre-archive totals or regenerating a different snapshot. Previously published reports remain historical, timestamped snapshots; a newly requested report is authoritative for current standings.
 
-REPORT-13: Read entry points/policy references from the season's fully published scoring generation. During recalculation, label the last complete generation as pending/stale and disable Share until publication completes. On publication, invalidate affected report snapshots/caches and require review of refreshed results. Never rescore locked seasons with the latest regional policy at query time; their final generation remains authoritative. Previously shared, timestamped reports remain historical snapshots.
+REPORT-13: Read entry points/policy references from the season's fully published scoring generation. During recalculation, label the last complete generation as pending/stale and disable Share until publication completes. On publication, invalidate affected report snapshots/caches and require review of refreshed results. Never rescore locked seasons with the another season’s policy or the regional template at query time; their final generation remains authoritative. Previously shared, timestamped reports remain historical snapshots.
 
 ## Admin-configured automated delivery
 
@@ -108,9 +108,9 @@ Future check: `npm run test:module -- reporting`, then `npm run check`.
 - REPORT-A8: Archiving removes every competition contribution, including zero-point entry counts. Test same-day remaining positive workouts, patch eligibility falling below 40, a PAX with only archived attendance, stale Share rejection and restoration recovering totals exactly once.
 - REPORT-A9: Aggregation groups entry IDs and nested workout-reference fields; labels/counts describe competition entries and never claim to be the official F3 Nation workout or attendance record.
 
-- REPORT-A10: Default/custom/same-year testing intervals select correctly; setup errors gate reporting before configuration. OFF affects no report. Results retain policy provenance and locked scores when regional scoring settings change; confirmed changes recalculate open seasons after admin impact review, including points, qualifying days, ranks and patch status.
+- REPORT-A10: Default/custom/same-year testing intervals select correctly; setup errors gate reporting before configuration. OFF affects no report. Results retain policy provenance and locked scores when another season’s scoring changes; confirmed changes recalculate only the selected open season after admin impact review, including points, qualifying days, ranks and patch status.
 
-- REPORT-A11: A score change causing positive/zero transitions recalculates days, ties, PAX/AO totals and patch status in open seasons only. Reports expose no mixed generation or stale Share path during retries; locked reports retain original scores even after regional policy edits.
+- REPORT-A11: A score change causing positive/zero transitions recalculates days, ties, PAX/AO totals and patch status in open seasons only. Reports expose no mixed generation or stale Share path during retries; locked reports retain original scores even after other seasons’ policy edits.
 
 - REPORT-A12: AUTO-A1 through AUTO-A9 pass, proving independent admin-configured schedules/details/channels, AO scoping, registry eligibility excluding `/me`, pinned seasons, cutoff enforcement and durable delivery on both runtime paths.
 

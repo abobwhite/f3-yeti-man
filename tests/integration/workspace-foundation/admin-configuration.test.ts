@@ -7,6 +7,7 @@ function present<T>(value: T | undefined | null): T {
 }
 
 import { createAdminConfiguration } from '../../../src/modules/entry-ledger/admin-configuration.ts';
+import type { SettingsGroup } from '../../../src/modules/workspace-foundation/configuration-wizard/types.ts';
 import { manualDatabase } from '../../fixtures/manual-database.ts';
 
 test('wizard confirmation commits configuration and all seasons together; stale or invalid proposals leave no partial settings', async () => {
@@ -56,11 +57,18 @@ test('wizard confirmation commits configuration and all seasons together; stale 
     assert.equal(saved.seasons[0].id, season.id);
     await assert.rejects(
       s.contexts.withAdminCommit(s.context, (session) => admin.save(s.context, proposal, session)),
+      /INITIAL_SETUP_ALREADY_CONFIRMED/,
+    );
+    await assert.rejects(
+      s.contexts.withAdminCommit(s.context, (session) =>
+        admin.save(s.context, { ...proposal, group: 'region' }, session),
+      ),
       /CONFIGURATION_REVISION_CONFLICT/,
     );
     assert.equal((await s.configuration.rawConfiguration(s.context))?.revision, 1);
     const updated = {
       ...proposal,
+      group: 'region' as const,
       configuration: { ...s.config, regionName: 'Updated region' },
       expectedRevision: 1,
       expectedSeasons: saved.seasons.map(({ id, version }) => ({ id, version })),
@@ -96,6 +104,7 @@ test('ongoing configuration preserves referenced AOs, protects scored policies, 
     const snapshot = await admin.load(s.context);
     assert.equal(snapshot.scoringReadOnly, true);
     const proposal = {
+      group: 'seasons' as SettingsGroup,
       configuration: s.config,
       seasons: snapshot.seasons,
       expectedRevision: 1,
@@ -106,8 +115,19 @@ test('ongoing configuration preserves referenced AOs, protects scored policies, 
     await assert.rejects(
       save({
         ...proposal,
-        configuration: { ...s.config, scoringBands: [{ minF: -40, maxF: 120, points: 10 }] },
+        seasons: [{ ...snapshot.seasons[0], scoringBands: [{ minF: -40, maxF: 120, points: 10 }] }],
       }),
+      /SCORING_PREVIEW_REQUIRED/,
+    );
+    await assert.rejects(
+      s.contexts.withAdminCommit(s.context, (session) =>
+        s.configuration.persistConfiguration(
+          s.context,
+          { ...s.config, scoringBands: [{ minF: -40, maxF: 120, points: 10 }] },
+          1,
+          session,
+        ),
+      ),
       /SCORING_HISTORY_READ_ONLY/,
     );
     await assert.rejects(save({ ...proposal, seasons: [] }), /SEASON_REQUIRED/);
@@ -123,7 +143,7 @@ test('ongoing configuration preserves referenced AOs, protects scored policies, 
       f3NationAoId: 22,
     };
     s.directory.set({ ...s.config, aos: [nextAO] });
-    await save({ ...proposal, configuration: { ...s.config, aos: [nextAO] } });
+    await save({ ...proposal, group: 'aos', configuration: { ...s.config, aos: [nextAO] } });
     const config = await s.configuration.rawConfiguration(s.context);
     assert.equal(config?.aos.find((a) => a.aoId === s.aoId)?.active, false);
     assert.equal(
@@ -183,6 +203,7 @@ test('existing AO identity survives channel renaming, and historical destination
     );
     const state = await admin.load(s.context);
     const proposal = {
+      group: 'aos' as const,
       configuration: {
         ...s.config,
         aos: s.config.aos.map((a, i) => (i ? a : { ...a, channelId: 'CUNVALIDATED' })),
@@ -222,7 +243,8 @@ test('durable wizard drafts bind tenant/actor/generation and final queue rolls b
         enqueue,
       });
     const wizard = make();
-    let d = await wizard.open(s.context);
+    await assert.rejects(wizard.open(s.context), /INITIAL_SETUP_ALREADY_CONFIRMED/);
+    let d = await wizard.open(s.context, 'region');
     d = await wizard.attach(s.context, d._id, 'VONE');
     await assert.rejects(wizard.get(s.other, d._id), /NOT_FOUND_OR_FORBIDDEN/);
     const foreignInstallation = {
@@ -291,7 +313,11 @@ test('durable wizard drafts bind tenant/actor/generation and final queue rolls b
     assert.equal(await s.db.collection('configurationRevisions').countDocuments({}), 2);
     await wizard.cancel(s.context, d._id, saved.version, 'VONE');
     assert.equal((await wizard.get(s.context, d._id)).status, 'saved');
-    const cancelled = await wizard.attach(s.context, (await wizard.open(s.context))._id, 'VTWO');
+    const cancelled = await wizard.attach(
+      s.context,
+      (await wizard.open(s.context, 'region'))._id,
+      'VTWO',
+    );
     await wizard.cancel(s.context, cancelled._id, cancelled.version, 'VTWO');
     assert.equal((await wizard.get(s.context, cancelled._id)).status, 'cancelled');
     await s.db
@@ -306,7 +332,7 @@ test('durable wizard drafts bind tenant/actor/generation and final queue rolls b
     await s.harness.close();
   }
 });
-test('a first entry arriving after wizard review prevents scoring activation and preserves all committed facts', async () => {
+test('a first entry arriving after season review prevents an excluding date change and preserves committed facts', async () => {
   const s = await manualDatabase();
   try {
     const backend = createAdminConfiguration(s.db, s.contexts, s.configuration, s.seasons),
@@ -319,19 +345,16 @@ test('a first entry arriving after wizard review prevents scoring activation and
         directory: s.directory,
         enqueue: s.operations.enqueue,
       });
-    let d = await wizard.open(s.context);
+    let d = await wizard.open(s.context, 'seasons', s.seasonId);
     d = await wizard.attach(s.context, d._id, 'VONE');
-    while (d.route.step !== 'scoring')
-      d = await wizard.change(s.context, d._id, d.version, {}, 'next');
-    const band = d.content.bands[0];
     d = await wizard.change(
       s.context,
       d._id,
       d.version,
-      { [`band:${band.id}:points`]: { value: { value: '9' } } },
+      { season_start: { value: { selected_date: '2026-11-24' } } },
       'next',
     );
-    d = await wizard.change(s.context, d._id, d.version, {}, 'next');
+    assert.equal(d.route.step, 'review');
     await s.entries.saveEntry(
       s.context,
       {
@@ -346,8 +369,9 @@ test('a first entry arriving after wizard review prevents scoring activation and
     d = await wizard.queue(s.context, d._id, d.version, 'VONE');
     const result = await wizard.commit(s.context, d._id, present(d.operationKey), s.slack);
     assert.equal(result.status, 'editing');
-    assert.match(present(result.error), /Scoring is read-only/);
+    assert.match(present(result.error), /retained entries|recorded entries|entry|entries/i);
     assert.equal((await s.configuration.rawConfiguration(s.context))?.revision, 1);
+    assert.equal((await s.seasons.getSeason(s.context, 'test'))?.startDate, '2026-11-01');
     assert.equal(await s.db.collection('scoringPolicies').countDocuments({}), 1);
     assert.equal(await s.db.collection('configurationRevisions').countDocuments({}), 1);
     assert.equal((await s.db.collection('entries').findOne({ teamId: 'TONE' }))?.pointsPerPax, 2);
@@ -374,6 +398,7 @@ test('unused seasons can be removed with an audit; removing seasons with history
         admin.save(
           s.context,
           {
+            group: 'seasons',
             configuration: s.config,
             seasons,
             expectedRevision: present(snapshot.configuration).revision,
@@ -395,12 +420,12 @@ test('unused seasons can be removed with an audit; removing seasons with history
         reason: 'History',
       },
       0,
-      3,
+      1,
       'history',
     );
     snapshot = await admin.load(s.context);
     await assert.rejects(save([{ ...extra, id: crypto.randomUUID() }]), /SEASON_HAS_HISTORY/);
-    assert.equal((await s.configuration.rawConfiguration(s.context))?.revision, 3);
+    assert.equal((await s.configuration.rawConfiguration(s.context))?.revision, 1);
     assert.equal(await s.db.collection('seasons').countDocuments({}), 1);
   } finally {
     await s.harness.close();
@@ -434,7 +459,11 @@ test('terminal save jobs recover through Home with a new generation and operatio
       directory: s.directory,
       enqueue: s.operations.enqueue,
     });
-    let d = await wizard.attach(s.context, (await wizard.open(s.context))._id, 'VOLD');
+    let d = await wizard.attach(
+      s.context,
+      (await wizard.open(s.context, 'integrations'))._id,
+      'VOLD',
+    );
     while (d.route.step !== 'review')
       d = await wizard.change(s.context, d._id, d.version, {}, 'next');
     d = await wizard.queue(s.context, d._id, d.version, 'VOLD');

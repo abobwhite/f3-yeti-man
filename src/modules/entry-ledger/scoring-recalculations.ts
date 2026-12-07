@@ -47,6 +47,15 @@ export function createScoringRecalculations(options: {
     );
   }
   async function assertOperation(c: WorkspaceContext, op: Recalculation, session: ClientSession) {
+    if (op.seasonId) {
+      const season = await seasons.get(c.teamId, c.regionId, op.seasonId, session);
+      if (
+        season?.pendingScoringOperationId !== op._id ||
+        season.scoring?.desired.scoringPolicyId !== op.desiredPolicy._id
+      )
+        throw new Error('RECALCULATION_FACTS_CHANGED');
+      return;
+    }
     const config = await configuration.rawConfiguration(c, session);
     if (
       config?.scoringUpdate?.operationId !== op._id ||
@@ -61,11 +70,20 @@ export function createScoringRecalculations(options: {
       await contexts.requireAdmin(c);
       return repository.get(c, id);
     },
-    async latest(c: WorkspaceContext) {
+    async latest(c: WorkspaceContext, seasonId?: string) {
       await contexts.requireAdmin(c);
-      const raw = await options.db
-        .collection('scoringRecalculations')
-        .findOne({ teamId: c.teamId, regionId: c.regionId }, { sort: { createdAt: -1, _id: -1 } });
+      const raw = await options.db.collection('scoringRecalculations').findOne(
+        {
+          teamId: c.teamId,
+          regionId: c.regionId,
+          ...(seasonId
+            ? {
+                $or: [{ seasonId }, { seasonId: { $exists: false }, 'seasons.seasonId': seasonId }],
+              }
+            : {}),
+        },
+        { sort: { createdAt: -1, _id: -1 } },
+      );
       return raw ? recalculationSchema.parse(raw) : undefined;
     },
     /** Called after the explicit unlock write, in its shared transaction. */
@@ -176,10 +194,42 @@ export function createScoringRecalculations(options: {
         if (preview.status !== 'reviewed') throw new Error('SCORING_REVIEW_REQUIRED');
         const config = await configuration.rawConfiguration(c, session);
         if (!config) throw new Error('SETUP_REQUIRED');
-        await repository.captureCatalog(c, operationId, session);
+        if (!preview.seasonId || preview.seasonEdit)
+          await repository.captureCatalog(c, operationId, session);
         const catalog = await seasons.list(c.teamId, c.regionId, session);
+        if (preview.seasonEdit && preview.seasonId) {
+          const edit = preview.seasonEdit;
+          if (
+            await seasons.overlap(
+              c.teamId,
+              c.regionId,
+              edit.startDate,
+              edit.endDate,
+              preview.seasonId,
+              session,
+            )
+          )
+            throw new Error('SEASON_OVERLAP');
+          if (
+            (
+              await seasons.retainedOutside(
+                c.teamId,
+                c.regionId,
+                preview.seasonId,
+                edit.startDate,
+                edit.endDate,
+                session,
+              )
+            ).length
+          )
+            throw new Error('SEASON_RETAINED_ENTRIES');
+        }
+        if (!preview.seasonId && catalog.some((s) => s.scoring))
+          throw new Error('LEGACY_SCORING_PREVIEW_REQUIRES_REVIEW');
         const progress = [];
-        for (const season of catalog.filter((s) => !s.locked)) {
+        for (const season of catalog.filter(
+          (s) => !s.locked && (!preview.seasonId || s.seasonId === preview.seasonId),
+        )) {
           const reviewed = preview.seasons.find((s) => s.seasonId === season.seasonId);
           if (!reviewed || reviewed.version !== season.version)
             throw new Error('SCORING_PREVIEW_STALE');
@@ -202,23 +252,54 @@ export function createScoringRecalculations(options: {
           });
         }
         const status = progress.length ? ('staging' as const) : ('staged' as const);
-        await configuration.beginScoringUpdate(
-          c,
-          preview.configurationRevision,
-          {
-            operationId,
-            desiredPolicyId: preview.policy._id,
-            desiredPolicyRevision: preview.policy.revision,
-            status,
-          },
-          session,
-        );
+        if (preview.seasonId) {
+          const selected = catalog.find((s) => s.seasonId === preview.seasonId);
+          if (!selected?.scoring) throw new Error('SEASON_POLICY_MIGRATION_REQUIRED');
+          await options.db.collection('seasons').updateOne(
+            {
+              teamId: c.teamId,
+              regionId: c.regionId,
+              seasonId: selected.seasonId,
+              pendingScoringOperationId: operationId,
+            },
+            {
+              $set: {
+                'scoring.desired': {
+                  scoringPolicyId: preview.policy._id,
+                  scoringPolicyRevision: preview.policy.revision,
+                  bands: preview.policy.bands,
+                },
+              },
+            },
+            { session },
+          );
+        } else
+          await configuration.beginScoringUpdate(
+            c,
+            preview.configurationRevision,
+            {
+              operationId,
+              desiredPolicyId: preview.policy._id,
+              desiredPolicyRevision: preview.policy.revision,
+              status,
+            },
+            session,
+          );
         const timestamp = now();
         const op = recalculationSchema.parse({
           _id: operationId,
           teamId: c.teamId,
           regionId: c.regionId,
           operationKey: input.operationKey,
+          ...(preview.seasonEdit ? { seasonEdit: preview.seasonEdit, catalogCaptured: true } : {}),
+          ...(preview.seasonId
+            ? {
+                seasonId: preview.seasonId,
+                seasonLabel: preview.seasonLabel,
+                seasonStartDate: preview.seasonStartDate,
+                seasonEndDate: preview.seasonEndDate,
+              }
+            : {}),
           previewId: input.previewId,
           confirmedBy: c.actorUserId,
           reason: input.reason,
@@ -291,7 +372,8 @@ export function createScoringRecalculations(options: {
             updatedAt: timestamp,
           });
           await repository.replace(c, op, next, session);
-          await configuration.setScoringUpdateStatus(c, operationId, status, session);
+          if (!op.seasonId)
+            await configuration.setScoringUpdateStatus(c, operationId, status, session);
           return next;
         });
       } catch (error) {
@@ -311,7 +393,8 @@ export function createScoringRecalculations(options: {
               },
               session,
             );
-            await configuration.setScoringUpdateStatus(c, operationId, 'error', session);
+            if (!op.seasonId)
+              await configuration.setScoringUpdateStatus(c, operationId, 'error', session);
           });
         } catch {
           /* Keep every durable fence when error recording is unavailable. */
@@ -336,7 +419,8 @@ export function createScoringRecalculations(options: {
           updatedAt: now(),
         });
         await repository.replace(c, op, next, session);
-        await configuration.setScoringUpdateStatus(c, operationId, status, session);
+        if (!op.seasonId)
+          await configuration.setScoringUpdateStatus(c, operationId, status, session);
         return next;
       });
     },

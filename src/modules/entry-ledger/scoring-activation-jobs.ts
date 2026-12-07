@@ -27,6 +27,7 @@ const requestSchema = z.object({
   actorUserId: z.string(),
   requestId: z.string().min(1).max(200),
   intent: intentSchema,
+  viewId: z.string().optional(),
   operationId: z.uuid().optional(),
   notice: z.string().optional(),
   createdAt: z.date(),
@@ -54,13 +55,29 @@ export function createScoringActivationJobs(options: {
   previews: ReturnType<typeof createScoringPreviewProvider>;
   recalculations: ReturnType<typeof createScoringRecalculations>;
   publication: ReturnType<typeof createGenerationPublication>;
-  publishOutcome(c: WorkspaceContext, notice: string): Promise<void>;
+  presentOperation?(
+    context: WorkspaceContext,
+    viewId: string,
+    operation?: Recalculation,
+    error?: string,
+    editorDraftId?: string,
+  ): Promise<void>;
+  publishOutcome(
+    c: WorkspaceContext,
+    notice: string,
+    action?: { id: string; startedAt: Date },
+  ): Promise<void>;
 }) {
   const { contexts, recalculations } = options;
   const requests = options.db.collection<z.infer<typeof requestSchema>>(
     'scoringActivationRequests',
   );
-  async function enqueueOperation(c: WorkspaceContext, op: Recalculation, session: ClientSession) {
+  async function enqueueOperation(
+    c: WorkspaceContext,
+    op: Recalculation,
+    session: ClientSession,
+    viewId?: string,
+  ) {
     const requestId = `advance:${op._id}:${op.version}:${c.actorUserId}`;
     const value = requestSchema.parse({
       _id: randomUUID(),
@@ -69,6 +86,7 @@ export function createScoringActivationJobs(options: {
       actorUserId: c.actorUserId,
       requestId,
       intent: { kind: 'resume', operationId: op._id },
+      ...(viewId ? { viewId } : {}),
       operationId: op._id,
       createdAt: new Date(),
     });
@@ -92,6 +110,7 @@ export function createScoringActivationJobs(options: {
     c: WorkspaceContext,
     requestId: string,
     intent: z.infer<typeof intentSchema>,
+    viewId?: string,
   ) {
     const value = requestSchema.parse({
       _id: randomUUID(),
@@ -100,6 +119,7 @@ export function createScoringActivationJobs(options: {
       actorUserId: c.actorUserId,
       requestId,
       intent,
+      ...(viewId ? { viewId } : {}),
       createdAt: new Date(),
     });
     return contexts.withAdminCommit(c, async (session) => {
@@ -134,17 +154,31 @@ export function createScoringActivationJobs(options: {
     enqueueOperation,
     queueActivation(
       c: WorkspaceContext,
-      input: { requestId: string; previewId: string; reason: string },
+      input: { requestId: string; previewId: string; reason: string; viewId?: string },
     ) {
-      return queue(c, input.requestId, {
-        kind: 'activate',
-        previewId: input.previewId,
-        reason: input.reason,
-      });
+      return queue(
+        c,
+        input.requestId,
+        {
+          kind: 'activate',
+          previewId: input.previewId,
+          reason: input.reason,
+        },
+        input.viewId,
+      );
     },
-    queueResume(c: WorkspaceContext, input: { requestId: string; operationId: string }) {
-      return queue(c, input.requestId, { kind: 'resume', operationId: input.operationId });
+    queueResume(
+      c: WorkspaceContext,
+      input: { requestId: string; operationId: string; viewId?: string },
+    ) {
+      return queue(
+        c,
+        input.requestId,
+        { kind: 'resume', operationId: input.operationId },
+        input.viewId,
+      );
     },
+    operation: recalculations.get,
     latestOperation: recalculations.latest,
     async latestOutcome(c: WorkspaceContext) {
       await contexts.requireAdmin(c);
@@ -163,6 +197,8 @@ export function createScoringActivationJobs(options: {
         });
         if (!raw) return { status: 'failed', resultCode: 'SCORING_REQUEST_NOT_FOUND' };
         const request = requestSchema.parse(raw);
+        if (request.viewId && Date.now() - request.createdAt.getTime() < 750)
+          return { status: 'pending', resultCode: 'WAIT_FOR_MODAL_ACK', retryAfterMs: 750 };
         let op: Recalculation;
         {
           if (job.operationKey !== `scoring-activate:${request._id}`)
@@ -208,13 +244,23 @@ export function createScoringActivationJobs(options: {
               resultRef: op._id,
             };
           if (op.status !== 'completed')
-            await contexts.withAdminCommit(c, (session) => enqueueOperation(c, op, session));
+            await contexts.withAdminCommit(c, (session) =>
+              enqueueOperation(c, op, session, request.viewId),
+            );
+          if (request.viewId && options.presentOperation) {
+            try {
+              await options.presentOperation(c, request.viewId, op);
+            } catch {
+              /* Durable season recovery does not require successful modal delivery. */
+            }
+          }
           // Home is refreshed only on completion; summaries use the publication outbox.
           if (op.status === 'completed') {
             try {
               await options.publishOutcome(
                 c,
-                'Scoring update completed. Reopen saved forms for a fresh policy review before saving.',
+                `Scoring update completed${op.seasonLabel ? ` for ${op.seasonLabel}` : ''}. Reopen saved forms for a fresh policy review before saving.`,
+                { id: op._id, startedAt: op.createdAt },
               );
             } catch {
               // Home delivery is independent of the committed operation; reopening reads its durable status.
@@ -237,6 +283,43 @@ export function createScoringActivationJobs(options: {
             },
           },
         );
+        try {
+          const raw = await requests.findOne({
+            _id: job.payloadRef,
+            teamId: job.teamId,
+            regionId: job.regionId,
+          });
+          if (raw) {
+            const request = requestSchema.parse(raw);
+            if (request.viewId && options.presentOperation) {
+              const c = await contexts.resolveWorkspaceContext({
+                teamId: job.teamId,
+                actorUserId: request.actorUserId,
+                appId: options.appId,
+              });
+              let draftId: string | undefined;
+              try {
+                if (request.intent.kind === 'activate')
+                  draftId = (await options.previews.retained(c, request.intent.previewId))
+                    .editorDraftId;
+              } catch {
+                /* Access may have been revoked; only a generic failure is delivered. */
+              }
+              const failedOperation = request.operationId
+                ? await recalculations.get(c, request.operationId).catch(() => undefined)
+                : undefined;
+              await options.presentOperation(
+                c,
+                request.viewId,
+                failedOperation,
+                'Scoring changes could not be applied. Current entries or authorization may have changed. Your edits are retained; return to them and preview again.',
+                draftId,
+              );
+            }
+          }
+        } catch {
+          /* Normal season Modify recovers the durable request after delivery failure. */
+        }
         if (retryableScoringFailure(error))
           return { status: 'pending', resultCode: 'SCORING_CHECKPOINT_RETRY', retryAfterMs: 1000 };
         return { status: 'failed', resultCode: 'SCORING_UPDATE_REQUIRES_REVIEW' };

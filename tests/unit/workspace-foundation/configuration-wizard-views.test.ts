@@ -12,7 +12,6 @@ import {
   wizardView,
 } from '../../../src/modules/workspace-foundation/configuration-wizard/views.ts';
 import { setupHome } from '../../../src/modules/workspace-foundation/setup-home.ts';
-import type { FormLayout } from '../../../src/shared/slack-form-blocks.ts';
 
 const emptyDraft = () =>
   configurationDraftSchema.parse({
@@ -76,24 +75,37 @@ test('wizard uses readable timezone defaults, real pickers and every requested l
   d = { ...d, ...applyWizardAction(d, 'toggle_replies') };
   assert.match(JSON.stringify(wizardView(d)), /Turn Off/);
 });
-test('scoring has three inputs per row, explicit mobile/older-client fallback and safe read-only rendering', () => {
+test('scoring uses native top-level inputs so Slack can warn before discarding edits', () => {
+  const d = initial();
+  d.route = { step: 'scoring', page: 0 };
+  const view = wizardView(d);
+  const inputs = view.blocks.filter((b) => b.type === 'input');
+  assert.equal(inputs.length, d.content.bands.length * 3);
+  for (const [index, band] of d.content.bands.entries())
+    assert.deepEqual(
+      inputs.slice(index * 3, index * 3 + 3).map((b) => b.block_id),
+      ['minF', 'maxF', 'points'].map((key) => `band:${band.id}:${key}`),
+    );
+});
+
+test('scoring has three native inputs per range and safe read-only rendering', () => {
   const d = initial();
   d.route = { step: 'scoring', page: 0 };
   let view = wizardView(d);
-  const layouts = view.blocks.filter((b) => b.type === 'layout') as FormLayout[];
-  assert.equal(layouts.length, 4);
-  for (const layout of layouts) {
-    assert.equal(layout.rows.length, 1);
-    assert.equal(layout.rows[0].items.length, 3);
-    assert.ok(layout.rows[0].items.every((i) => i.width === 'narrow'));
+  const inputs = view.blocks.filter((b) => b.type === 'input');
+  assert.equal(inputs.length, d.content.bands.length * 3);
+  for (let i = 0; i < inputs.length; i += 3) {
     assert.deepEqual(
-      layout.rows[0].items.map((i) => (i.block as { label: { text: string } }).label.text),
+      inputs.slice(i, i + 3).map((b) => b.label.text),
       ['Min °F', 'Max °F', 'Points'],
     );
-    assert.match(JSON.stringify(layout.fallback), /wizard_edit_band/);
+    assert.ok(inputs.slice(i, i + 3).every((b) => b.element.type === 'number_input'));
   }
   const controls = view.blocks.filter((b) => b.type === 'actions').flatMap((b) => b.elements);
-  assert.equal(controls.filter((b) => b.action_id === 'wizard_remove_band').length, 4);
+  assert.equal(
+    controls.filter((b) => b.action_id === 'wizard_remove_band').length,
+    d.content.bands.length,
+  );
   assert.equal(controls.filter((b) => b.action_id === 'wizard_add_band').length, 1);
   assert.equal(JSON.stringify(view).includes('Band 1'), false);
   assert.equal(JSON.stringify(view).includes('Add scoring band'), false);
@@ -139,25 +151,25 @@ test('all AOs remain in one list within Slack limits, with stable metadata bindi
   assert.ok(wizardView(d).blocks.length < 20);
 });
 
-test('scoring add appends a required inline row, preserves proposals and navigates to its page', () => {
+test('scoring add appends required fields to the unified list and preserves proposals', () => {
   let d = initial();
   d.route = { step: 'scoring', page: 0 };
   const original = structuredClone(d.content.bands);
   d = { ...d, ...applyWizardAction(d, 'add_band') };
   assert.equal(d.route.step, 'scoring');
-  assert.equal(d.route.page, 1);
+  assert.equal(d.route.page, 0);
   assert.deepEqual(d.content.bands.slice(0, -1), original);
   const added = d.content.bands.at(-1);
   assert.ok(added);
   assert.deepEqual([added.minF, added.maxF, added.points], ['', '', '']);
   const view = wizardView(d);
-  const layout = view.blocks.find(
-    (b) => b.type === 'layout' && JSON.stringify(b).includes(added.id),
-  ) as FormLayout;
-  assert.equal(layout.rows[0].items.length, 3);
-  for (const i of layout.rows[0].items) {
-    assert.equal('optional' in i.block && i.block.optional, false);
-    assert.equal(JSON.stringify(i.block).includes('initial_value'), false);
+  const inputs = view.blocks.filter(
+    (b) => b.type === 'input' && b.block_id?.startsWith(`band:${added.id}:`),
+  );
+  assert.equal(inputs.length, 3);
+  for (const input of inputs) {
+    assert.equal(input.optional ?? false, false);
+    assert.equal(JSON.stringify(input).includes('initial_value'), false);
   }
   d = { ...d, ...applyWizardAction(d, 'remove_band', added.id) };
   assert.deepEqual(d.content.bands, original);
@@ -204,8 +216,8 @@ test('list add buttons follow the items on their own row and every remove button
   assert.equal(inactive.includes('danger'), false);
 });
 
-test('review pagination can render all three pages without duplicate Slack action IDs', () => {
-  let d = initial();
+test('review renders all details without pagination or duplicate Slack action IDs', () => {
+  const d = initial();
   d.route = { step: 'review', page: 0 };
   // Exactly twelve review details: one season plus eleven scoring ranges.
   d.content.bands = Array.from({ length: 11 }, (_, i) => ({
@@ -228,14 +240,9 @@ test('review pagination can render all three pages without duplicate Slack actio
         'Slack requires unique action IDs within each block',
       );
     }
-    if (d.route.page !== page) {
-      const button = controls
-        .flatMap((b) => b.elements)
-        .find((e) => 'value' in e && e.value === String(page));
-      assert.ok(button && 'action_id' in button && button.action_id && 'value' in button);
-      d = { ...d, ...applyWizardAction(d, button.action_id.slice('wizard_'.length), button.value) };
-    }
-    assert.equal(d.route.page, page);
+    d.route.page = page; // Old draft cursors do not hide current review details.
+    assert.doesNotMatch(JSON.stringify(view), /Previous page|Next page|Page \d/);
+    assert.match(JSON.stringify(view), /10°F to 10°F/);
     assert.deepEqual(d.content, original);
     assert.equal(wizardView(d).submit?.text, 'Confirm configuration');
   }
@@ -285,4 +292,59 @@ test('six regional AOs each have an editor button in one list even with a stale 
     d.content.aos.map((a) => a.id),
   );
   assert.doesNotMatch(JSON.stringify(view), /Next page|Previous page|Page \d/);
+});
+
+test('season, scoring and review lists include every item regardless of a legacy page number', () => {
+  const d = initial();
+  d.content.seasons = Array.from({ length: 7 }, (_, i) => ({
+    ...d.content.seasons[0],
+    id: crypto.randomUUID(),
+    label: `Unified season ${i}`,
+  }));
+  d.content.bands = Array.from({ length: 10 }, (_, i) => ({
+    id: crypto.randomUUID(),
+    minF: String(i),
+    maxF: String(i),
+    points: '0',
+  }));
+  for (const step of ['seasons', 'scoring', 'review'] as const) {
+    d.route = { step, page: 2 };
+    const view = wizardView(d);
+    assert.doesNotMatch(JSON.stringify(view), /Previous page|Next page|Page \d/);
+    if (step === 'scoring') assert.equal(view.blocks.filter((b) => b.type === 'input').length, 30);
+    else
+      for (let i = 0; i < 7; i++)
+        assert.match(JSON.stringify(view), new RegExp(`Unified season ${i}`));
+  }
+});
+
+test('oversized unified settings forms cannot submit a partial review', () => {
+  const d = initial();
+  d.route = { step: 'scoring', page: 0 };
+  d.content.bands = Array.from({ length: 30 }, () => ({
+    ...d.content.bands[0],
+    id: crypto.randomUUID(),
+  }));
+  const view = wizardView(d);
+  assert.equal(view.submit, undefined);
+  assert.match(JSON.stringify(view), /complete list exceeds Slack/);
+  assert.equal(view.callback_id, 'yeti_setup_submit');
+  assert.equal(view.notify_on_close, true);
+});
+
+test('a complete read-only policy retains all 161 temperature ranges within Slack text limits', () => {
+  const d = initial();
+  d.route = { step: 'scoring', page: 2 };
+  d.scoringReadOnly = true;
+  d.content.bands = Array.from({ length: 161 }, (_, i) => ({
+    id: crypto.randomUUID(),
+    minF: String(i - 40),
+    maxF: String(i - 40),
+    points: '9007199254740991',
+  }));
+  const view = wizardView(d);
+  const sections = view.blocks.filter((b) => b.type === 'section');
+  assert.ok(sections.every((b) => (b.text?.text.length ?? 0) <= 3000));
+  assert.match(JSON.stringify(view), /120 to 120°F/);
+  assert.doesNotMatch(JSON.stringify(view), /Next page|Previous page|number_input/);
 });

@@ -51,6 +51,7 @@ const seedSchema = z
             label: seasonInputSchema.shape.label,
             startDate: seasonInputSchema.shape.startDate,
             endDate: seasonInputSchema.shape.endDate,
+            scoringBands: setupInputSchema.shape.scoringBands.optional(),
           })
           .strict(),
       )
@@ -121,6 +122,13 @@ export function buildDevSeed(input: unknown, now = new Date()) {
     ]
   ).map((season) => ({
     ...seasonInputSchema.parse({ ...season, timezone: configuration.timezone }),
+    scoringBands: [
+      ...validateScoringBands(
+        'scoringBands' in season && season.scoringBands
+          ? season.scoringBands
+          : profile.scoringBands,
+      ),
+    ],
     id: randomUUID(),
     version: 0,
     locked: false,
@@ -216,7 +224,9 @@ export function createDevConfigurationSeed(options: {
       // A concurrent seed or human confirmation wins; never replace it with this profile.
       if (
         error instanceof Error &&
-        error.message === 'CONFIGURATION_REVISION_CONFLICT' &&
+        ['CONFIGURATION_REVISION_CONFLICT', 'INITIAL_SETUP_ALREADY_CONFIRMED'].includes(
+          error.message,
+        ) &&
         (await options.backend.load(c)).configuration
       )
         return 'preserved-existing';

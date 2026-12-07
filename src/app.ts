@@ -25,7 +25,8 @@ import {
 } from './modules/entry-ledger/scoring-activation-jobs.ts';
 import {
   registerScoringHomeRuntime,
-  scoringAdminHomeBlocks,
+  seasonScoringPreviewView,
+  seasonScoringProgressView,
 } from './modules/entry-ledger/scoring-home.ts';
 import { createScoringPreviewProvider } from './modules/entry-ledger/scoring-preview.ts';
 import {
@@ -37,8 +38,8 @@ import { createScoringRecalculations } from './modules/entry-ledger/scoring-reca
 import {
   registerSeasonHomeRuntime,
   seasonAdminHomeBlocks,
-  seasonTransitionNotice,
 } from './modules/entry-ledger/season-home.ts';
+import { migrateSeasonPolicy } from './modules/entry-ledger/season-policy-migration.ts';
 import { provisionSeasonIndexes } from './modules/entry-ledger/season-repository.ts';
 import {
   createSeasonProvider,
@@ -60,6 +61,9 @@ import {
   provisionConfigurationIndexes,
 } from './modules/workspace-foundation/configuration.ts';
 import { registerConfigurationRuntime } from './modules/workspace-foundation/configuration-runtime.ts';
+import { wizardProposal } from './modules/workspace-foundation/configuration-wizard/model.ts';
+import { createWizardRepository } from './modules/workspace-foundation/configuration-wizard/repository.ts';
+import { wizardView } from './modules/workspace-foundation/configuration-wizard/views.ts';
 import type { WorkspaceContext } from './modules/workspace-foundation/context.ts';
 import { createWorkspaceContextProvider } from './modules/workspace-foundation/context.ts';
 import {
@@ -73,6 +77,8 @@ import {
 } from './modules/workspace-foundation/dispatcher.ts';
 import { createF3NationClient } from './modules/workspace-foundation/f3-nation/client.ts';
 import { createF3Directory } from './modules/workspace-foundation/f3-nation/directory.ts';
+import { createHomePublication } from './modules/workspace-foundation/home-publication.ts';
+import { createHomeResults } from './modules/workspace-foundation/home-results.ts';
 import {
   createSlackIngressRouter,
   provisionSlackRequestIndexes,
@@ -92,11 +98,12 @@ import {
   provisionOperationIndexes,
 } from './modules/workspace-foundation/operations.ts';
 import { provisionScoringProposalIndexes } from './modules/workspace-foundation/scoring-policies.ts';
+import { settingsHomeBlocks } from './modules/workspace-foundation/settings-home.ts';
 import { setupHome } from './modules/workspace-foundation/setup-home.ts';
 import { createTenantSlackClients } from './modules/workspace-foundation/tenant-slack.ts';
 import { createTokenCipher } from './modules/workspace-foundation/token-crypto.ts';
 import { readRuntimeConfig } from './shared/runtime-config.ts';
-import { plainTextSections } from './shared/slack-blocks.ts';
+import { actionBlock, button, plainText, sectionBlock } from './shared/slack-blocks.ts';
 
 config();
 const devSeed = loadDevSeed(process.env);
@@ -192,6 +199,18 @@ const configuration = createConfigurationProvider(
 );
 configuration.registerSetupCheck(seasons.rawSeasonReadiness);
 seasons.registerConfigurationReader(configuration.rawConfiguration);
+seasons.registerSeasonPolicyMigration(async (c, season, session) => {
+  const config = await configuration.rawConfiguration(c, session);
+  if (!config) return season;
+  return migrateSeasonPolicy(
+    database.db,
+    c,
+    season,
+    config,
+    session,
+    configuration.readScoringPolicy,
+  );
+});
 export const adminPanels: { season?: SeasonAdminPanel } = {};
 registerSeasonAdminPanel((panel) => {
   adminPanels.season = panel;
@@ -262,6 +281,43 @@ const scoringJobs = createScoringPreviewJobs({
   scoring,
   latestOperationUpdatedAt: async (context) => (await recalculations.latest(context))?.updatedAt,
   publishOutcome: publishAdminOutcome,
+  async presentPreview(c, viewId, previewId, error, editorDraftId) {
+    const preview = previewId ? await scoring.inspect(c, previewId) : undefined;
+    const draftId = preview?.editorDraftId ?? editorDraftId;
+    const draft = draftId ? await createWizardRepository(database.db).get(c, draftId) : undefined;
+    if (draft) {
+      if (
+        draft.viewId !== viewId ||
+        draft.status !== 'editing' ||
+        (preview?.editorDraftVersion !== undefined && draft.version !== preview.editorDraftVersion)
+      )
+        return;
+    }
+    await app.client.views.update({
+      token: await tenantSlack.token(c.teamId),
+      view_id: viewId,
+      view: preview
+        ? seasonScoringPreviewView(preview)
+        : {
+            type: 'modal',
+            ...(draft
+              ? {
+                  callback_id: 'yeti_setup_submit',
+                  private_metadata: JSON.stringify({ id: draft._id, version: draft.version }),
+                  notify_on_close: true,
+                }
+              : {}),
+            title: plainText('Scoring preview'),
+            close: plainText('Close'),
+            blocks: [
+              sectionBlock(error ?? 'Preview failed. Reopen this season to recover your edits.'),
+              ...(editorDraftId
+                ? [actionBlock(button('Back to edits', 'yeti_scoring_back', editorDraftId))]
+                : []),
+            ],
+          },
+    });
+  },
 });
 export const activationJobs = createScoringActivationJobs({
   db: database.db,
@@ -271,6 +327,46 @@ export const activationJobs = createScoringActivationJobs({
   previews: scoring,
   recalculations,
   publication: generationPublication,
+  async presentOperation(c, viewId, operation, error, editorDraftId) {
+    if (operation?.status === 'completed' && operation.seasonId) {
+      try {
+        const preview = await scoring.retained(c, operation.previewId);
+        if (preview.editorDraftId) {
+          const repository = createWizardRepository(database.db);
+          const draft = await repository.get(c, preview.editorDraftId);
+          if (
+            draft.status === 'editing' &&
+            draft.viewId === viewId &&
+            draft.version === preview.editorDraftVersion
+          )
+            await repository.replace(c, draft, {
+              ...draft,
+              status: 'saved',
+              version: draft.version + 1,
+            });
+        }
+      } catch {
+        /* Another authorized admin can finish the operation without owning its original editor. */
+      }
+    }
+    await app.client.views.update({
+      token: await tenantSlack.token(c.teamId),
+      view_id: viewId,
+      view: operation
+        ? seasonScoringProgressView(operation)
+        : {
+            type: 'modal',
+            title: plainText('Scoring changes'),
+            close: plainText('Close'),
+            blocks: [
+              sectionBlock(error ?? 'Changes could not be applied. Reopen the season to retry.'),
+              ...(editorDraftId
+                ? [actionBlock(button('Back to edits', 'yeti_scoring_back', editorDraftId))]
+                : []),
+            ],
+          },
+    });
+  },
   publishOutcome: publishAdminOutcome,
 });
 seasons.registerUnlockCatchup(async (context, season, session, reason, key) => {
@@ -278,47 +374,120 @@ seasons.registerUnlockCatchup(async (context, season, session, reason, key) => {
   await activationJobs.enqueueOperation(context, operation, session);
   return operation._id;
 });
-async function adminPanelBlocks(context: WorkspaceContext) {
-  const [adminNotice, catalog, seasonRequest, scoringNotice, activationNotice] = await Promise.all([
-    settings.latestOutcome(context),
+const homeResults = createHomeResults(database.db);
+const homePublication = createHomePublication(database.db);
+const homeSlack = new WebClient(undefined, {
+  slackApiUrl,
+  timeout: 10_000,
+  retryConfig: { retries: 0 },
+  rejectRateLimitedCalls: true,
+});
+async function adminPanelBlocks(context: WorkspaceContext, seasonPage = 0) {
+  const [config, catalog, admins] = await Promise.all([
+    configuration.rawConfiguration(context),
     seasons.listSeasons(context),
-    seasons.latestSeasonLockRequest(context),
-    scoringJobs.latestOutcome(context),
-    activationJobs.latestOutcome(context),
+    settings.load(context),
   ]);
-  const seasonNotice =
-    seasonRequest?.status === 'failed'
-      ? seasonTransitionNotice(new Error(seasonRequest.outcome))
-      : seasonRequest?.outcome;
   return [
-    ...adminSettingsHomeBlocks(),
-    ...(adminNotice ? plainTextSections(adminNotice) : []),
-    ...seasonAdminHomeBlocks(catalog),
-    ...(seasonNotice ? plainTextSections(seasonNotice) : []),
-    ...scoringAdminHomeBlocks(),
-    ...(scoringNotice ? plainTextSections(scoringNotice) : []),
-    ...(activationNotice ? plainTextSections(activationNotice) : []),
+    ...(config ? settingsHomeBlocks(config, admins.adminUserIds) : adminSettingsHomeBlocks()),
+    ...seasonAdminHomeBlocks(catalog, seasonPage),
   ];
 }
-async function publishAdminOutcome(context: WorkspaceContext, notice: string) {
-  let isAdmin = true;
-  try {
-    await workspaceContexts.requireAdmin(context);
-  } catch {
-    isAdmin = false;
-  }
-  await app.client.views.publish({
-    token: await tenantSlack.token(context.teamId),
-    user_id: context.actorUserId,
-    view: setupHome(
-      await configuration.getSetupStatus(context),
-      isAdmin,
-      notice,
-      undefined,
-      isAdmin ? await adminPanelBlocks(context) : [],
-    ),
+async function publishAdminOutcome(
+  context: WorkspaceContext,
+  notice: string,
+  action?: { id: string; startedAt: Date },
+) {
+  if (action)
+    await homeResults.record(
+      context,
+      {
+        id: action.id,
+        message: notice,
+        status: /not saved|failed|could not|not complete/i.test(notice) ? 'failure' : 'success',
+      },
+      action.startedAt,
+    );
+  await queueHome(context);
+}
+async function queueHome(context: WorkspaceContext) {
+  await operations.enqueue(context, {
+    operationKey: `home:${context.actorUserId}:${crypto.randomUUID()}`,
+    type: 'home-refresh',
+    payloadRef: context.actorUserId,
   });
 }
+operationHandlers['home-refresh'] = async (job) => {
+  const context = await workspaceContexts.resolveWorkspaceContext({
+    teamId: job.teamId,
+    actorUserId: job.payloadRef,
+    appId,
+  });
+  if (context.regionId !== job.regionId) return { status: 'failed', resultCode: 'HOME_FORBIDDEN' };
+  await requireMember(
+    context,
+    context.actorUserId,
+    await tenantSlack.channels(context),
+    workspaceContexts.assertActive,
+  );
+  const token = await tenantSlack.token(context.teamId);
+  const sent = await homePublication.publish(
+    context,
+    async (page) => {
+      let isAdmin = true;
+      try {
+        await workspaceContexts.requireAdmin(context);
+      } catch {
+        isAdmin = false;
+      }
+      const status = await configuration.getSetupStatus(context);
+      const draft =
+        isAdmin && !status.ready
+          ? await createWizardRepository(database.db).latest(context)
+          : undefined;
+      return setupHome(
+        status,
+        isAdmin,
+        undefined,
+        draft?.status === 'editing' ? draft._id : undefined,
+        isAdmin ? await adminPanelBlocks(context, page) : [],
+        isAdmin ? await homeResults.read(context) : undefined,
+      );
+    },
+    (view) =>
+      homeSlack.views.publish({ token, user_id: context.actorUserId, view }).then(() => undefined),
+  );
+  return sent
+    ? { status: 'succeeded', resultCode: 'HOME_PUBLISHED' }
+    : { status: 'pending', resultCode: 'HOME_BUSY', retryAfterMs: 500 };
+};
+app.action('yeti_home_result_dismiss', async ({ ack, body }) => {
+  await ack();
+  if (!body.team?.id || !('actions' in body)) return;
+  const c = await workspaceContexts.resolveWorkspaceContext({
+    teamId: body.team.id,
+    actorUserId: body.user.id,
+    appId,
+  });
+  const action = body.actions[0];
+  if (action && 'value' in action && action.value) await homeResults.dismiss(c, action.value);
+  await publishAdminOutcome(c, '');
+});
+app.action(/^yeti_seasons_page_(previous|next)$/, async ({ ack, body }) => {
+  await ack();
+  if (!body.team?.id || !('actions' in body)) return;
+  const c = await workspaceContexts.resolveWorkspaceContext({
+    teamId: body.team.id,
+    actorUserId: body.user.id,
+    appId,
+  });
+  await workspaceContexts.requireAdmin(c);
+  const action = body.actions[0];
+  const page = Number(action && 'value' in action ? action.value : 0);
+  if (!Number.isInteger(page) || page < 0) return;
+  await homePublication.page(c, page);
+  await queueHome(c);
+});
 operationHandlers['admin-settings-save'] = registerAdminSettingsRuntime({
   app,
   appId,
@@ -345,6 +514,35 @@ registerScoringHomeRuntime({
   configuration,
   scoring,
   jobs: scoringJobs,
+  async discardEditor(c, previewId, viewId) {
+    const preview = await scoring.retained(c, previewId);
+    if (!preview.editorDraftId) return;
+    const repository = createWizardRepository(database.db);
+    const draft = await repository.get(c, preview.editorDraftId);
+    if (
+      draft.status === 'editing' &&
+      draft.viewId === viewId &&
+      draft.version === preview.editorDraftVersion
+    )
+      await repository.replace(c, draft, {
+        ...draft,
+        status: 'cancelled',
+        version: draft.version + 1,
+      });
+  },
+  async returnToEditor(c, draftId, viewId) {
+    const draft = await createWizardRepository(database.db).get(c, draftId);
+    await workspaceContexts.requireAdmin(c);
+    if (draft.viewId !== viewId || draft.status !== 'editing')
+      throw new Error('DRAFT_VIEW_CONFLICT');
+    const updated = await createWizardRepository(database.db).replace(c, draft, {
+      ...draft,
+      expectedRevision:
+        (await configuration.rawConfiguration(c))?.revision ?? draft.expectedRevision,
+      version: draft.version + 1,
+    });
+    return wizardView(updated);
+  },
   activation: activationJobs,
   publishOutcome: publishAdminOutcome,
 });
@@ -375,6 +573,7 @@ export const entries = createEntryProvider({
     fenceActive: workspaceContexts.fenceActive,
     assertConfigured: configuration.assertConfigured,
     readConfigured: configuration.readConfigured,
+    readScoringPolicy: configuration.readScoringPolicy,
   },
   slack: tenantSlack.channels,
 });
@@ -482,6 +681,7 @@ const adminConfiguration = createAdminConfiguration(
   workspaceContexts,
   configuration,
   seasons,
+  settings,
 );
 if (devSeed) {
   developmentSeeder = createDevConfigurationSeed({
@@ -503,6 +703,80 @@ operationHandlers['configuration-save'] = registerConfigurationRuntime({
   contexts: workspaceContexts,
   configuration,
   adminPanels: adminPanelBlocks,
+  homeResult: homeResults.read,
+  publishHome: queueHome,
+  publishOutcome: publishAdminOutcome,
+  async recoverScoring(c, draft, viewId) {
+    const operation = await recalculations.latest(c, draft.selectedSeasonId);
+    if (operation && operation.status !== 'completed') {
+      if (operation.status !== 'error')
+        await activationJobs.queueResume(c, {
+          requestId: `reopen:${viewId}:${operation._id}:${operation.version}`,
+          operationId: operation._id,
+          viewId,
+        });
+      return seasonScoringProgressView(operation);
+    }
+    const preview = await scoring.latest(c, draft.selectedSeasonId);
+    if (
+      !draft.scoringReadOnly &&
+      preview &&
+      preview.expiresAt > new Date() &&
+      preview.editorDraftId === draft._id &&
+      (!operation || preview.createdAt > operation.createdAt)
+    ) {
+      try {
+        return seasonScoringPreviewView(await scoring.inspect(c, preview._id));
+      } catch {
+        /* Retained edits can produce a current preview. */
+      }
+    }
+    if (operation?.status === 'completed')
+      return {
+        ...wizardView(draft),
+        blocks: [
+          sectionBlock(
+            `🟢 *Success* — Temperature ranges and points were published for ${operation.seasonLabel ?? 'this season'}.`,
+          ),
+          ...wizardView(draft).blocks,
+        ],
+      };
+    return undefined;
+  },
+  async previewScoring(c, draft, viewId) {
+    if (!draft.selectedSeasonId) throw new Error('SEASON_REQUIRED');
+    await scoringJobs.queueProposal(c, {
+      requestId: `season-preview:${draft._id}:${draft.version}`,
+      revision: draft.expectedRevision,
+      bands: wizardProposal(draft).configuration.scoringBands,
+      seasonId: draft.selectedSeasonId,
+      editorDraftId: draft._id,
+      editorDraftVersion: draft.version,
+      ...(draft.group === 'seasons'
+        ? {
+            seasonEdit: {
+              ...draft.content.seasons.find((s) => s.id === draft.selectedSeasonId),
+              timezone: draft.content.timezone,
+            },
+          }
+        : {}),
+      viewId,
+    });
+    const selected = draft.content.seasons.find((s) => s.id === draft.selectedSeasonId);
+    return {
+      type: 'modal',
+      callback_id: 'yeti_setup_submit',
+      private_metadata: JSON.stringify({ id: draft._id, version: draft.version }),
+      notify_on_close: true,
+      title: plainText('Scoring preview'),
+      close: plainText('Cancel'),
+      blocks: [
+        sectionBlock(
+          `*${selected?.label}* · ${selected?.startDate} → ${selected?.endDate}\nCalculating the impact of these temperature ranges and points… This view updates automatically.`,
+        ),
+      ],
+    };
+  },
   backend: adminConfiguration,
   tenantSlack,
   operations,

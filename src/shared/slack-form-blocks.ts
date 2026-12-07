@@ -1,4 +1,4 @@
-import type { ActionsBlock, Block, InputBlock, PlainTextOption, StaticSelect } from '@slack/types';
+import type { ActionsBlock, InputBlock, PlainTextOption, StaticSelect } from '@slack/types';
 import { inputBlock, plainText } from './slack-blocks.ts';
 export type Choice = { value: string; label: string };
 export const selectOptions = (choices: readonly Choice[]): PlainTextOption[] =>
@@ -51,20 +51,5 @@ export const formActions = (...elements: ActionsBlock['elements']): ActionsBlock
   type: 'actions',
   elements,
 });
-/** Current Slack layout schema; @slack/types has not yet published this block type. */
-export interface FormLayout extends Block {
-  type: 'layout';
-  label: string;
-  rows: { items: { block: Block; width?: 'narrow' | 'standard' | 'wide' }[] }[];
-  fallback: Block[];
-}
-export function formRows(label: string, rows: Block[][], fallback: Block[]): FormLayout {
-  return {
-    type: 'layout',
-    label,
-    rows: rows.map((row) => ({ items: row.map((block) => ({ block, width: 'narrow' })) })),
-    fallback,
-  };
-}
 export const escapeSlackText = (text: string) =>
   text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');

@@ -21,6 +21,8 @@ import {
 import { createGenerationRefreshes } from './generation-refreshes.ts';
 import { createPublishedReads } from './published-reads.ts';
 import { fenceOpenSeasons } from './season-fence.ts';
+import { seasonPolicyConfiguration } from './season-policy.ts';
+import { migrateSeasonPolicy, type PolicyReader } from './season-policy-migration.ts';
 import { createSeasonRepository } from './season-repository.ts';
 import { workoutReferenceInputSchema } from './types.ts';
 import { validateWorkoutReference } from './workout-reference.ts';
@@ -31,6 +33,7 @@ type Dependencies = {
   client: MongoClient;
   db: Db;
   foundation: {
+    readScoringPolicy?: PolicyReader;
     assertActive(context: WorkspaceContext, session?: ClientSession): Promise<unknown>;
     fenceActive(context: WorkspaceContext, session: ClientSession): Promise<void>;
     readConfigured?(context: WorkspaceContext, session: ClientSession): Promise<ReadyConfiguration>;
@@ -82,6 +85,46 @@ export function createEntryProvider({
     }
   }
   return {
+    async scoringConfiguration(
+      context: WorkspaceContext,
+      localDate: string,
+      config: ReadyConfiguration,
+    ): Promise<ReadyConfiguration> {
+      await authorize(context);
+      return snapshot(async (session) => {
+        const selected = await seasons.byDate(context.teamId, context.regionId, localDate, session);
+        if (!selected) return { ...config, seasonScoringResolved: true };
+        const migrated = await migrateSeasonPolicy(
+          db,
+          context,
+          selected,
+          config,
+          session,
+          foundation.readScoringPolicy,
+          !!config.scoringUpdate,
+        );
+        const effective = seasonPolicyConfiguration(config, migrated.scoring);
+        return {
+          ...effective,
+          seasonScoringResolved: true,
+          entryScoring: {
+            seasonId: migrated.seasonId,
+            scoringPolicyId: effective.scoringPolicyId,
+            scoringPolicyRevision: effective.scoringPolicyRevision,
+          },
+          ...(migrated.pendingScoringOperationId
+            ? {
+                scoringUpdate: {
+                  operationId: migrated.pendingScoringOperationId,
+                  desiredPolicyId: migrated.scoring.desired.scoringPolicyId,
+                  desiredPolicyRevision: migrated.scoring.desired.scoringPolicyRevision,
+                  status: 'staging' as const,
+                },
+              }
+            : {}),
+        };
+      });
+    },
     nextPublicationRefresh: refreshes.next,
     queuePublicationRefresh: refreshes.queue,
     async readPublishedPage(
@@ -228,7 +271,7 @@ export function createEntryProvider({
               new Set(input.reference.paxUserIds),
               now(),
             );
-            const season = await seasons.byDate(
+            let season = await seasons.byDate(
               context.teamId,
               context.regionId,
               facts.workoutReference.localDate,
@@ -236,6 +279,16 @@ export function createEntryProvider({
             );
             assertSeasonEligibility(season, config.timezone, facts.workoutReference.timezone);
             if (!season) throw new Error('WORKOUT_OUTSIDE_CONFIGURED_SEASONS');
+            const migratedSeason = await migrateSeasonPolicy(
+              db,
+              context,
+              season,
+              config,
+              session,
+              foundation.readScoringPolicy,
+            );
+            season = migratedSeason;
+            const seasonConfig = seasonPolicyConfiguration(config, migratedSeason.scoring);
             await fenceOpenSeasons(
               seasons,
               context,
@@ -243,6 +296,13 @@ export function createEntryProvider({
               session,
               async () => {},
             );
+            if (
+              input.reviewedScoring &&
+              (input.reviewedScoring.seasonId !== season.seasonId ||
+                input.reviewedScoring.scoringPolicyId !== seasonConfig.scoringPolicyId ||
+                input.reviewedScoring.scoringPolicyRevision !== seasonConfig.scoringPolicyRevision)
+            )
+              throw new Error('REVIEW_SCORING_POLICY_REQUIRED');
             const collision =
               (input.source ? await repository.bySource(context, input.source, session) : null) ??
               (await repository.byReference(context, facts.workoutReference, session));
@@ -269,14 +329,14 @@ export function createEntryProvider({
               facts,
               input,
               temperatureF,
-              config,
+              seasonConfig,
               season.seasonId,
               timestamp,
             );
             if (season.publishedScoring) {
               if (
-                season.publishedScoring.scoringPolicyId !== config.scoringPolicyId ||
-                season.publishedScoring.scoringPolicyRevision !== config.scoringPolicyRevision
+                season.publishedScoring.scoringPolicyId !== seasonConfig.scoringPolicyId ||
+                season.publishedScoring.scoringPolicyRevision !== seasonConfig.scoringPolicyRevision
               )
                 throw new Error('SEASON_POLICY_CATCHUP_REQUIRED');
               after.generationId = season.publishedScoring.generationId;

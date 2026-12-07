@@ -4,11 +4,12 @@ import { type SetupInput, validateSetup } from '../configuration.ts';
 import type { createWorkspaceContextProvider, WorkspaceContext } from '../context.ts';
 import type { F3Directory } from '../f3-nation/directory.ts';
 import type { createOperationRepository } from '../operations.ts';
+import { currentSettingsSummary, refreshSettingsEditor } from '../settings-editor.ts';
 import { wizardError } from './errors.ts';
 import { linkWizardRegion } from './f3-region.ts';
 import { applyWizardAction, initialWizard, mergeWizardValues, wizardProposal } from './model.ts';
 import type { ConfigurationDraft, WizardRepository } from './repository.ts';
-import type { AdminBackend } from './types.ts';
+import type { AdminBackend, SettingsGroup } from './types.ts';
 
 type Contexts = Pick<
   ReturnType<typeof createWorkspaceContextProvider>,
@@ -27,7 +28,23 @@ export function createWizardService(options: {
     now = options.now ?? (() => new Date());
   async function get(c: WorkspaceContext, id: string, session?: ClientSession) {
     await contexts.requireAdmin(c, session);
-    return drafts.get(c, id, session);
+    const d = await drafts.get(c, id, session);
+    if (
+      !session &&
+      d.mode === 'initial-setup' &&
+      d.status === 'editing' &&
+      (await backend.isReady?.(c))
+    )
+      throw new Error('INITIAL_SETUP_ALREADY_CONFIRMED');
+    if (!d.admins && d.mode === 'initial-setup' && !session) {
+      const admins = (await backend.load(c)).admins;
+      if (admins)
+        return {
+          ...d,
+          admins: { adminUserIds: admins.adminUserIds, expectedRevision: admins.adminRevision },
+        };
+    }
+    return d;
   }
   function editing(d: ConfigurationDraft, version: number) {
     if (d.status !== 'editing' || d.version !== version) throw new Error('DRAFT_VERSION_CONFLICT');
@@ -77,14 +94,51 @@ export function createWizardService(options: {
       }
       return last;
     },
-    async open(c: WorkspaceContext) {
+    async open(c: WorkspaceContext, group?: SettingsGroup, seasonId?: string) {
       await contexts.requireAdmin(c);
       const snapshot = await backend.load(c);
-      return drafts.create(
-        c,
-        initialWizard(snapshot, options.suggested(), now()),
-        new Date(now().getTime() + 60 * 60_000),
-      );
+      if (!group && (await backend.isReady?.(c)))
+        throw new Error('INITIAL_SETUP_ALREADY_CONFIRMED');
+      if (group && !snapshot.configuration) throw new Error('SETUP_REQUIRED');
+      const initial = initialWizard(snapshot, options.suggested(), now());
+      if (group) {
+        initial.mode = 'standalone';
+        initial.group = group;
+        initial.route = { step: group, page: 0 };
+        initial.scoringReadOnly = false;
+        if (seasonId || group === 'scoring') {
+          const selected =
+            initial.content.seasons.find((s) => s.id === seasonId) ??
+            (!seasonId ? initial.content.seasons[0] : undefined);
+          if (!selected) throw new Error('SEASON_NOT_FOUND');
+          initial.selectedSeasonId = selected.id;
+          initial.scoringReadOnly = selected.locked;
+          initial.content.bands = (selected.scoringBands ?? options.suggested().scoringBands).map(
+            (b) => ({
+              id: crypto.randomUUID(),
+              minF: String(b.minF),
+              maxF: String(b.maxF),
+              points: String(b.points),
+            }),
+          );
+          if (group === 'seasons')
+            initial.route = { step: 'season-editor', id: selected.id, page: 0 };
+        }
+      }
+      if (
+        group &&
+        !initial.scoringReadOnly &&
+        !(group === 'seasons' && !seasonId) &&
+        drafts.editingDraft
+      ) {
+        const retained = await drafts.editingDraft(c, group, initial.selectedSeasonId, now());
+        if (retained) return retained;
+      }
+      if (initial.selectedSeasonId && !initial.scoringReadOnly && drafts.scoringDraft) {
+        const retained = await drafts.scoringDraft(c, initial.selectedSeasonId, now());
+        if (retained) return retained;
+      }
+      return drafts.create(c, initial, new Date(now().getTime() + 60 * 60_000));
     },
     async change(
       c: WorkspaceContext,
@@ -96,6 +150,18 @@ export function createWizardService(options: {
     ) {
       const d = await get(c, id);
       editing(d, version);
+      if (action === 'refresh_settings') {
+        if (d.mode !== 'standalone') throw new Error('WRONG_STEP');
+        const snapshot = initialWizard(await backend.load(c), options.suggested(), now());
+        const current = snapshot.content.seasons.find((s) => s.id === d.selectedSeasonId);
+        if (current?.locked) throw new Error('SEASON_LOCKED');
+        return drafts.replace(c, d, {
+          ...d,
+          ...refreshSettingsEditor(snapshot, mergeWizardValues(d, values)),
+          version: d.version + 1,
+          error: `Current saved values: ${currentSettingsSummary(snapshot, d)}\nYour proposed inputs are retained below. Review them before Save or Preview.`,
+        });
+      }
       let merged = mergeWizardValues(d, values);
       if (d.route.step === 'region' && action === 'next') {
         if (!merged.content.f3NationRegionId) throw new Error('F3_REGION_REQUIRED');
@@ -119,6 +185,14 @@ export function createWizardService(options: {
         expiresAt: new Date(now().getTime() + 60 * 60_000),
       });
     },
+    async retain(c: WorkspaceContext, id: string, version: number, values: unknown) {
+      const d = await get(c, id);
+      editing(d, version);
+      if (d.mode === 'view-only' || d.scoringReadOnly) throw new Error('SEASON_LOCKED');
+      const merged = mergeWizardValues(d, values);
+      validateSetup(wizardProposal(merged).configuration);
+      return drafts.replace(c, d, { ...d, ...merged, version: d.version + 1 });
+    },
     async attach(c: WorkspaceContext, id: string, viewId: string) {
       const d = await get(c, id);
       editing(d, d.version);
@@ -135,19 +209,37 @@ export function createWizardService(options: {
         await drafts.replace(c, d, { ...d, version: d.version + 1, status: 'cancelled' });
     },
     async queue(c: WorkspaceContext, id: string, version: number, viewId: string) {
+      const preparedDraft = await get(c, id);
       return contexts.withAdminCommit(c, async (session) => {
-        const d = await get(c, id, session);
+        let d = await get(c, id, session);
+        if (!d.admins && preparedDraft.admins) d = { ...d, admins: preparedDraft.admins };
         if (d.viewId !== viewId) throw new Error('DRAFT_VIEW_CONFLICT');
         if (d.status === 'queued' && d.version === version + 1) return d;
         editing(d, version);
+        if (d.mode === 'view-only' || (d.mode === 'standalone' && d.group === 'scoring'))
+          throw new Error('SCORING_PREVIEW_REQUIRED');
         if (d.route.step !== 'review') throw new Error('REVIEW_REQUIRED');
+        if (d.mode === 'initial-setup' && d.admins && !d.adminsReviewed)
+          return drafts.replace(
+            c,
+            d,
+            { ...d, route: { step: 'administrators', page: 0 }, version: d.version + 1 },
+            session,
+          );
         if (!d.content.f3NationRegionId) throw new Error('F3_REGION_REQUIRED');
         validateSetup(wizardProposal(d).configuration);
         const operationKey = `configuration:${id}:${version}`;
         const next = await drafts.replace(
           c,
           d,
-          { ...d, status: 'queued', version: d.version + 1, operationKey, viewId },
+          {
+            ...d,
+            actionStartedAt: now(),
+            status: 'queued',
+            version: d.version + 1,
+            operationKey,
+            viewId,
+          },
           session,
         );
         await options.enqueue(
@@ -164,8 +256,22 @@ export function createWizardService(options: {
       if (d.status === 'saved') return d;
       if (d.status !== 'queued') return d;
       try {
+        if (d.mode === 'initial-setup' && d.admins && !d.adminsReviewed)
+          return drafts.replace(c, d, {
+            ...d,
+            status: 'editing',
+            route: { step: 'administrators', page: 0 },
+            version: d.version + 1,
+            error: 'Review Administrators before confirming this older setup draft.',
+          });
         const proposal = wizardProposal(d);
         const prepared = await backend.prepare(c, proposal.configuration, client);
+        if (!proposal.group && proposal.admins && backend.prepareAdmins)
+          proposal.admins.adminUserIds = await backend.prepareAdmins(
+            c,
+            proposal.admins.adminUserIds,
+            client,
+          );
         return await contexts.withAdminCommit(c, async (session) => {
           const current = await get(c, id, session);
           if (current.status === 'saved' && current.operationKey === operationKey) return current;

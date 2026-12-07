@@ -5,7 +5,10 @@ import {
   type ChannelClient,
   requirePublicLocalDestination,
 } from '../workspace-foundation/channels.ts';
-import type { createConfigurationProvider } from '../workspace-foundation/configuration.ts';
+import type {
+  createConfigurationProvider,
+  ReadyConfiguration,
+} from '../workspace-foundation/configuration.ts';
 import type { WorkspaceContext } from '../workspace-foundation/context.ts';
 import { requireMember } from '../workspace-foundation/members.ts';
 import type { createDraftRepository, EntryDraft } from './drafts.ts';
@@ -43,7 +46,8 @@ export function createManualCapture(options: {
   entries: Pick<
     ReturnType<typeof createEntryProvider>,
     'saveEntry' | 'getEntry' | 'getSaveReceipt' | 'getSummaryState'
-  >;
+  > &
+    Partial<Pick<ReturnType<typeof createEntryProvider>, 'scoringConfiguration'>>;
   entryLink?(context: WorkspaceContext, entryId: string): Promise<string | undefined>;
   assertActive(context: WorkspaceContext): Promise<unknown>;
   enqueue(
@@ -54,6 +58,11 @@ export function createManualCapture(options: {
   now?: () => Date;
 }) {
   const now = options.now ?? (() => new Date());
+  async function forDate(context: WorkspaceContext, config: ReadyConfiguration, date: string) {
+    return options.entries.scoringConfiguration
+      ? options.entries.scoringConfiguration(context, date, config)
+      : config;
+  }
   async function current(context: WorkspaceContext, id: string, version: number) {
     await options.assertActive(context);
     const draft = await options.drafts.get(context, id);
@@ -116,7 +125,11 @@ export function createManualCapture(options: {
     await options.drafts.replace(context, draft, retained, undefined, true);
     try {
       await options.assertActive(context);
-      const config = await options.configuration.assertConfigured(context);
+      const config = await forDate(
+        context,
+        await options.configuration.assertConfigured(context),
+        values.localDate,
+      );
       if (draft.expiresAt <= now() || forceFresh) {
         if (!restart)
           return privateStatusView(
@@ -172,7 +185,11 @@ export function createManualCapture(options: {
       await requireMember(context, context.actorUserId, slack, options.assertActive);
       const config = await options.configuration.assertConfigured(context);
       const state = await options.entries.getSummaryState(context, entryId);
-      const seed = modifySeed(state.entry, state.locked, config, originChannelId, now());
+      const effective = await forDate(context, config, state.entry.workoutReference.localDate);
+      const seed = {
+        ...modifySeed(state.entry, state.locked, effective, originChannelId, now()),
+        reviewedScoring: effective.entryScoring,
+      };
       if (seed.fixedAoId)
         await requirePublicLocalDestination(
           context,
@@ -182,7 +199,7 @@ export function createManualCapture(options: {
           options.assertActive,
         );
       const draft = await options.drafts.create(context, seed);
-      return { draft, view: editorView(draft, config) };
+      return { draft, view: editorView(draft, effective) };
     },
     async open(context: WorkspaceContext, originChannelId: string, slack: ChannelClient) {
       await requireMember(context, context.actorUserId, slack, options.assertActive);
@@ -198,11 +215,13 @@ export function createManualCapture(options: {
           options.assertActive,
         );
       const localDate = localToday(now(), config.timezone);
+      const effective = await forDate(context, config, localDate);
       const times = mapped ? scheduleTimes(config, mapped.aoId, localDate) : [];
       const draft = await options.drafts.create(context, {
         originChannelId,
         ...(mapped ? { fixedAoId: mapped.aoId } : {}),
         configurationRevision: config.revision,
+        reviewedScoring: effective.entryScoring,
         values: {
           aoId: mapped?.aoId ?? '',
           localDate,
@@ -216,7 +235,7 @@ export function createManualCapture(options: {
         createdAt: now(),
         expiresAt: new Date(now().getTime() + 30 * 60_000),
       });
-      return { draft, view: editorView(draft, config) };
+      return { draft, view: editorView(draft, effective) };
     },
     async change(
       context: WorkspaceContext,
@@ -230,22 +249,22 @@ export function createManualCapture(options: {
         context,
         draft.configurationRevision,
       );
-      const updated = refreshDraft(
-        draft,
-        readEditorValues(raw, draft),
-        changedBlockId,
-        config,
-        now(),
-      );
-      const view = editorView(updated, config);
+      const values = readEditorValues(raw, draft);
+      const effective = await forDate(context, config, values.localDate);
+      const updated = {
+        ...refreshDraft(draft, values, changedBlockId, config, now()),
+        reviewedScoring: effective.entryScoring,
+      };
+      const view = editorView(updated, effective);
       await options.drafts.replace(context, draft, updated);
       return view;
     },
     async review(context: WorkspaceContext, id: string, version: number, raw: unknown) {
       const draft = await current(context, id, version);
-      const config = await options.configuration.assertConfigured(context);
+      let config = await options.configuration.assertConfigured(context);
       const { errorCode: _previousError, ...retained } = draft;
       const values = readEditorValues(raw, draft);
+      config = await forDate(context, config, values.localDate);
       if (config.scoringUpdate) {
         const pending: EntryDraft = {
           ...draft,
@@ -257,6 +276,7 @@ export function createManualCapture(options: {
         await options.drafts.replace(context, draft, pending);
         return editorView(pending, config);
       }
+      const effective = config;
       let reviewed = { ...retained, values, configurationRevision: config.revision };
       if (draft.entryId) {
         const state = await options.entries.getSummaryState(context, draft.entryId);
@@ -265,10 +285,11 @@ export function createManualCapture(options: {
       }
       const updated = {
         ...reviewed,
+        reviewedScoring: effective.entryScoring,
         version: draft.version + 1,
         expiresAt: new Date(now().getTime() + 30 * 60_000),
       };
-      const view = editorView(updated, config);
+      const view = editorView(updated, effective);
       await options.drafts.replace(context, draft, updated);
       return view;
     },
@@ -374,6 +395,9 @@ export function createManualCapture(options: {
             /SCORING_UPDATE_IN_PROGRESS|REVIEW_SCORING_POLICY_REQUIRED/.test(draft.errorCode ?? '')
           )
             throw new Error('REVIEW_SCORING_POLICY_REQUIRED');
+          const effective = await forDate(context, config, draft.values.localDate);
+          if (effective.entryScoring && !draft.reviewedScoring)
+            throw new Error('REVIEW_SCORING_POLICY_REQUIRED');
           validateSubmission(draft.values, draft, config);
           const values = draft.values;
           receipt = await options.entries.saveEntry(
@@ -388,6 +412,7 @@ export function createManualCapture(options: {
                 paxUserIds: values.paxUserIds,
                 ...(values.offset ? { offset: values.offset } : {}),
               },
+              ...(draft.reviewedScoring ? { reviewedScoring: draft.reviewedScoring } : {}),
               temperatureF: values.temperatureF,
               reason: draft.entryId ? 'Private entry correction' : 'Manual entry',
             },

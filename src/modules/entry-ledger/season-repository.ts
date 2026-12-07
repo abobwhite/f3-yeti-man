@@ -1,5 +1,6 @@
 import type { ClientSession, Db } from 'mongodb';
 import { z } from 'zod';
+import { seasonScoringSchema } from './season-policy.ts';
 
 const date = z.iso.date();
 export const seasonInputSchema = z
@@ -23,6 +24,7 @@ export const seasonSchema = seasonInputSchema.safeExtend({
   locked: z.boolean(),
   version: z.number().int().positive(),
   mutationFence: z.number().int().nonnegative(),
+  scoring: seasonScoringSchema.optional(),
   pendingScoringOperationId: z.uuid().optional(),
   publishedScoring: z
     .object({

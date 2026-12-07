@@ -90,35 +90,81 @@ test('seeded two-AO HTTP capture retains a fenced Modify, resumes scoring throug
     }
     const proposed = { ...values, temperature: field('-10') };
 
-    await s.payload('block_actions', 'UADMIN', {
-      actions: [{ type: 'button', action_id: 'yeti_scoring_open' }],
-    });
-    await eventually(() => !!latest('yeti_scoring_propose'));
-    const proposal = latest('yeti_scoring_propose');
-    assert.ok(proposal);
-    const queued = await s.payload('view_submission', 'UADMIN', {
-      view: { ...proposal, state: { values: { bands0: field('-40, 120, 4') } } },
-    });
-    assert.deepEqual(await queued.json(), { response_action: 'clear' });
-    await eventually(
-      async () =>
-        (await db.collection('scoringPreviews').countDocuments({ status: 'proposed' })) === 1,
-    );
-    await s.payload('block_actions', 'UADMIN', {
-      actions: [{ type: 'button', action_id: 'yeti_scoring_latest' }],
-    });
-    await eventually(() => !!latest('yeti_scoring_review'));
-    const review = latest('yeti_scoring_review');
-    assert.ok(review);
-    const reviewed = await s.payload('view_submission', 'UADMIN', {
-      view: { ...review, state: { values: {} } },
-    });
-    assert.deepEqual(await reviewed.json(), { response_action: 'clear' });
-    await eventually(
-      async () =>
-        (await db.collection('scoringPreviews').findOne({ _id: review.private_metadata }))
-          ?.status === 'reviewed',
-    );
+    const season = await db.collection('seasons').findOne({ seasonId: entry.seasonId });
+    assert.ok(season);
+    async function submitPrivate(view: Record<string, unknown>, submitted: unknown) {
+      const response = await s.payload('view_submission', 'UADMIN', {
+        view: { ...view, state: { values: submitted } },
+      });
+      assert.equal(response.status, 200);
+      const ack = await response.json();
+      if (ack.response_action === 'update')
+        s.views.set(String(view.id), { ...ack.view, id: view.id });
+      return ack;
+    }
+    async function policyPreview(points: number) {
+      const previous = latest('yeti_setup_submit')?.id;
+      await s.payload('block_actions', 'UADMIN', {
+        actions: [{ type: 'button', action_id: 'yeti_settings_season', value: entry.seasonId }],
+      });
+      await eventually(
+        () => !!latest('yeti_setup_submit') && latest('yeti_setup_submit')?.id !== previous,
+      );
+      let editor = latest('yeti_setup_submit');
+      assert.ok(editor);
+      const viewId = String(editor.id);
+      if (JSON.stringify(editor).includes('wizard_season_scoring'))
+        await s.payload('block_actions', 'UADMIN', {
+          view: { ...editor, state: { values: {} } },
+          actions: [{ type: 'button', action_id: 'wizard_season_scoring' }],
+        });
+      await eventually(
+        () =>
+          /Temperature ranges/.test(JSON.stringify(s.views.get(viewId))) &&
+          /Preview changes/.test(JSON.stringify(s.views.get(viewId))),
+      );
+      editor = s.views.get(viewId);
+      assert.ok(editor);
+      const draft = await db
+        .collection('configurationDrafts')
+        .findOne({ _id: JSON.parse(String(editor.private_metadata)).id });
+      assert.ok(draft);
+      const keep = draft.content.bands[0].id;
+      for (const band of draft.content.bands.slice(1)) {
+        const before = s.views.get(viewId);
+        assert.ok(before);
+        await s.payload('block_actions', 'UADMIN', {
+          view: { ...before, state: { values: {} } },
+          actions: [{ type: 'button', action_id: 'wizard_remove_band', value: band.id }],
+        });
+        const version = JSON.parse(String(before.private_metadata)).version;
+        await eventually(
+          () => JSON.parse(String(s.views.get(viewId)?.private_metadata)).version > version,
+        );
+      }
+      editor = s.views.get(viewId);
+      assert.ok(editor);
+      const fields = {
+        [`band:${keep}:minF`]: field('-40'),
+        [`band:${keep}:maxF`]: field('120'),
+        [`band:${keep}:points`]: field(String(points)),
+      };
+      const loading = await submitPrivate(editor, fields);
+      assert.equal(loading.response_action, 'update');
+      assert.match(JSON.stringify(loading.view), /Calculating the impact/);
+      await eventually(() => s.views.get(viewId)?.callback_id === 'yeti_scoring_review');
+      const preview = s.views.get(viewId);
+      assert.ok(preview);
+      assert.match(JSON.stringify(preview), new RegExp(`${season.label}`));
+      assert.match(JSON.stringify(preview), /Reason \/ comment/);
+      return { preview, viewId };
+    }
+    const { preview: review } = await policyPreview(4);
+    const previewId = JSON.parse(String(review.private_metadata)).id;
+    // Model an acknowledged pre-restart review followed by interrupted activation, before dispatch.
+    await db
+      .collection('scoringPreviews')
+      .updateOne({ _id: previewId, actorUserId: 'UADMIN' }, { $set: { status: 'reviewed' } });
     const c = await createWorkspaceContextProvider(
       db,
       s.harness.connection.client,
@@ -127,7 +173,7 @@ test('seeded two-AO HTTP capture retains a fenced Modify, resumes scoring throug
     // Model a process interruption between committed activation and dispatch; Home must recover it.
     const operation = await s.runtime.recalculations.start(
       c,
-      String(review.private_metadata),
+      previewId,
       'Seeded HTTP recovery',
       'seeded-http-activation',
     );
@@ -159,39 +205,14 @@ test('seeded two-AO HTTP capture retains a fenced Modify, resumes scoring throug
       'SCORING_UPDATE_IN_PROGRESS',
     );
 
-    // A later preview made while work is pending also becomes stale at publication.
-    const earlierProposalForm = latest('yeti_scoring_propose')?.id;
+    // The normal season Modify route discovers and resumes durable work without a status button.
     await s.payload('block_actions', 'UADMIN', {
-      actions: [{ type: 'button', action_id: 'yeti_scoring_open' }],
-    });
-    await eventually(() => latest('yeti_scoring_propose')?.id !== earlierProposalForm);
-    const pendingProposal = latest('yeti_scoring_propose');
-    assert.ok(pendingProposal);
-    const pendingPreview = await s.payload('view_submission', 'UADMIN', {
-      view: { ...pendingProposal, state: { values: { bands0: field('-40, 120, 7') } } },
-    });
-    assert.deepEqual(await pendingPreview.json(), { response_action: 'clear' });
-    await eventually(
-      async () =>
-        (await db.collection('scoringPreviews').countDocuments({ status: 'proposed' })) === 1,
-    );
-
-    await s.payload('block_actions', 'UADMIN', {
-      actions: [{ type: 'button', action_id: 'yeti_scoring_status' }],
+      actions: [{ type: 'button', action_id: 'yeti_settings_season', value: entry.seasonId }],
     });
     await eventually(() => !!latest('yeti_scoring_progress'));
     const progress = latest('yeti_scoring_progress');
     assert.ok(progress);
-    assert.match(JSON.stringify(progress), /Desired policy/);
-    const actions = (
-      progress.blocks as { elements?: { action_id?: string; value?: string }[] }[]
-    ).flatMap((b) => b.elements ?? []);
-    const resume = actions.find((a) => a.action_id === 'yeti_scoring_retry');
-    assert.ok(resume);
-    await s.payload('block_actions', 'UADMIN', {
-      view: progress,
-      actions: [{ type: 'button', ...resume }],
-    });
+    assert.match(JSON.stringify(progress), new RegExp(String(season.label)));
     await eventually(
       async () =>
         (await db.collection('scoringRecalculations').findOne({ _id: operation._id }))?.status ===
@@ -210,7 +231,7 @@ test('seeded two-AO HTTP capture retains a fenced Modify, resumes scoring throug
     );
     assert.equal(
       (await db.collection('regionConfigurations').findOne({ teamId: 'TLOCAL' }))?.revision,
-      2,
+      1,
     );
     assert.equal((await db.collection('entries').findOne({ entryId: entry.entryId }))?.version, 1);
     const report = await s.runtime.reportSnapshots.create(c);
@@ -228,7 +249,7 @@ test('seeded two-AO HTTP capture retains a fenced Modify, resumes scoring throug
     await eventually(
       async () =>
         (await db.collection('entryDrafts').findOne({ _id: draftId }))?.errorCode ===
-        'CONFIGURATION_REVISION_CONFLICT',
+        'REVIEW_SCORING_POLICY_REQUIRED',
     );
     await recoverFromReceipt();
     assert.equal(
@@ -262,7 +283,7 @@ test('seeded two-AO HTTP capture retains a fenced Modify, resumes scoring throug
     assert.ok(readyToSave);
     assert.equal((readyToSave.submit as { text: string }).text, 'Save');
     const fresh = await db.collection('entryDrafts').findOne({ _id: draftId });
-    assert.equal(fresh?.configurationRevision, 2);
+    assert.equal(fresh?.configurationRevision, 1);
     assert.equal(fresh?.errorCode, undefined);
     assert.equal(fresh?.values.temperatureF, '-10');
     const changed = await s.payload('view_submission', 'UOTHER', {
@@ -279,6 +300,39 @@ test('seeded two-AO HTTP capture retains a fenced Modify, resumes scoring throug
     await assert.rejects(
       s.runtime.reportSnapshots.assertCurrent(c, report.reportId),
       /READ_REFRESH_REQUIRED/,
+    );
+    // A fresh shared edit advances through Preview, Apply and result in the same modal.
+    const { preview: finalPreview, viewId: scoringViewId } = await policyPreview(7);
+    const modalIdsBeforeApply = [...s.views.keys()];
+    const applying = await submitPrivate(finalPreview, {
+      reason: field('Season-only points update'),
+    });
+    assert.equal(applying.response_action, 'update');
+    assert.match(JSON.stringify(applying.view), /Applying changes/);
+    await eventually(
+      () =>
+        s.views.get(scoringViewId)?.callback_id === 'yeti_scoring_progress' &&
+        /Changes published/.test(JSON.stringify(s.views.get(scoringViewId))),
+    );
+    assert.match(JSON.stringify(s.views.get(scoringViewId)), new RegExp(String(season.label)));
+    const newModals = [...s.views.entries()].filter(
+      ([key, view]) => !modalIdsBeforeApply.includes(key) && view.type === 'modal',
+    );
+    assert.equal(
+      newModals.length,
+      0,
+      'Preview, application and result remain in the original modal',
+    );
+    await eventually(() => summary.text.includes('7 points'));
+    assert.equal(
+      (await db.collection('regionConfigurations').findOne({ teamId: 'TLOCAL' }))?.revision,
+      1,
+    );
+    assert.equal((await db.collection('entries').findOne({ entryId: entry.entryId }))?.version, 2);
+    const currentReport = await s.runtime.reportSnapshots.create(c);
+    assert.deepEqual(
+      currentReport.rows.map((r) => [r.points, r.qualifyingDays, r.attendanceCount]),
+      [[7, 1, 1]],
     );
     await eventually(
       async () =>

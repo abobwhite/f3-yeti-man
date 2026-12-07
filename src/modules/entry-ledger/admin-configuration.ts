@@ -1,4 +1,5 @@
 import type { ClientSession, Db } from 'mongodb';
+import type { AdminSettingsProvider } from '../workspace-foundation/admin-settings.ts';
 import type { createConfigurationProvider } from '../workspace-foundation/configuration.ts';
 import type {
   AdminProposal,
@@ -8,6 +9,8 @@ import type {
   createWorkspaceContextProvider,
   WorkspaceContext,
 } from '../workspace-foundation/context.ts';
+import { scopedConfiguration } from '../workspace-foundation/settings-editor.ts';
+import { migrateSeasonPolicy } from './season-policy-migration.ts';
 import { seasonInputSchema, seasonSchema } from './season-repository.ts';
 import type { createSeasonProvider } from './seasons.ts';
 
@@ -17,6 +20,7 @@ export function createAdminConfiguration(
   contexts: ReturnType<typeof createWorkspaceContextProvider>,
   configuration: ReturnType<typeof createConfigurationProvider>,
   seasons: ReturnType<typeof createSeasonProvider>,
+  admins?: AdminSettingsProvider,
 ) {
   const repository = seasons.repository;
   const scope = (c: WorkspaceContext) => ({ teamId: c.teamId, regionId: c.regionId });
@@ -24,13 +28,34 @@ export function createAdminConfiguration(
     !!(await db.collection('entries').findOne(scope(c), { session, projection: { _id: 1 } }));
   configuration.registerHistoryCheck(hasEntries);
   return {
+    isReady: async (context: WorkspaceContext) =>
+      (await configuration.getSetupStatus(context)).ready,
     prepare: configuration.prepareConfiguration,
+    prepareAdmins: admins?.prepareSelection,
     async load(context: WorkspaceContext) {
       await contexts.requireAdmin(context);
       const current = await configuration.rawConfiguration(context);
-      const catalog = await seasons.listSeasons(context);
+      let catalog = await seasons.listSeasons(context);
+      if (current)
+        catalog = await contexts.withAdminCommit(context, async (session) => {
+          const result = [];
+          for (const season of await repository.list(context.teamId, context.regionId, session))
+            result.push(
+              await migrateSeasonPolicy(
+                db,
+                context,
+                season,
+                current,
+                session,
+                configuration.readScoringPolicy,
+                !!current.scoringUpdate,
+              ),
+            );
+          return result;
+        });
       return {
         configuration: current,
+        ...(admins ? { admins: await admins.load(context) } : {}),
         seasons: catalog.map(
           (s) =>
             ({
@@ -41,6 +66,7 @@ export function createAdminConfiguration(
               endDate: s.endDate,
               version: s.version,
               locked: s.locked,
+              scoringBands: s.scoring?.applied.bands,
             }) satisfies WizardSeason,
         ),
         scoringReadOnly: await hasEntries(context),
@@ -50,14 +76,43 @@ export function createAdminConfiguration(
       await contexts.requireAdmin(context, session);
       // Configuration's document is also the entry-write fence, so a concurrent first entry
       // cannot slip between the history check and a scoring/timezone change.
-      await configuration.persistConfiguration(
-        context,
-        proposal.configuration,
-        proposal.expectedRevision || undefined,
-        session,
-      );
+      const current = await configuration.rawConfiguration(context, session);
+      if (
+        !proposal.group &&
+        current &&
+        (await configuration.getSetupStatus(context, session)).ready
+      )
+        throw new Error('INITIAL_SETUP_ALREADY_CONFIRMED');
+      if (proposal.group && !current) throw new Error('SETUP_REQUIRED');
+      if (proposal.group && current?.revision !== proposal.expectedRevision)
+        throw new Error('CONFIGURATION_REVISION_CONFLICT');
+      if (!proposal.group || !['seasons', 'scoring'].includes(proposal.group))
+        await configuration.persistConfiguration(
+          context,
+          proposal.group && current
+            ? scopedConfiguration(proposal.group, current, proposal.configuration)
+            : proposal.configuration,
+          proposal.expectedRevision || undefined,
+          session,
+        );
+      const timezoneChange =
+        proposal.group === 'region' && current?.timezone !== proposal.configuration.timezone;
+      if (proposal.group && !['seasons', 'scoring'].includes(proposal.group) && !timezoneChange)
+        return;
       await repository.fenceCatalog(context.teamId, context.regionId, session);
       const before = await repository.list(context.teamId, context.regionId, session);
+      const committedConfiguration = await configuration.rawConfiguration(context, session);
+      if (!committedConfiguration) throw new Error('SETUP_REQUIRED');
+      if (current)
+        for (const [index, season] of before.entries())
+          before[index] = await migrateSeasonPolicy(
+            db,
+            context,
+            season,
+            committedConfiguration,
+            session,
+            configuration.readScoringPolicy,
+          );
       const versions = (items: { id: string; version: number }[]) =>
         JSON.stringify(
           items
@@ -75,7 +130,25 @@ export function createAdminConfiguration(
         new Set(proposal.seasons.map((s) => s.selector)).size !== proposal.seasons.length
       )
         throw new Error('DUPLICATE_SEASON');
-      const inputs = proposal.seasons.map((s) => ({
+      const scopedSeasons = timezoneChange
+        ? before.map((old) => ({
+            id: old.seasonId,
+            ...old,
+            scoringBands: old.scoring?.applied.bands,
+          }))
+        : proposal.group === 'seasons' && proposal.selectedSeasonId
+          ? [
+              ...before
+                .filter((old) => old.seasonId !== proposal.selectedSeasonId)
+                .map((old) => ({
+                  id: old.seasonId,
+                  ...old,
+                  scoringBands: old.scoring?.applied.bands,
+                })),
+              ...proposal.seasons.filter((season) => season.id === proposal.selectedSeasonId),
+            ]
+          : proposal.seasons;
+      const inputs = scopedSeasons.map((s) => ({
         ...s,
         ...seasonInputSchema.parse({ ...s, timezone: proposal.configuration.timezone }),
       }));
@@ -84,6 +157,11 @@ export function createAdminConfiguration(
           if (s.startDate <= other.endDate && s.endDate >= other.startDate)
             throw new Error('SEASON_OVERLAP');
       for (const old of before) {
+        if (
+          old.pendingScoringOperationId &&
+          (!proposal.selectedSeasonId || proposal.selectedSeasonId === old.seasonId)
+        )
+          throw new Error('SCORING_UPDATE_IN_PROGRESS');
         const next = inputs.find((s) => s.id === old.seasonId);
         if (!next) {
           if (old.locked) throw new Error('SEASON_LOCKED');
@@ -114,8 +192,15 @@ export function createAdminConfiguration(
           );
         }
       }
+
       for (const input of inputs) {
         const old = before.find((s) => s.seasonId === input.id);
+        if (
+          old?.scoring &&
+          input.scoringBands &&
+          JSON.stringify(input.scoringBands) !== JSON.stringify(old.scoring.applied.bands)
+        )
+          throw new Error('SCORING_PREVIEW_REQUIRED');
         if (old && old.selector !== input.selector) throw new Error('SEASON_IDENTITY_CONFLICT');
         if (
           old &&
@@ -140,8 +225,21 @@ export function createAdminConfiguration(
             );
         }
         const timestamp = new Date();
+        const initialPolicy =
+          old?.scoring?.applied ??
+          (await configuration.snapshotSeasonPolicy(
+            context,
+            input.scoringBands ?? committedConfiguration.scoringBands,
+            session,
+          ));
         const next = seasonSchema.parse({
+          ...(old ?? {}),
           ...input,
+          scoring: old?.scoring ?? {
+            schemaVersion: 1,
+            applied: initialPolicy,
+            desired: initialPolicy,
+          },
           _id: input.id,
           ...scope(context),
           seasonId: input.id,
@@ -171,6 +269,14 @@ export function createAdminConfiguration(
           session,
         );
       }
+      if (!proposal.group && proposal.admins && admins)
+        await admins.persistSelection(
+          context,
+          context.regionId,
+          proposal.admins.adminUserIds,
+          proposal.admins.expectedRevision,
+          session,
+        );
     },
   };
 }

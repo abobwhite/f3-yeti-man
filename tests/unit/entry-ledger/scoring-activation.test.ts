@@ -29,3 +29,77 @@ test('activation retries transient local transaction failures while stale propos
   ])
     assert.equal(retryableScoringFailure(error), false);
 });
+
+import { createScoringActivationJobs } from '../../../src/modules/entry-ledger/scoring-activation-jobs.ts';
+import { seasonScoringProgressView } from '../../../src/modules/entry-ledger/scoring-home.ts';
+
+test('failed durable scoring checkpoints render the recorded error and Retry in the current modal', async () => {
+  for (const checkpoint of ['staging', 'staged'] as const) {
+    const operationId = crypto.randomUUID();
+    const request = {
+      _id: crypto.randomUUID(),
+      teamId: 'TONE',
+      regionId: crypto.randomUUID(),
+      actorUserId: 'UADMIN',
+      requestId: 'resume-current-modal',
+      intent: { kind: 'resume', operationId },
+      operationId,
+      viewId: 'VSCORING',
+      createdAt: new Date(Date.now() - 1000),
+    };
+    const stored = {
+      _id: operationId,
+      seasonId: crypto.randomUUID(),
+      seasonLabel: 'Winter',
+      seasonStartDate: '2026-11-01',
+      seasonEndDate: '2026-12-31',
+      status: checkpoint as 'staging' | 'staged' | 'error',
+      retryCount: 0,
+      version: 1,
+      seasons: [],
+    };
+    let rendered = '';
+    const failCheckpoint = async () => {
+      stored.status = 'error';
+      throw new Error('CHECKPOINT_FAILED');
+    };
+    const jobs = createScoringActivationJobs({
+      db: {
+        collection: () => ({
+          findOne: async () => request,
+          updateOne: async () => ({ matchedCount: 1 }),
+        }),
+      } as never,
+      appId: 'AAPP',
+      contexts: {
+        resolveWorkspaceContext: async () => ({
+          teamId: request.teamId,
+          regionId: request.regionId,
+          actorUserId: request.actorUserId,
+        }),
+        requireAdmin: async () => {},
+      } as never,
+      operations: {} as never,
+      previews: {} as never,
+      recalculations: { get: async () => stored, stageNext: failCheckpoint } as never,
+      publication: { publishNext: failCheckpoint } as never,
+      async publishOutcome() {},
+      async presentOperation(_context, viewId, operation) {
+        assert.equal(viewId, 'VSCORING');
+        assert.equal(operation?.status, 'error');
+        assert.ok(operation);
+        rendered = JSON.stringify(seasonScoringProgressView(operation));
+      },
+    });
+    const result = await jobs.worker({
+      teamId: request.teamId,
+      regionId: request.regionId,
+      payloadRef: request._id,
+      operationKey: `scoring-activate:${request._id}`,
+    } as never);
+    assert.equal(result.status, 'failed');
+    assert.match(rendered, /Retry changes/);
+    assert.match(rendered, /yeti_scoring_retry/);
+    assert.match(rendered, /Winter/);
+  }
+});

@@ -10,14 +10,35 @@ test('setup Home limits controls and private operation state to admins, includin
   assert.equal(setupHome(status, true).blocks.length, 3);
   assert.equal(
     setupHome({ ready: true, missingSettings: [], configurationRevision: 1 }, true).blocks.length,
-    3,
+    1,
   );
-  assert.match(
+  assert.doesNotMatch(
     JSON.stringify(setupHome({ ready: true, missingSettings: [] }, true)),
-    /Edit configuration/,
+    /Edit configuration|yeti_setup_open|yeti_setup_resume/,
   );
   assert.match(
     JSON.stringify(setupHome(status, true, 'Configuration save is pending.')),
     /pending/,
   );
+});
+
+test('configured Home omits the setup-confirmed filler and duplicate scoring entrypoint', async () => {
+  const { settingsHomeBlocks } = await import(
+    '../../../src/modules/workspace-foundation/settings-home.ts'
+  );
+  const blocks = settingsHomeBlocks(
+    {
+      regionName: 'Example',
+      timezone: 'UTC',
+      aos: [],
+      automaticBackblastRepliesEnabled: false,
+    } as never,
+    [],
+  );
+  const home = setupHome({ ready: true, missingSettings: [] }, true, undefined, undefined, blocks);
+  assert.doesNotMatch(
+    JSON.stringify(home),
+    /Competition setup is confirmed|Temperature ranges|yeti_settings_scoring/,
+  );
+  assert.match(JSON.stringify(home), /yeti_settings_region/);
 });

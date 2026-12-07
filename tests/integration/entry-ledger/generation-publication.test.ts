@@ -114,7 +114,13 @@ test('publication resolves current facts, invalidates pagination, preserves hist
     );
     await assert.rejects(s.entries.assertCurrentRead(s.context, page.readId), /REFRESH_REQUIRED/);
     // A second change uses published scores as the preview/staging audit baseline, not cached fact fields.
-    const second = await s.previews.propose(s.context, [{ minF: -40, maxF: 120, points: 0 }], 2);
+    const second = await s.previews.propose(
+      s.context,
+      [{ minF: -40, maxF: 120, points: 0 }],
+      2,
+      'second-scoped-preview',
+      s.seasonId,
+    );
     assert.equal(second.seasons[0]?.impact.oldTotal, 12);
     await s.previews.review(s.context, second._id);
     let next = await s.recalculations().start(s.context, second._id, 'Second change', 'second');
@@ -129,7 +135,7 @@ test('publication resolves current facts, invalidates pagination, preserves hist
         source: { channelId: 'CAO', messageTs: '123.456', role: 'backblast', qUserIds: [] },
       },
       0,
-      3,
+      2,
       'new-after-publication',
     );
     const newEntry = await s.entries.getEntry(s.context, created.entryId);

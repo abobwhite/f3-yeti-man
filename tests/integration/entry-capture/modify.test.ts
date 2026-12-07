@@ -346,7 +346,17 @@ test('moving between seasons fences the source and destination locks', async () 
     );
     await s.seasons.setSeasonLock(s.context, s.seasonId, false, 3, 'unlock-source', 'Reopen');
     const retry = await s.drafts.get(s.context, draft._id);
-    const moved = await save(s, retry);
+    await assert.rejects(save(s, retry), /REVIEW_SCORING_POLICY_REQUIRED/);
+    const toReview = await s.drafts.get(s.context, draft._id);
+    await s.capture.review(s.context, toReview._id, toReview.version, state(s, toReview));
+    const previewed = await s.drafts.get(s.context, draft._id);
+    assert.ok(
+      previewed.reviewTarget,
+      'Modify still requires explicit acceptance of the current entry version',
+    );
+    await s.capture.review(s.context, previewed._id, previewed.version, state(s, previewed));
+    const reviewed = await s.drafts.get(s.context, draft._id);
+    const moved = await save(s, reviewed);
     assert.equal(moved.entry.seasonId, destination.seasonId);
     assert.equal(moved.entry.version, 2);
   } finally {
