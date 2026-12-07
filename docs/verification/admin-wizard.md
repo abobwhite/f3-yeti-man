@@ -1,5 +1,7 @@
 # Admin configuration wizard (#83)
 
+Historical verification record. The current [season settings verification](season-settings.md) supersedes its scoring layout: native top-level fields now provide Slack’s Keep Editing / Leave warning.
+
 ## Scope
 
 This task replaces setup text syntax with guided Slack forms and permits later eligible edits. It is independent of draft PR #82. The user explicitly deferred #16 entry-capture live verification until configuration UX improves; no entry-capture smoke completion is claimed here. After #83 merges, PR #82 must be rebased and its old setup HTTP fixture adapted to these wizard steps before its verification resumes.

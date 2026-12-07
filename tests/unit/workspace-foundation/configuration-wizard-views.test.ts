@@ -12,7 +12,6 @@ import {
   wizardView,
 } from '../../../src/modules/workspace-foundation/configuration-wizard/views.ts';
 import { setupHome } from '../../../src/modules/workspace-foundation/setup-home.ts';
-import type { FormLayout } from '../../../src/shared/slack-form-blocks.ts';
 
 const emptyDraft = () =>
   configurationDraftSchema.parse({
@@ -76,21 +75,31 @@ test('wizard uses readable timezone defaults, real pickers and every requested l
   d = { ...d, ...applyWizardAction(d, 'toggle_replies') };
   assert.match(JSON.stringify(wizardView(d)), /Turn Off/);
 });
-test('scoring has three inputs per row, explicit mobile/older-client fallback and safe read-only rendering', () => {
+test('scoring uses native top-level inputs so Slack can warn before discarding edits', () => {
+  const d = initial();
+  d.route = { step: 'scoring', page: 0 };
+  const view = wizardView(d);
+  const inputs = view.blocks.filter((b) => b.type === 'input');
+  assert.equal(inputs.length, 12);
+  for (const [index, band] of d.content.bands.slice(0, 4).entries())
+    assert.deepEqual(
+      inputs.slice(index * 3, index * 3 + 3).map((b) => b.block_id),
+      ['minF', 'maxF', 'points'].map((key) => `band:${band.id}:${key}`),
+    );
+});
+
+test('scoring has three native inputs per range and safe read-only rendering', () => {
   const d = initial();
   d.route = { step: 'scoring', page: 0 };
   let view = wizardView(d);
-  const layouts = view.blocks.filter((b) => b.type === 'layout') as FormLayout[];
-  assert.equal(layouts.length, 4);
-  for (const layout of layouts) {
-    assert.equal(layout.rows.length, 1);
-    assert.equal(layout.rows[0].items.length, 3);
-    assert.ok(layout.rows[0].items.every((i) => i.width === 'narrow'));
+  const inputs = view.blocks.filter((b) => b.type === 'input');
+  assert.equal(inputs.length, 12);
+  for (let i = 0; i < inputs.length; i += 3) {
     assert.deepEqual(
-      layout.rows[0].items.map((i) => (i.block as { label: { text: string } }).label.text),
+      inputs.slice(i, i + 3).map((b) => b.label.text),
       ['Min °F', 'Max °F', 'Points'],
     );
-    assert.match(JSON.stringify(layout.fallback), /wizard_edit_band/);
+    assert.ok(inputs.slice(i, i + 3).every((b) => b.element.type === 'number_input'));
   }
   const controls = view.blocks.filter((b) => b.type === 'actions').flatMap((b) => b.elements);
   assert.equal(controls.filter((b) => b.action_id === 'wizard_remove_band').length, 4);
@@ -151,13 +160,13 @@ test('scoring add appends a required inline row, preserves proposals and navigat
   assert.ok(added);
   assert.deepEqual([added.minF, added.maxF, added.points], ['', '', '']);
   const view = wizardView(d);
-  const layout = view.blocks.find(
-    (b) => b.type === 'layout' && JSON.stringify(b).includes(added.id),
-  ) as FormLayout;
-  assert.equal(layout.rows[0].items.length, 3);
-  for (const i of layout.rows[0].items) {
-    assert.equal('optional' in i.block && i.block.optional, false);
-    assert.equal(JSON.stringify(i.block).includes('initial_value'), false);
+  const inputs = view.blocks.filter(
+    (b) => b.type === 'input' && b.block_id?.startsWith(`band:${added.id}:`),
+  );
+  assert.equal(inputs.length, 3);
+  for (const input of inputs) {
+    assert.equal(input.optional ?? false, false);
+    assert.equal(JSON.stringify(input).includes('initial_value'), false);
   }
   d = { ...d, ...applyWizardAction(d, 'remove_band', added.id) };
   assert.deepEqual(d.content.bands, original);

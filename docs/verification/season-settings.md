@@ -21,7 +21,7 @@ The Home result ordering regression also detected an intentional `>` → `>=` mu
 
 Slack documents alert blocks as modal-only: [alert block reference](https://docs.slack.dev/reference/block-kit/blocks/alert-block/). The approved Home alternative uses a distinct top section with 🟢 Success / 🔴 Failed text, plain-text action scope/recovery guidance, Dismiss and a divider. Settings text does not embed transient receipts. Modal errors remain local.
 
-Season rows use [section blocks with compatible accessory buttons](https://docs.slack.dev/reference/block-kit/blocks/section-block/), rather than a message-only/native table. The structured scoring editor retains the existing [layout block](https://docs.slack.dev/reference/block-kit/blocks/layout-block/) mobile/older-client fallback and Edit range controls.
+Season rows use [section blocks with compatible accessory buttons](https://docs.slack.dev/reference/block-kit/blocks/section-block/), rather than a message-only/native table. The structured scoring editor uses native top-level input blocks for Min °F, Max °F and Points. Native desktop testing showed nested layout inputs bypassed Slack’s unsaved-form warning; stacked native inputs restore Keep Editing / Leave and work without a layout fallback.
 
 Slack's unauthenticated public `blocks.validate` accepted complete synthetic Home and modal view payloads (`{"ok":true}`): `/tmp/yeti-settings-validate-home.log`, `/tmp/yeti-settings-validate-modal.log`. No message was posted and no credentials were transmitted for validation.
 
@@ -50,3 +50,9 @@ The signed HTTP regression `Cancel discards season and scoring edits before prev
 Native desktop verification in the primary staging workspace inspected the divider layout and previewed a temporary label plus a 5 → 6 point range change, then Cancelled without Apply. Reopening showed the original label and 5 points. Read-only postflight again confirmed exact preservation of 10 entry documents, 14 entry revisions, published points, configuration/mappings and season details, with no pending scoring work (`/tmp/yeti-cancel-staging-postflight.log`). No public test message was sent.
 
 Follow-up full gate passed: `npm run check` against the disposable Docker replica set, 234 unit / 388 coverage / 154 integration tests, 97.90% lines / 91.51% branches (`/tmp/yeti-cancel-final-check.log`). The earlier fixture-startup failure and its correction are recorded in `PROGRESS.md`; no executable/test/tooling edits followed the passing gate.
+
+## Review follow-up: native temperature-range warning
+
+The prior follow-up verified discard after Cancel, but did not verify the warning before closing. Temperature-range fields now use native top-level inputs instead of nested layout blocks. Native Slack desktop testing changed 5 points to 6, clicked Cancel and observed “Are you sure you want to leave?” with Keep Editing / Leave. Keep Editing preserved the form; cancelling again and choosing Leave discarded it. Reopening showed 5 points. Cancelling an unchanged form closed normally. Read-only staging postflight preserved all 10 entries, 14 revisions, awarded points and saved settings (`/tmp/yeti-range-warning-staging.log`). No Apply or public message was sent.
+
+Native-warning full gate passed: `npm run check` on a disposable Docker replica set, 235 unit / 389 coverage / 154 integration tests, 97.90% lines / 91.38% branches (`/tmp/yeti-range-warning-check.log`). No executable/test/tooling changes followed that gate.

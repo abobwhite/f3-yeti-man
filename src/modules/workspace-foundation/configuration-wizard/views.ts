@@ -13,7 +13,6 @@ import {
   formActions,
   formDate,
   formNumber,
-  formRows,
   formText,
   selectMenu,
 } from '../../../shared/slack-form-blocks.ts';
@@ -252,26 +251,15 @@ export function settingsEditorBlocks(d: ConfigurationDraft): Block[] {
     if (d.scoringReadOnly) blocks.push(sectionBlock(bands.map(rangeText).join('\n')));
     else {
       for (const b of bands) {
-        const fallback = {
-          ...sectionBlock(rangeText(b)),
-          accessory: btn('Edit range', 'edit_band', b.id),
-        };
         const remove = {
           ...removeBtn('Remove Range', 'remove_band', b.id),
           accessibility_label: 'Remove scoring range',
         };
         blocks.push(
-          formRows(
-            'Scoring range',
-            [
-              [
-                formNumber(`band:${b.id}:minF`, 'Min °F', b.minF),
-                formNumber(`band:${b.id}:maxF`, 'Max °F', b.maxF),
-                formNumber(`band:${b.id}:points`, 'Points', b.points),
-              ],
-            ],
-            [fallback],
-          ),
+          // Native top-level inputs participate in Slack's unsaved-form close warning.
+          formNumber(`band:${b.id}:minF`, 'Min °F', b.minF),
+          formNumber(`band:${b.id}:maxF`, 'Max °F', b.maxF),
+          formNumber(`band:${b.id}:points`, 'Points', b.points),
           actionBlock(remove),
         );
       }
