@@ -140,7 +140,10 @@ export function registerSetupHandlers(options: {
         const setting = actionId.startsWith('yeti_settings_')
           ? actionId.slice('yeti_settings_'.length)
           : undefined;
-        const group = (setting === 'season' ? 'seasons' : setting) as SettingsGroup | undefined;
+        // Cached scoring buttons now enter the season editor instead of a second settings flow.
+        const group = (setting === 'season' || setting === 'scoring' ? 'seasons' : setting) as
+          | SettingsGroup
+          | undefined;
         const seasonId =
           (setting === 'season' || setting === 'scoring') &&
           action &&

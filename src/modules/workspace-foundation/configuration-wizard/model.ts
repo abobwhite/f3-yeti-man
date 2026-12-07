@@ -79,7 +79,6 @@ export const wizardSchema = z.object({
 });
 export type Wizard = z.infer<typeof wizardSchema>;
 export type Route = Wizard['route'];
-export const pageSize = 4;
 export function initialWizard(
   snapshot: Awaited<ReturnType<AdminBackend['load']>>,
   suggested: SetupInput,
@@ -476,7 +475,7 @@ export function applyWizardAction(before: Wizard, action: string, value?: string
       if (s.route.step !== 'scoring') throw new Error('WRONG_STEP');
       if (s.scoringReadOnly) throw new Error('SCORING_HISTORY_READ_ONLY');
       c.bands.push({ id: randomUUID(), minF: '', maxF: '', points: '' });
-      s.route = { step: 'scoring', page: Math.floor((c.bands.length - 1) / pageSize) };
+      s.route = { step: 'scoring', page: 0 };
       break;
     case 'remove_band':
       if (s.route.step !== 'scoring') throw new Error('WRONG_STEP');
@@ -493,7 +492,7 @@ export function applyWizardAction(before: Wizard, action: string, value?: string
     case 'page': {
       const page = Number(value);
       if (!Number.isInteger(page) || page < 0) throw new Error('INVALID_PAGE');
-      s.route.page = page;
+      s.route.page = 0; // Old pagination buttons refresh the complete list.
       break;
     }
     default:

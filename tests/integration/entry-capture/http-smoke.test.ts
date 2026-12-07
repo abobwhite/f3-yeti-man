@@ -563,15 +563,24 @@ test('local signed HTTP flow confirms setup, private Save/Modify/Cancel and real
       const before = latestView('yeti_setup_submit')?.id;
       await s.payload('block_actions', 'UADMIN', {
         actions: [
-          { type: 'button', action_id: 'yeti_settings_scoring', value: configuredSeason.seasonId },
+          { type: 'button', action_id: 'yeti_settings_season', value: configuredSeason.seasonId },
         ],
       });
       await eventually(
         () => !!latestView('yeti_setup_submit') && latestView('yeti_setup_submit')?.id !== before,
       );
-      const editor = latestView('yeti_setup_submit');
+      let editor = latestView('yeti_setup_submit');
       assert.ok(editor);
       const scoringViewId = String(editor.id);
+      if (JSON.stringify(editor).includes('wizard_season_scoring')) {
+        await s.payload('block_actions', 'UADMIN', {
+          view: { ...editor, state: { values: {} } },
+          actions: [{ type: 'button', action_id: 'wizard_season_scoring' }],
+        });
+        await eventually(() => /Preview changes/.test(JSON.stringify(s.views.get(scoringViewId))));
+        editor = s.views.get(scoringViewId);
+        assert.ok(editor);
+      }
       const draftId = JSON.parse(String(editor.private_metadata)).id;
       const privateDraft = await db.collection('configurationDrafts').findOne({ _id: draftId });
       assert.ok(privateDraft);

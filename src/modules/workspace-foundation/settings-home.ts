@@ -1,4 +1,4 @@
-import { actionBlock, button, sectionBlock } from '../../shared/slack-blocks.ts';
+import { actionBlock, button, sectionBlock, sectionParagraphs } from '../../shared/slack-blocks.ts';
 import { escapeSlackText } from '../../shared/slack-form-blocks.ts';
 import type { ReadyConfiguration } from './configuration.ts';
 export function settingsHomeBlocks(configuration: ReadyConfiguration, adminUserIds: string[]) {
@@ -11,23 +11,14 @@ export function settingsHomeBlocks(configuration: ReadyConfiguration, adminUserI
       accessory: button('Edit', 'yeti_settings_region'),
     },
     { type: 'divider' as const },
-    {
-      ...sectionBlock(
-        `*AOs*\n${configuration.aos
-          .filter((a) => a.active)
-          .map((a) => `${escapeSlackText(a.name)} · <#${a.channelId}>`)
-          .join('\n')
-          .slice(0, 2700)}`,
-      ),
-      accessory: button('Edit', 'yeti_settings_aos'),
-    },
-    { type: 'divider' as const },
-    {
-      ...sectionBlock(
-        '*Temperature ranges & points*\nChoose a season in the shared editor to view its applied ranges or preview changes.',
-      ),
-      accessory: button('Edit', 'yeti_settings_scoring'),
-    },
+    ...sectionParagraphs([
+      '*AOs*',
+      ...configuration.aos
+        .filter((a) => a.active)
+        .map((a) => `${escapeSlackText(a.name)} · <#${a.channelId}>`),
+    ]).map((block, index) =>
+      index === 0 ? { ...block, accessory: button('Edit', 'yeti_settings_aos') } : block,
+    ),
     { type: 'divider' as const },
     {
       ...sectionBlock(

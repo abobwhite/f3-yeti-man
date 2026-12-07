@@ -301,3 +301,19 @@ test('outdated unlock previews every catch-up row and preserves the reason input
     assert.ok(view.blocks.some((block) => block.type === 'input' && block.block_id === 'reason'));
   }
 });
+
+test('Home lists every season in one ordered list without paging controls', async () => {
+  const { seasonAdminHomeBlocks } = await import(
+    '../../../src/modules/entry-ledger/season-home.ts'
+  );
+  const seasons = Array.from({ length: 80 }, (_, i) => ({
+    seasonId: crypto.randomUUID(),
+    label: `Unified season ${i}`,
+    startDate: `${2020 + i}-01-01`,
+    endDate: `${2020 + i}-12-31`,
+    locked: false,
+  }));
+  const blocks = seasonAdminHomeBlocks(seasons as never, 1);
+  assert.equal(blocks.filter((b) => 'accessory' in b).length, 80);
+  assert.doesNotMatch(JSON.stringify(blocks), /Next seasons|Previous seasons|Seasons page/);
+});

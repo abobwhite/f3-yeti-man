@@ -64,3 +64,38 @@ export function modalErrorBlock(text: string) {
     throw new RangeError('Modal error text must be 1–500 characters.');
   return { type: 'alert' as const, level: 'error' as const, text: markdownText(text) };
 }
+
+/** Keep an admin list in one view; never offer a partial review for submission. */
+export function singleListView<T extends { blocks: unknown[]; submit?: unknown }>(
+  view: T,
+): Omit<T, 'submit'> & ('submit' extends keyof T ? { submit?: T['submit'] } : object) {
+  if (view.blocks.length <= 100) return view;
+  const limited = {
+    ...view,
+    blocks: [
+      sectionBlock(
+        'This complete list exceeds Slack’s single-view limit. A larger-list interface is required to display it here.',
+      ),
+    ],
+  };
+  Reflect.deleteProperty(limited, 'submit');
+  return limited;
+}
+
+/** Pack paragraphs together while retaining Slack’s section text limit. */
+export function sectionParagraphs(paragraphs: readonly string[]) {
+  const blocks: ReturnType<typeof sectionBlock>[] = [];
+  let current = '';
+  for (const paragraph of paragraphs) {
+    for (let offset = 0; offset < paragraph.length; offset += 2500) {
+      const part = paragraph.slice(offset, offset + 2500);
+      if (current && current.length + part.length + 2 > 2500) {
+        blocks.push(sectionBlock(current));
+        current = '';
+      }
+      current += `${current ? '\n\n' : ''}${part}`;
+    }
+  }
+  if (current) blocks.push(sectionBlock(current));
+  return blocks;
+}

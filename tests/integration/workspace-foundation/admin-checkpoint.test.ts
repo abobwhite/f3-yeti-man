@@ -130,10 +130,9 @@ test('C2: independently configured regions retain private admin controls, setup 
       const admin = JSON.stringify(setupHome(status, true, undefined, undefined, panels));
       assert.match(admin, /yeti_admins_open/);
       assert.match(admin, /yeti_settings_season/);
-      assert.match(admin, /yeti_settings_scoring/);
       assert.doesNotMatch(
         admin,
-        /yeti_setup_open|yeti_setup_resume|yeti_scoring_open|yeti_scoring_latest|yeti_scoring_status/,
+        /yeti_setup_open|yeti_setup_resume|yeti_settings_scoring|Competition setup is confirmed|yeti_scoring_open|yeti_scoring_latest|yeti_scoring_status/,
       );
       const member = JSON.stringify(setupHome(status, false));
       assert.doesNotMatch(member, /yeti_admins_open|yeti_settings_season|yeti_settings_scoring/);

@@ -94,7 +94,7 @@ test('policy line parser preserves arbitrary whole values and rejects malformed 
     assert.throws(() => parsePolicyLines(input), /whole numbers/);
 });
 
-test('impact pagination exposes every participant, AO rank, archived entry and locked exclusion', () => {
+test('unified impact exposes every participant, AO rank, archived entry and locked exclusion', () => {
   const p = preview();
   let page = 0;
   const content: string[] = [];
@@ -124,7 +124,10 @@ test('impact pagination exposes every participant, AO rank, archived entry and l
   assert.match(all, /Excluded locked season locked/);
   assert.match(all, /PROPOSED ONLY/);
   assert.ok(!all.includes('Showing 10'));
-  assert.match(JSON.stringify(scoringPreviewView(p, -1)), /Impact page 1/);
+  assert.doesNotMatch(
+    JSON.stringify(scoringPreviewView(p, -1)),
+    /Impact page|Previous|"text":"Next"/,
+  );
 });
 
 type Handler = (args: Record<string, unknown>) => Promise<void>;
@@ -334,11 +337,12 @@ test('an obsolete regional form cannot queue a proposal, including malformed or 
   }
 });
 
-test('pagination inspects current previews, binds view updates and replaces stale views privately', async () => {
+test('legacy pagination refreshes complete current previews, binds view updates and replaces stale views privately', async () => {
   const f = runtime();
   await f.run('yeti_scoring_page');
   assert.ok(f.calls.indexOf('ack') < f.calls.indexOf('inspect'));
-  assert.match(JSON.stringify(f.updates), /Impact page 2/);
+  assert.match(JSON.stringify(f.updates), /UPAX29/);
+  assert.doesNotMatch(JSON.stringify(f.updates), /Impact page/);
   assert.match(JSON.stringify(f.updates), /hash/);
   const g = runtime();
   g.stale();
@@ -439,7 +443,7 @@ test('reviewed proposal requires an explicit reason and queues activation withou
   assert.ok(view.blocks.some((block) => block.type === 'input' && block.block_id === 'reason'));
 });
 
-test('operation view distinguishes desired and applied policies, pages every season and limits retries', () => {
+test('operation view distinguishes desired and applied policies, lists every season and limits retries', () => {
   const operation = {
     _id: id,
     status: 'error',
@@ -520,14 +524,14 @@ test('retry resumes and renders the exact operation even when another season has
   assert.equal(denied.operationLookups.length, 0);
 });
 
-test('season impact pages identify readable context, before/after ranges, all PAX and named AOs', () => {
+test('unified season impact identifies readable context, before/after ranges, all PAX and named AOs', () => {
   const p = scopedPreview();
   const first = seasonScoringPreviewView(p);
   const metadata = JSON.parse(first.private_metadata);
   assert.equal(metadata.id, id);
-  assert.ok(metadata.pages > 1);
-  assert.equal(first.submit.text, 'Next impact page');
-  assert.ok(!first.blocks.some((block) => block.type === 'input'));
+  assert.equal(metadata.pages, 1);
+  assert.equal(first.submit.text, 'Apply changes');
+  assert.ok(first.blocks.some((block) => block.type === 'input'));
   const content = Array.from({ length: metadata.pages }, (_, page) =>
     JSON.stringify(seasonScoringPreviewView(p, page)),
   ).join('\n');
@@ -552,7 +556,7 @@ test('season impact pages identify readable context, before/after ranges, all PA
   assert.match(JSON.stringify(seasonScoringPreviewView(unknownAo, 999)), /Former AO/);
 });
 
-test('scoped impact advances inside the modal and requires a reason before its single Apply action', async () => {
+test('complete scoped impact requires a reason before its single Apply action', async () => {
   const f = runtime(false, undefined, true);
   const p = scopedPreview();
   const first = seasonScoringPreviewView(p);
@@ -560,10 +564,10 @@ test('scoped impact advances inside the modal and requires a reason before its s
     view: { ...f.view, private_metadata: first.private_metadata },
   });
   assert.equal(f.activations.length, 0);
-  assert.match(JSON.stringify(f.acknowledgements.at(-1)), /Impact page 2/);
+  assert.match(JSON.stringify(f.acknowledgements.at(-1)), /Enter a reason/);
   assert.equal(
     (f.acknowledgements.at(-1) as { response_action: string }).response_action,
-    'update',
+    'errors',
   );
   const last = seasonScoringPreviewView(p, 999);
   await f.run('yeti_scoring_review', {

@@ -6,6 +6,7 @@ import {
   plainText,
   plainTextSections,
   sectionBlock,
+  singleListView,
 } from '../../shared/slack-blocks.ts';
 import { escapeSlackText, formText } from '../../shared/slack-form-blocks.ts';
 import type {
@@ -29,43 +30,25 @@ type LockPreview = {
   catchupRequired?: boolean;
   catchupImpact?: ScoringPreview['seasons'][number]['impact'];
 };
-export function seasonAdminHomeBlocks(seasons: Season[], requestedPage = 0) {
-  const size = 50;
-  const page = Math.min(
-    Math.max(0, requestedPage),
-    Math.max(0, Math.ceil(seasons.length / size) - 1),
-  );
+export function seasonAdminHomeBlocks(seasons: Season[], _requestedPage = 0) {
   const ordered = [...seasons].sort(
     (a, b) => a.startDate.localeCompare(b.startDate) || a.seasonId.localeCompare(b.seasonId),
   );
   return [
     sectionBlock('*Seasons*'),
     ...(seasons.length
-      ? ordered.slice(page * size, (page + 1) * size).map((s) => ({
+      ? ordered.map((s) => ({
           ...sectionBlock(
             `*${escapeSlackText(s.label)}* | ${s.startDate} | ${s.endDate} | ${s.locked ? '🔒 Locked' : ''}`,
           ),
           accessory: button('Modify', 'yeti_settings_season', s.seasonId),
         }))
       : [sectionBlock('No seasons configured.')]),
-    ...(seasons.length > size
-      ? [
-          sectionBlock(`Seasons page ${page + 1} of ${Math.ceil(seasons.length / size)}`),
-          actionBlock(
-            ...(page > 0
-              ? [button('Previous seasons', 'yeti_seasons_page_previous', String(page - 1))]
-              : []),
-            ...(page + 1 < Math.ceil(seasons.length / size)
-              ? [button('Next seasons', 'yeti_seasons_page_next', String(page + 1))]
-              : []),
-          ),
-        ]
-      : []),
     actionBlock(button('Add season', 'yeti_settings_seasons')),
   ];
 }
 
-export function seasonLockView(preview: LockPreview, page = 0) {
+export function seasonLockView(preview: LockPreview, _page = 0) {
   const season = preview.season;
   const impact = preview.catchupImpact;
   const impactLines = impact
@@ -85,9 +68,7 @@ export function seasonLockView(preview: LockPreview, page = 0) {
         ),
       ]
     : [];
-  const pages = Math.max(1, Math.ceil(impactLines.length / 12));
-  const current = Math.min(Math.max(0, page), pages - 1);
-  return {
+  return singleListView({
     type: 'modal' as const,
     callback_id: 'yeti_season_confirm',
     notify_on_close: true,
@@ -111,38 +92,9 @@ export function seasonLockView(preview: LockPreview, page = 0) {
       ...(preview.catchupRequired
         ? [
             sectionBlock(
-              'This locked season uses an older scoring policy. Confirming explicitly unlocks it and starts catch-up to the this season’s desired policy. Entry mutations and relocking stay fenced until publication completes. Review every impact page before confirming.',
+              'This locked season uses an older scoring policy. Confirming explicitly unlocks it and starts catch-up to the this season’s desired policy. Entry mutations and relocking stay fenced until publication completes. Review the complete impact before confirming.',
             ),
-            ...plainTextSections(
-              [
-                `Catch-up impact · page ${current + 1} of ${pages}`,
-                ...impactLines.slice(current * 12, (current + 1) * 12),
-              ].join('\n'),
-            ),
-            ...(pages > 1
-              ? [
-                  actionBlock(
-                    ...(current > 0
-                      ? [
-                          button(
-                            'Previous',
-                            'yeti_season_page_previous',
-                            JSON.stringify({ previewId: preview.previewId, page: current - 1 }),
-                          ),
-                        ]
-                      : []),
-                    ...(current + 1 < pages
-                      ? [
-                          button(
-                            'Next',
-                            'yeti_season_page_next',
-                            JSON.stringify({ previewId: preview.previewId, page: current + 1 }),
-                          ),
-                        ]
-                      : []),
-                  ),
-                ]
-              : []),
+            ...plainTextSections(['Catch-up impact', ...impactLines].join('\n')),
           ]
         : []),
       formText(
@@ -152,7 +104,7 @@ export function seasonLockView(preview: LockPreview, page = 0) {
         'Explain why you are changing the season status',
       ),
     ],
-  };
+  });
 }
 export function seasonTransitionNotice(error: unknown) {
   const code = error instanceof Error ? error.message : '';

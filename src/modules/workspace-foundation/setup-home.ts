@@ -1,5 +1,11 @@
 import type { Block } from '@slack/types';
-import { actionBlock, button, headerBlock, sectionBlock } from '../../shared/slack-blocks.ts';
+import {
+  actionBlock,
+  button,
+  headerBlock,
+  sectionBlock,
+  singleListView,
+} from '../../shared/slack-blocks.ts';
 import { escapeSlackText } from '../../shared/slack-form-blocks.ts';
 import { type HomeResult, homeResultBlocks } from './home-results.ts';
 import type { SetupStatus } from './setup-status.ts';
@@ -12,7 +18,7 @@ export function setupHome(
   adminBlocks: Block[] = [],
   result?: HomeResult,
 ) {
-  return {
+  return singleListView({
     type: 'home' as const,
     blocks: [
       ...homeResultBlocks(
@@ -28,10 +34,10 @@ export function setupHome(
           : undefined,
       ),
       headerBlock('F3 Yeti Man configuration'),
-      sectionBlock(status.ready ? 'Competition setup is confirmed.' : setupRequiredMessage(status)),
+      ...(!status.ready ? [sectionBlock(setupRequiredMessage(status))] : []),
       ...(isAdmin
         ? [
-            ...(status.warnings?.slice(0, 8).map((w) => sectionBlock(escapeSlackText(w))) ?? []),
+            ...(status.warnings?.map((w) => sectionBlock(escapeSlackText(w))) ?? []),
             ...adminBlocks,
             ...(!status.ready
               ? [
@@ -46,5 +52,5 @@ export function setupHome(
           ]
         : []),
     ],
-  };
+  });
 }

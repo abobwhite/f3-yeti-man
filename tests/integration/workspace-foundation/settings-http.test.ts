@@ -103,7 +103,7 @@ test('signed initial setup stages Administrators last, then shared standalone ed
     const home = [...s.views.values()].findLast((v) => v.type === 'home');
     assert.doesNotMatch(
       JSON.stringify(home),
-      /yeti_setup_open|yeti_setup_resume|Edit configuration|Open latest scoring preview|Scoring update status/,
+      /yeti_setup_open|yeti_setup_resume|yeti_settings_scoring|Competition setup is confirmed|Edit configuration|Open latest scoring preview|Scoring update status/,
     );
     assert.match(JSON.stringify(home), /yeti_settings_region/);
     assert.match(JSON.stringify(home), /yeti_settings_season/);
@@ -112,6 +112,13 @@ test('signed initial setup stages Administrators last, then shared standalone ed
     const seasonsBefore = await db.collection('seasons').find({}).toArray();
     assert.equal(seasonsBefore.length, 1);
     assert.ok(seasonsBefore[0].scoring);
+    const legacyScoring = await open(
+      'UADMIN',
+      'yeti_settings_scoring',
+      String(seasonsBefore[0].seasonId),
+    );
+    assert.match(JSON.stringify(legacyScoring), /Season details/);
+    await s.payload('view_closed', 'UADMIN', { view: legacyScoring });
 
     // The ordinary designated member gets the same integration field blocks used in setup.
     const cancelled = await open('UOTHER', 'yeti_settings_integrations');

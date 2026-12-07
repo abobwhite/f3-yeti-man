@@ -10,6 +10,8 @@ import {
   plainText,
   plainTextSections,
   sectionBlock,
+  sectionParagraphs,
+  singleListView,
 } from '../../shared/slack-blocks.ts';
 import { escapeSlackText } from '../../shared/slack-form-blocks.ts';
 import type { createConfigurationProvider } from '../workspace-foundation/configuration.ts';
@@ -109,10 +111,10 @@ export function parsePolicyLines(text: string) {
       return { minF: Number(parts[0]), maxF: Number(parts[1]), points: Number(parts[2]) };
     });
 }
-export function scoringPreviewView(preview: ScoringPreview, page = 0) {
+export function scoringPreviewView(preview: ScoringPreview, _page = 0) {
   const lines = [
     `Proposal ${preview.policy._id} (revision ${preview.policy.revision}). Expires ${preview.expiresAt.toISOString()}.`,
-    'PROPOSED ONLY — applied policy and scores remain unchanged until explicit confirmation. Review every impact page before confirming application.',
+    'PROPOSED ONLY — applied policy and scores remain unchanged until explicit confirmation. Review the complete impact before confirming application.',
     `Current bands: ${preview.oldBands.map((b) => `${b.minF}..${b.maxF}=${b.points}`).join('; ')}`,
     `Proposed bands: ${preview.policy.bands.map((b) => `${b.minF}..${b.maxF}=${b.points}`).join('; ')}`,
     ...preview.seasons.flatMap((s) => [
@@ -135,39 +137,7 @@ export function scoringPreviewView(preview: ScoringPreview, page = 0) {
         `Excluded locked season ${s.selector}: ${s.retainedEntries} retained entries; scores stay unchanged.`,
     ),
   ];
-  const pages = Math.max(1, Math.ceil(lines.length / 12));
-  const current = Math.min(Math.max(0, page), pages - 1);
-  const blocks: Block[] = plainTextSections(
-    [
-      `Proposal ${preview.policy._id} · Impact page ${current + 1} of ${pages} · proposed only`,
-      ...lines.slice(current * 12, (current + 1) * 12),
-    ].join('\n'),
-  );
-  if (pages > 1)
-    blocks.push(
-      actionBlock(
-        ...[
-          ...(current > 0
-            ? [
-                button(
-                  'Previous',
-                  'yeti_scoring_page_previous',
-                  JSON.stringify({ id: preview._id, page: current - 1 }),
-                ),
-              ]
-            : []),
-          ...(current + 1 < pages
-            ? [
-                button(
-                  'Next',
-                  'yeti_scoring_page',
-                  JSON.stringify({ id: preview._id, page: current + 1 }),
-                ),
-              ]
-            : []),
-        ],
-      ),
-    );
+  const blocks: Block[] = plainTextSections(lines.join('\n'));
   if (preview.status === 'reviewed')
     blocks.push(
       inputBlock('reason', 'Reason for applying this policy', {
@@ -176,7 +146,7 @@ export function scoringPreviewView(preview: ScoringPreview, page = 0) {
         max_length: 500,
       }),
     );
-  return {
+  return singleListView({
     type: 'modal' as const,
     callback_id: 'yeti_scoring_review',
     private_metadata: preview._id,
@@ -185,7 +155,7 @@ export function scoringPreviewView(preview: ScoringPreview, page = 0) {
     submit: plainText(preview.status === 'reviewed' ? 'Confirm and apply' : 'Keep proposal'),
     close: plainText('Cancel'),
     blocks,
-  };
+  });
 }
 export type ScoringActivationControls = {
   queueActivation(
@@ -200,11 +170,9 @@ export type ScoringActivationControls = {
   latestOperation(c: WorkspaceContext, seasonId?: string): Promise<Recalculation | undefined>;
 };
 
-export function scoringOperationView(operation: Recalculation, page = 0) {
-  const pages = Math.max(1, Math.ceil(operation.seasons.length / 12));
-  const current = Math.min(Math.max(0, page), pages - 1);
+export function scoringOperationView(operation: Recalculation, _page = 0) {
   const pending = operation.status !== 'completed';
-  return {
+  return singleListView({
     type: 'modal' as const,
     callback_id: 'yeti_scoring_progress',
     title: plainText('Scoring update'),
@@ -221,29 +189,15 @@ export function scoringOperationView(operation: Recalculation, page = 0) {
                 'The update stopped before completion. Complete published generations remain available; unfinished work is still fenced. Retry resumes this same operation after checking current admin access.',
               ]
             : []),
-          `Season progress · page ${current + 1} of ${pages}`,
-          ...operation.seasons
-            .slice(current * 12, (current + 1) * 12)
-            .map(
-              (season) =>
-                `${season.seasonId}: ${season.stagedCount}/${season.expectedCount} entries staged · ${season.status}`,
-            ),
+          'Season progress',
+          ...operation.seasons.map(
+            (season) =>
+              `${season.seasonId}: ${season.stagedCount}/${season.expectedCount} entries staged · ${season.status}`,
+          ),
         ].join('\n'),
       ),
       actionBlock(
-        button('Refresh status', 'yeti_scoring_refresh', JSON.stringify({ page: current })),
-        ...(current > 0
-          ? [
-              button(
-                'Previous',
-                'yeti_scoring_progress_previous',
-                JSON.stringify({ page: current - 1 }),
-              ),
-            ]
-          : []),
-        ...(current + 1 < pages
-          ? [button('Next', 'yeti_scoring_progress_next', JSON.stringify({ page: current + 1 }))]
-          : []),
+        button('Refresh status', 'yeti_scoring_refresh', JSON.stringify({ page: 0 })),
         ...(pending && (operation.status !== 'error' || operation.retryCount < 5)
           ? [
               button(
@@ -259,7 +213,7 @@ export function scoringOperationView(operation: Recalculation, page = 0) {
           : []),
       ),
     ],
-  };
+  });
 }
 export function registerScoringHomeRuntime(options: {
   app: App;
@@ -516,7 +470,7 @@ export function registerScoringHomeRuntime(options: {
 }
 
 /** Season-owned flow uses the same structured setup editor before reaching this impact view. */
-export function seasonScoringPreviewView(preview: ScoringPreview, requestedPage = 0, reason = '') {
+export function seasonScoringPreviewView(preview: ScoringPreview, _requestedPage = 0, reason = '') {
   const name = escapeSlackText(
     preview.seasonLabel ?? preview.seasons[0]?.selector ?? 'Selected season',
   );
@@ -544,53 +498,36 @@ export function seasonScoringPreviewView(preview: ScoringPreview, requestedPage 
       line.slice(i * 2500, (i + 1) * 2500),
     ),
   );
-  const pages = Math.max(1, Math.ceil(lines.length / 8));
-  const page = Math.min(Math.max(0, requestedPage), pages - 1);
   const metadata = JSON.stringify({
     id: preview._id,
-    page,
-    pages,
+    page: 0,
+    pages: 1,
     editorDraftId: preview.editorDraftId,
   });
-  return {
+  return singleListView({
     type: 'modal' as const,
     callback_id: 'yeti_scoring_review',
     private_metadata: metadata,
     notify_on_close: true,
     title: plainText('Scoring impact'),
     close: plainText('Cancel'),
-    submit: plainText(page + 1 < pages ? 'Next impact page' : 'Apply changes'),
+    submit: plainText('Apply changes'),
     blocks: [
       sectionBlock(
-        `*${name}*\n${preview.seasonStartDate} → ${preview.seasonEndDate}\n*Temperature ranges & points* · Impact page ${page + 1} of ${pages}`,
+        `*${name}*\n${preview.seasonStartDate} → ${preview.seasonEndDate}\n*Temperature ranges & points*`,
       ),
-      ...lines.slice(page * 8, (page + 1) * 8).map(sectionBlock),
-      actionBlock(
-        ...(page > 0
-          ? [
-              button(
-                'Previous impact page',
-                'yeti_scoring_page_previous',
-                JSON.stringify({ id: preview._id, page: page - 1 }),
-              ),
-            ]
-          : []),
-        ...(preview.editorDraftId
-          ? [button('Back to edits', 'yeti_scoring_back', preview.editorDraftId)]
-          : []),
-      ),
-      ...(page + 1 === pages
-        ? [
-            inputBlock('reason', 'Reason / comment', {
-              type: 'plain_text_input',
-              action_id: 'value',
-              max_length: 500,
-              ...(reason ? { initial_value: reason } : {}),
-            }),
-          ]
+      ...sectionParagraphs(lines),
+      ...(preview.editorDraftId
+        ? [actionBlock(button('Back to edits', 'yeti_scoring_back', preview.editorDraftId))]
         : []),
+      inputBlock('reason', 'Reason / comment', {
+        type: 'plain_text_input',
+        action_id: 'value',
+        max_length: 500,
+        ...(reason ? { initial_value: reason } : {}),
+      }),
     ],
-  };
+  });
 }
 export function seasonScoringProgressView(operation: Recalculation) {
   const result = operation.status === 'completed';

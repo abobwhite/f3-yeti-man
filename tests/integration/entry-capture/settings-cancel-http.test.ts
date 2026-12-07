@@ -73,22 +73,19 @@ test('Cancel discards season and scoring edits before preview, during loading an
       await s.payload('view_closed', 'UADMIN', { view: fresh });
     }
     for (const phase of ['season', 'scoring', 'loading', 'impact']) {
-      let editor = await open(
-        phase === 'scoring' ? 'yeti_settings_scoring' : 'yeti_settings_season',
-      );
+      let editor = await open();
       const draftId = JSON.parse(String(editor.private_metadata)).id;
-      if (phase !== 'scoring')
-        editor = await action(editor, 'wizard_season_scoring', {
-          season_label: field('Discard this label'),
-        });
+      editor = await action(editor, 'wizard_season_scoring', {
+        season_label: field('Discard this label'),
+      });
       const draft = await db.collection('configurationDrafts').findOne({ _id: draftId });
       assert.ok(draft);
       const band = draft.content.bands[0];
       const values = { [`band:${band.id}:points`]: field('99') };
       if (phase === 'season' || phase === 'scoring') {
         // Navigation persists unsaved changes within this editing session.
-        editor = await action(editor, 'wizard_page_next', values);
-        if (phase === 'season') editor = await action(editor, 'wizard_back');
+        editor = await action(editor, 'wizard_back', values);
+        if (phase === 'scoring') editor = await action(editor, 'wizard_season_scoring');
         await close(editor, draftId);
       } else {
         const response = await s.payload('view_submission', 'UADMIN', {

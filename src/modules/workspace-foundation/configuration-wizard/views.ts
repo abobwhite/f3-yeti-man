@@ -7,6 +7,8 @@ import {
   plainText,
   plainTextSections,
   sectionBlock,
+  sectionParagraphs,
+  singleListView,
 } from '../../../shared/slack-blocks.ts';
 import {
   escapeSlackText,
@@ -17,7 +19,7 @@ import {
   selectMenu,
 } from '../../../shared/slack-form-blocks.ts';
 import { adminEditorBlocks } from '../admin-editor.ts';
-import { days, pageSize, steps, timezones, type Wizard } from './model.ts';
+import { days, steps, timezones, type Wizard } from './model.ts';
 import type { ConfigurationDraft } from './repository.ts';
 
 const btn = (label: string, action: string, value?: string) =>
@@ -38,19 +40,6 @@ function workoutRows(workouts: Wizard['content']['aos'][number]['workouts']) {
       .filter((w) => w.day === day)
       .sort((left, right) => left.time.localeCompare(right.time))
       .map((w) => [label, w.time] as const),
-  );
-}
-function paging(blocks: Block[], count: number, page: number) {
-  if (count <= pageSize) return;
-  const total = Math.ceil(count / pageSize);
-  blocks.push(
-    sectionBlock(`Page ${page + 1} of ${total}`),
-    actionBlock(
-      ...[
-        ...(page > 0 ? [btn('Previous page', 'page_previous', String(page - 1))] : []),
-        ...(page < total - 1 ? [btn('Next page', 'page_next', String(page + 1))] : []),
-      ],
-    ),
   );
 }
 /** Shared field blocks for first setup, standalone edits and read-only season views. */
@@ -168,8 +157,7 @@ export function settingsEditorBlocks(d: ConfigurationDraft): Block[] {
         'Seasons cannot overlap. Seasons with recorded entries or a lock cannot be removed.',
       ),
     );
-    const page = Math.min(r.page, Math.max(0, Math.ceil(c.seasons.length / pageSize) - 1));
-    for (const season of c.seasons.slice(page * pageSize, (page + 1) * pageSize))
+    for (const season of c.seasons)
       blocks.push(
         sectionBlock(
           `*${text(season.label || 'New season')}*${season.locked ? ' · Locked' : ''}\n${text(season.startDate || 'Choose start')} → ${text(season.endDate || 'Choose end')}`,
@@ -179,7 +167,6 @@ export function settingsEditorBlocks(d: ConfigurationDraft): Block[] {
           ...(!season.locked ? [removeBtn('Remove season', 'remove_season', season.id)] : []),
         ),
       );
-    paging(blocks, c.seasons.length, page);
     blocks.push(actionBlock(btn('Add season', 'add_season')));
   }
   if (r.step === 'administrators') blocks.push(...adminEditorBlocks(d.admins?.adminUserIds ?? []));
@@ -244,11 +231,10 @@ export function settingsEditorBlocks(d: ConfigurationDraft): Block[] {
           'Ranges must cover every whole temperature from −40°F to 120°F exactly once. Points must be nonnegative whole numbers.',
         ),
       );
-    const page = Math.min(r.page, Math.max(0, Math.ceil(c.bands.length / pageSize) - 1)),
-      bands = c.bands.slice(page * pageSize, (page + 1) * pageSize);
+    const bands = c.bands;
     const rangeText = (b: (typeof bands)[number]) =>
       `${b.minF || '…'} to ${b.maxF || '…'}°F · ${b.points || '…'} points`;
-    if (d.scoringReadOnly) blocks.push(sectionBlock(bands.map(rangeText).join('\n')));
+    if (d.scoringReadOnly) blocks.push(...sectionParagraphs(bands.map(rangeText)));
     else {
       for (const b of bands) {
         const remove = {
@@ -264,7 +250,6 @@ export function settingsEditorBlocks(d: ConfigurationDraft): Block[] {
         );
       }
     }
-    paging(blocks, c.bands.length, page);
     if (!d.scoringReadOnly)
       blocks.push(
         formActions({ ...btn('Add Range', 'add_band'), accessibility_label: 'Add scoring range' }),
@@ -328,9 +313,7 @@ export function settingsEditorBlocks(d: ConfigurationDraft): Block[] {
         detail.slice(i * 2500, (i + 1) * 2500),
       ),
     );
-    const page = Math.min(r.page, Math.max(0, Math.ceil(details.length / pageSize) - 1));
-    blocks.push(...details.slice(page * pageSize, (page + 1) * pageSize).map(sectionBlock));
-    paging(blocks, details.length, page);
+    blocks.push(...details.map(sectionBlock));
     blocks.push(
       sectionBlock(
         'Confirm saves all reviewed settings together and closes this window. The app Home tab shows the result; a failed save offers Continue draft. Cancel leaves current configuration unchanged. Use Back to revise settings.',
@@ -380,8 +363,8 @@ export function wizardView(d: ConfigurationDraft): ModalView {
     d.mode === 'view-only' ||
     (d.scoringReadOnly && r.step === 'scoring') ||
     (r.step === 'season-editor' && selected?.locked);
-  return {
-    type: 'modal',
+  return singleListView({
+    type: 'modal' as const,
     callback_id: 'yeti_setup_submit',
     private_metadata: JSON.stringify({ id: d._id, version: d.version }),
     notify_on_close: true,
@@ -403,7 +386,7 @@ export function wizardView(d: ConfigurationDraft): ModalView {
       : {}),
     close: plainText('Cancel'),
     blocks,
-  };
+  });
 }
 
 export function configurationStatusView(d: ConfigurationDraft): ModalView {

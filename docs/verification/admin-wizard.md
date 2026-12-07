@@ -1,6 +1,6 @@
 # Admin configuration wizard (#83)
 
-Historical verification record. The current [season settings verification](season-settings.md) supersedes its scoring layout: native top-level fields now provide Slack’s Keep Editing / Leave warning.
+Historical verification record. The current [season settings verification](season-settings.md) supersedes its scoring layout: native top-level fields now provide Slack’s Keep Editing / Leave warning, and admin lists now display complete unified lists without pagination.
 
 ## Scope
 
