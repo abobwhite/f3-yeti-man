@@ -9,7 +9,9 @@ test('local signed HTTP flow confirms setup, private Save/Modify/Cancel and real
   const tomorrow = new Date(Date.now() + 86_400_000).toISOString().slice(0, 10);
   const field = (value: string) => ({ value: { value } });
   const modal = () =>
-    [...s.views.values()].findLast((view) => view.callback_id === 'yeti_manual_submit');
+    [...s.views.values()].findLast((view) =>
+      ['yeti_manual_submit', 'yeti_manual_review_submit'].includes(String(view.callback_id)),
+    );
   try {
     // Readiness stays enforced before the real admin confirmation path.
     assert.equal((await s.command('UADMIN', 'CAO')).status, 200);
@@ -248,12 +250,29 @@ test('local signed HTTP flow confirms setup, private Save/Modify/Cancel and real
     assert.equal(await db.collection('entries').countDocuments({}), 0);
     assert.equal(s.messages.size, 0);
 
+    s.blockPublicSummaries(true);
+    const originalModal = JSON.stringify(s.views.get(String(draft.id)));
     const accepted = await s.payload('view_submission', 'UADMIN', {
       view: { ...draft, state: { values } },
     });
     assert.equal(accepted.status, 200);
-    assert.match(await accepted.text(), /Save accepted/);
+    assert.deepEqual(await accepted.json(), { response_action: 'clear' });
+    await eventually(() =>
+      [...s.privateMessages.values()].some((message) => /committed.*pending/i.test(message.text)),
+    );
+    assert.equal(await db.collection('entries').countDocuments({}), 1);
+    assert.equal(s.messages.size, 0);
+    assert.equal(JSON.stringify(s.views.get(String(draft.id))), originalModal);
+    const receiptCount = s.privateMessages.size;
+    s.blockPublicSummaries(false);
     await eventually(() => s.messages.size === 1);
+    await eventually(() =>
+      [...s.privateMessages.values()].some(
+        (message) =>
+          message.text.includes('Your entry is committed.') && message.text.includes('View entry'),
+      ),
+    );
+    assert.equal(s.privateMessages.size, receiptCount);
     await eventually(
       async () => (await db.collection('entryDrafts').countDocuments({ status: 'saved' })) === 1,
     );
@@ -281,24 +300,63 @@ test('local signed HTTP flow confirms setup, private Save/Modify/Cancel and real
     const duplicateSave = await s.payload('view_submission', 'UADMIN', {
       view: { ...duplicateView, state: { values: duplicateValues } },
     });
-    assert.match(await duplicateSave.text(), /Save accepted/);
+    assert.deepEqual(await duplicateSave.json(), { response_action: 'clear' });
     const duplicateId = JSON.parse(String(duplicateView.private_metadata)).id;
     await eventually(
       async () =>
         (await db.collection('entryDrafts').findOne({ _id: duplicateId }))?.duplicate === true,
     );
-    await eventually(
-      () =>
-        JSON.stringify(s.views.get(String(duplicateView.id))).includes('ENTRY_ALREADY_EXISTS') ||
-        JSON.stringify(s.views.get(String(duplicateView.id))).includes(
-          'No attendance was replaced',
-        ),
+    await eventually(() =>
+      [...s.privateMessages.values()].some((message) =>
+        JSON.stringify(message.blocks).includes(duplicateId),
+      ),
     );
-    const recovered = s.views.get(String(duplicateView.id));
+    assert.ok([...s.privateMessages.values()].every((message) => message.channel === 'DUADMIN'));
+    const receipt = [...s.privateMessages.values()].find((message) =>
+      JSON.stringify(message.blocks).includes(duplicateId),
+    );
+    assert.ok(receipt);
+    assert.doesNotMatch(receipt.text, /\/yeti resume/);
+    const resumeAction = (
+      receipt.blocks as { elements?: { type: string; action_id: string; value: string }[] }[]
+    )
+      .flatMap((block) => block.elements ?? [])
+      .find((action) => action.action_id === 'yeti_entry_resume');
+    assert.ok(resumeAction);
+    const recoveryClick = {
+      container: { type: 'message', channel_id: receipt.channel, message_ts: receipt.ts },
+      channel: { id: receipt.channel },
+      actions: [resumeAction],
+    };
+    const retainedBeforeForeignClick = await db
+      .collection('entryDrafts')
+      .findOne({ _id: duplicateId });
+    await s.payload('block_actions', 'UOTHER', recoveryClick);
+    await eventually(() =>
+      [...s.views.values()].some(
+        (view) =>
+          view.callback_id === 'yeti_manual_status' &&
+          JSON.stringify(view).includes('Verify the AO'),
+      ),
+    );
+    assert.deepEqual(
+      await db.collection('entryDrafts').findOne({ _id: duplicateId }),
+      retainedBeforeForeignClick,
+    );
+    assert.equal(await db.collection('entries').countDocuments({}), 1);
+    // The receipt button supplies a fresh trigger and opens only its actor's retained inputs.
+    await s.payload('block_actions', 'UADMIN', recoveryClick);
+    await eventually(() => !!modal() && modal()?.id !== duplicateView.id);
+    const recovered = modal();
     assert.ok(recovered);
-    assert.equal(recovered.callback_id, 'yeti_manual_submit');
+    assert.equal(recovered.callback_id, 'yeti_manual_review_submit');
+    assert.equal((recovered.submit as { text: string }).text, 'Review');
     assert.match(JSON.stringify(recovered), /"level":"error"/);
     assert.match(JSON.stringify(recovered), /View existing entry/);
+    const freshId = JSON.parse(String(recovered.private_metadata)).id;
+    const fresh = await db.collection('entryDrafts').findOne({ _id: freshId });
+    assert.equal(fresh?.errorCode, 'DRAFT_REVIEW_REQUIRED');
+    assert.notEqual(freshId, duplicateId);
     const retained = await db.collection('entryDrafts').findOne({ _id: duplicateId });
     assert.deepEqual(retained?.values, {
       aoId,
@@ -308,8 +366,30 @@ test('local signed HTTP flow confirms setup, private Save/Modify/Cancel and real
       paxUserIds: ['UOTHER'],
       offset: '-06:00',
     });
+    assert.deepEqual(fresh?.values, retained?.values);
     assert.equal((await db.collection('entries').findOne({ entryId: saved.entryId }))?.version, 1);
-    await s.payload('view_closed', 'UADMIN', { view: recovered });
+    const jobsBeforeReview = await db
+      .collection('operationalJobs')
+      .countDocuments({ type: 'manual-entry-save' });
+    const reviewResponse = await s.payload('view_submission', 'UADMIN', {
+      view: { ...recovered, state: { values: duplicateValues } },
+    });
+    const manualReviewAck = await reviewResponse.json();
+    assert.equal(manualReviewAck.response_action, 'update');
+    assert.equal(manualReviewAck.view.callback_id, 'yeti_manual_submit');
+    assert.equal(manualReviewAck.view.submit.text, 'Save');
+    assert.equal(
+      await db.collection('operationalJobs').countDocuments({ type: 'manual-entry-save' }),
+      jobsBeforeReview,
+    );
+    assert.equal(await db.collection('entries').countDocuments({}), 1);
+    assert.deepEqual(
+      (await db.collection('entryDrafts').findOne({ _id: freshId }))?.values,
+      retained?.values,
+    );
+    await s.payload('view_closed', 'UADMIN', {
+      view: { ...manualReviewAck.view, id: recovered.id },
+    });
     assert.equal(await db.collection('entries').countDocuments({}), 1);
 
     const action = () => ({
@@ -360,7 +440,7 @@ test('local signed HTTP flow confirms setup, private Save/Modify/Cancel and real
       view: { ...edit, state: { values: edited } },
     });
     assert.equal(modify.status, 200);
-    assert.match(await modify.text(), /Save accepted/);
+    assert.deepEqual(await modify.json(), { response_action: 'clear' });
     await eventually(() => summary.text.includes('*Last modified by*: *<@UOTHER>*'));
     assert.match(summary.text, /Created by\*: \*<@UADMIN>\*/);
     assert.match(summary.text, /5 points/);

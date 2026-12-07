@@ -1,11 +1,17 @@
 import { App, ExpressReceiver } from '@slack/bolt';
 import { defaultCallbackFailure } from '@slack/oauth';
+import { WebClient } from '@slack/web-api';
 import { config } from 'dotenv';
 import { createDevConfigurationSeed, loadDevSeed } from './dev/configuration-seed.ts';
 import { createDraftRepository, provisionDraftIndexes } from './modules/entry-capture/drafts.ts';
 import { createManualCapture } from './modules/entry-capture/manual-command.ts';
 import { registerManualCapture } from './modules/entry-capture/manual-runtime.ts';
 import { provisionMessageViewIndexes } from './modules/entry-capture/message-views.ts';
+import {
+  createPrivateReceiptDelivery,
+  createPrivateReceiptRepository,
+} from './modules/entry-capture/private-receipts.ts';
+import { startSummaryWorker } from './modules/entry-capture/summary-delivery.ts';
 import { createSummaryRuntime } from './modules/entry-capture/summary-runtime.ts';
 import { createAdminConfiguration } from './modules/entry-ledger/admin-configuration.ts';
 import { createEntryProvider } from './modules/entry-ledger/entries.ts';
@@ -383,6 +389,7 @@ export const summaries = createSummaryRuntime({
   entries,
 });
 let stopSummaries: (() => void) | undefined;
+let stopPrivateReceipts: (() => void) | undefined;
 
 const drafts = createDraftRepository(database.db, database.client);
 export const manualCapture = createManualCapture({
@@ -392,6 +399,56 @@ export const manualCapture = createManualCapture({
   assertActive: workspaceContexts.assertActive,
   enqueue: operations.enqueue,
   entryLink: summaries.delivery.currentLink,
+});
+// Remote message outcomes are owned by the durable receipt worker, not SDK retries.
+const privateReceiptSlack = new WebClient(undefined, {
+  slackApiUrl,
+  timeout: 10_000,
+  retryConfig: { retries: 0 },
+  rejectRateLimitedCalls: true,
+});
+export const privateReceipts = createPrivateReceiptDelivery({
+  repository: createPrivateReceiptRepository(database.db),
+  resolve: (row) =>
+    workspaceContexts.resolveWorkspaceContext({
+      teamId: row.teamId,
+      actorUserId: row.actorUserId,
+      appId,
+    }),
+  load: (context, row) => drafts.get(context, row.draftId),
+  authorize: async (context) =>
+    requireMember(
+      context,
+      context.actorUserId,
+      await tenantSlack.channels(context),
+      workspaceContexts.assertActive,
+    ),
+  confirmation: summaries.delivery.confirmation,
+  reserve: (context) => operations.reserveDeliverySlot(context, new Date(), 1100),
+  post: async (context, actorUserId, text, blocks) => {
+    const response = await privateReceiptSlack.chat.postMessage({
+      token: await tenantSlack.token(context.teamId),
+      channel: actorUserId,
+      text,
+      blocks,
+      unfurl_links: false,
+      unfurl_media: false,
+    });
+    if (!response.ok || !response.channel?.startsWith('D') || !response.ts)
+      throw new Error('PRIVATE_RECEIPT_OUTCOME_UNKNOWN');
+    return { channel: response.channel, ts: response.ts };
+  },
+  update: async (context, reference, text, blocks) => {
+    if (!reference.channel.startsWith('D')) throw new Error('PRIVATE_RECEIPT_DESTINATION_INVALID');
+    const response = await privateReceiptSlack.chat.update({
+      token: await tenantSlack.token(context.teamId),
+      channel: reference.channel,
+      ts: reference.ts,
+      text,
+      blocks,
+    });
+    if (!response.ok) throw new Error('PRIVATE_RECEIPT_OUTCOME_UNKNOWN');
+  },
 });
 operationHandlers['manual-entry-save'] = registerManualCapture({
   app,
@@ -407,6 +464,7 @@ operationHandlers['manual-entry-save'] = registerManualCapture({
 export async function stopApp(): Promise<void> {
   await pendingDevelopmentSeed;
   stopSummaries?.();
+  stopPrivateReceipts?.();
   dispatcher.stop();
   try {
     await app.stop();
@@ -455,6 +513,9 @@ try {
   await app.start(port);
   dispatcher.start();
   stopSummaries = summaries.start();
+  stopPrivateReceipts = startSummaryWorker(privateReceipts.runOnce, () =>
+    app.logger.info('Private save receipt retained for recovery.'),
+  );
   app.logger.info('Yeti Man Bolt HTTP starter is running.');
 } catch (error) {
   await database?.close();

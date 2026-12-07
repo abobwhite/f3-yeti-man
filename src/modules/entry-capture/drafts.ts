@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { ClientSession, Db, MongoClient } from 'mongodb';
 import { z } from 'zod';
 import { assertWorkspaceContext, type WorkspaceContext } from '../workspace-foundation/context.ts';
+import { queuePrivateReceipt } from './private-receipts.ts';
 
 export const editorValuesSchema = z.object({
   aoId: z.string(),
@@ -38,7 +39,9 @@ export const draftSchema = z.object({
   timeGeneration: z.number().int().nonnegative(),
   expiresAt: z.date(),
   createdAt: z.date(),
+  submittedAt: z.date().optional(),
   viewId: z.string().optional(),
+  resultDelivery: z.enum(['modal', 'private-receipt']).optional(),
   resultViewStarted: z.boolean().optional(),
   resultViewHash: z.string().optional(),
   operationKey: z.string().optional(),
@@ -53,8 +56,17 @@ export const draftSchema = z.object({
 export type EntryDraft = z.infer<typeof draftSchema>;
 export async function provisionDraftIndexes(db: Db) {
   await db
+    .collection('entryPrivateReceipts')
+    .createIndexes([
+      { key: { status: 1, availableAt: 1, leaseUntil: 1 } },
+      { key: { status: 1, layoutVersion: 1, availableAt: 1 } },
+    ]);
+  await db
     .collection('entryDrafts')
-    .createIndexes([{ key: { teamId: 1, regionId: 1, actorUserId: 1, _id: 1 } }]);
+    .createIndexes([
+      { key: { teamId: 1, regionId: 1, actorUserId: 1, _id: 1 } },
+      { key: { teamId: 1, regionId: 1, actorUserId: 1, submittedAt: -1, _id: -1 } },
+    ]);
 }
 export function createDraftRepository(db: Db, client: MongoClient) {
   const drafts = db.collection<EntryDraft>('entryDrafts');
@@ -81,6 +93,21 @@ export function createDraftRepository(db: Db, client: MongoClient) {
       });
       await drafts.insertOne(draft);
       return draft;
+    },
+    async latestSubmitted(context: WorkspaceContext) {
+      assertWorkspaceContext(context);
+      const raw = await drafts.findOne(
+        {
+          teamId: context.teamId,
+          regionId: context.regionId,
+          actorUserId: context.actorUserId,
+          resultDelivery: 'private-receipt',
+          operationKey: { $exists: true },
+          status: { $ne: 'cancelled' },
+        },
+        { sort: { submittedAt: -1, _id: -1 } },
+      );
+      return raw ? draftSchema.parse(raw) : null;
     },
     async get(context: WorkspaceContext, id: string) {
       const raw = await drafts.findOne(scope(context, id));
@@ -136,6 +163,8 @@ export function createDraftRepository(db: Db, client: MongoClient) {
             );
             if (result.matchedCount !== 1) throw new Error('DRAFT_EXPIRED_OR_STALE');
             await enqueue(session);
+            if (after.resultDelivery === 'private-receipt')
+              await queuePrivateReceipt(db, context, after, session);
           },
           { maxCommitTimeMS: 3000 },
         );

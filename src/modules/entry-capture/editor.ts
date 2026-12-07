@@ -187,15 +187,21 @@ export function editorView(draft: EntryDraft, config: ReadyConfiguration) {
   } catch {
     /* Incomplete form values are expected. */
   }
+  const requiresReview = draft.errorCode === 'DRAFT_REVIEW_REQUIRED' || !!draft.reviewTarget;
   return {
     type: 'modal' as const,
-    callback_id: 'yeti_manual_submit',
+    callback_id: requiresReview ? 'yeti_manual_review_submit' : 'yeti_manual_submit',
     notify_on_close: true,
     private_metadata: JSON.stringify({ id: draft._id, version: draft.version }),
     title: plainText('Yeti Man entry'),
-    submit: plainText('Save'),
+    submit: plainText(
+      requiresReview ? (draft.reviewTarget ? 'Use reviewed versions' : 'Review') : 'Save',
+    ),
     close: plainText('Cancel'),
     blocks: [
+      sectionBlock(
+        `Save closes this form after the request is accepted, before competition credit is confirmed. Yeti Man will send you a private result. If needed, run /yeti resume ${draft._id} to check your save or recover your inputs.`,
+      ),
       ...(config.scoringUpdate
         ? [
             sectionBlock(
@@ -360,16 +366,17 @@ export function editorSubmissionResponse(code: string) {
 
 /** A failed context lookup must not echo another actor's draft or discard Slack's current inputs. */
 export function retainedEditorError(
-  view: { private_metadata: string; blocks: Block[] },
+  view: { private_metadata: string; blocks: Block[]; callback_id?: string },
   code: string,
 ) {
+  const requiresReview = view.callback_id === 'yeti_manual_review_submit';
   return {
     type: 'modal' as const,
-    callback_id: 'yeti_manual_submit',
+    callback_id: requiresReview ? 'yeti_manual_review_submit' : 'yeti_manual_submit',
     notify_on_close: true,
     private_metadata: view.private_metadata,
     title: plainText('Yeti Man entry'),
-    submit: plainText('Save'),
+    submit: plainText(requiresReview ? 'Review' : 'Save'),
     close: plainText('Cancel'),
     blocks: [
       modalErrorBlock(editorErrorMessage(code)),

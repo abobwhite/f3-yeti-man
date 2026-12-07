@@ -276,3 +276,26 @@ test('explicit null text values clear temperature and DST offset rather than res
   assert.equal(readEditorValues({}, draft).temperatureF, '20');
   assert.equal(readEditorValues({}, draft).offset, '-06:00');
 });
+
+test('unreviewed recovered forms offer Review before Save and bind that action to review-only submission', () => {
+  const f = manualFixture();
+  const recovered = editorView({ ...f.draft, errorCode: 'DRAFT_REVIEW_REQUIRED' }, f.config);
+  assert.equal(recovered.submit.text, 'Review');
+  assert.equal(recovered.callback_id, 'yeti_manual_review_submit');
+  const preview = editorView(
+    {
+      ...f.draft,
+      reviewTarget: {
+        entryVersion: 2,
+        configurationRevision: f.config.revision,
+        summary: 'Current saved version for explicit confirmation',
+      },
+    },
+    f.config,
+  );
+  assert.equal(preview.submit.text, 'Use reviewed versions');
+  assert.equal(preview.callback_id, 'yeti_manual_review_submit');
+  const ready = editorView(f.draft, f.config);
+  assert.equal(ready.submit.text, 'Save');
+  assert.equal(ready.callback_id, 'yeti_manual_submit');
+});

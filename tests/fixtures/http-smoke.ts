@@ -27,9 +27,14 @@ export async function httpSmoke(options: { seedProfile?: unknown } = {}) {
     string,
     { channel: string; ts: string; text: string; blocks: unknown[] }
   >();
+  const privateMessages = new Map<
+    string,
+    { channel: string; ts: string; text: string; blocks: unknown[] }
+  >();
   const methods: string[] = [];
   const responses: Record<string, unknown>[] = [];
   let sequence = 0;
+  let publicSummariesBlocked = false;
   const slack = createServer(async (request, response) => {
     const parts: Buffer[] = [];
     for await (const part of request) parts.push(Buffer.from(part));
@@ -39,6 +44,11 @@ export async function httpSmoke(options: { seedProfile?: unknown } = {}) {
       : Object.fromEntries(new URLSearchParams(raw));
     const method = request.url?.split('/').at(-1) ?? '';
     methods.push(method);
+    if (method === 'chat.postMessage' && args.channel?.startsWith('C') && publicSummariesBlocked) {
+      response.writeHead(429, { 'content-type': 'application/json', 'retry-after': '1' });
+      response.end(JSON.stringify({ ok: false, error: 'ratelimited' }));
+      return;
+    }
     let result: unknown = { ok: false, error: 'unexpected_test_method' };
     if (method === 'response') {
       responses.push(args);
@@ -97,16 +107,19 @@ export async function httpSmoke(options: { seedProfile?: unknown } = {}) {
     if (method === 'chat.postMessage') {
       const ts = `100.${++sequence}`;
       const message = {
-        channel: args.channel,
+        channel: args.channel.startsWith('U') ? `D${args.channel}` : args.channel,
         ts,
         text: args.text,
         blocks: typeof args.blocks === 'string' ? JSON.parse(args.blocks) : args.blocks,
       };
-      messages.set(`${args.channel}:${ts}`, message);
-      result = { ok: true, channel: args.channel, ts, message };
+      if (args.channel.startsWith('U')) privateMessages.set(`${message.channel}:${ts}`, message);
+      else messages.set(`${message.channel}:${ts}`, message);
+      result = { ok: true, channel: message.channel, ts, message };
     }
     if (method === 'chat.update') {
-      const message = messages.get(`${args.channel}:${args.ts}`);
+      const message =
+        messages.get(`${args.channel}:${args.ts}`) ??
+        privateMessages.get(`${args.channel}:${args.ts}`);
       if (message) {
         Object.assign(message, {
           text: args.text,
@@ -317,6 +330,10 @@ export async function httpSmoke(options: { seedProfile?: unknown } = {}) {
     f3Requests,
     views,
     messages,
+    privateMessages,
+    blockPublicSummaries(value: boolean) {
+      publicSummariesBlocked = value;
+    },
     methods,
     responses,
     runtime,

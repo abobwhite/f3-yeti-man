@@ -275,7 +275,8 @@ test('submission queues complete state and replaces expired forms with a form-le
   const h = setup();
   await h.invoke('yeti_manual_submit:view_submission');
   assert.deepEqual(h.calls, ['submit', 'ack']);
-  assert.match(JSON.stringify(h.responses), /not confirmed yet/);
+  assert.deepEqual(h.responses.at(-1), { response_action: 'clear' });
+  assert.doesNotMatch(JSON.stringify(h.responses), /Saved/);
   h.setFailure(true);
   await h.invoke('yeti_manual_submit:view_submission');
   const expired = h.responses.at(-1) as {
@@ -493,4 +494,92 @@ test('recovery access failure remains a read-only red status with an explicit re
   assert.match(JSON.stringify(result.view), /"level":"error"/);
   assert.match(JSON.stringify(result.view), /yeti_manual_recover/);
   assert.doesNotMatch(JSON.stringify(result.view), /"type":"input"/);
+});
+
+test('primary Review submission updates the proposal without queuing a save or closing the editor', async () => {
+  const h = setup();
+  await h.invoke('yeti_manual_review_submit:view_submission', {
+    view: {
+      ...editorView({ ...h.draft, errorCode: 'DRAFT_REVIEW_REQUIRED' }, h.config),
+      callback_id: 'yeti_manual_review_submit',
+      id: 'VONE',
+      state: { values: h.state(h.values) },
+    },
+  });
+  assert.deepEqual(h.calls, ['review', 'ack']);
+  const response = h.responses.at(-1) as {
+    response_action: string;
+    view: { callback_id: string; submit: { text: string } };
+  };
+  assert.equal(response.response_action, 'update');
+  assert.equal(response.view.submit.text, 'Save');
+  assert.equal(response.view.callback_id, 'yeti_manual_submit');
+});
+
+test('primary Review access failure preserves the review action and current private inputs', async () => {
+  const h = setup();
+  h.deny();
+  const view = {
+    ...editorView({ ...h.draft, errorCode: 'DRAFT_REVIEW_REQUIRED' }, h.config),
+    id: 'VONE',
+    state: { values: h.state(h.values) },
+  };
+  await h.invoke('yeti_manual_review_submit:view_submission', { view });
+  assert.deepEqual(h.calls, ['ack']);
+  const response = h.responses.at(-1) as {
+    response_action: string;
+    view: { callback_id: string; submit: { text: string }; blocks: unknown[] };
+  };
+  assert.equal(response.response_action, 'update');
+  assert.equal(response.view.callback_id, 'yeti_manual_review_submit');
+  assert.equal(response.view.submit.text, 'Review');
+  assert.match(JSON.stringify(response.view.blocks), /Current workspace access/);
+  assert.ok(response.view.blocks.length >= view.blocks.length);
+});
+
+test('receipt recovery opens a fresh private view and scopes the draft to the clicking actor', async () => {
+  const h = setup();
+  await h.invoke('yeti_entry_resume', {
+    body: {
+      type: 'block_actions',
+      team: { id: 'TONE' },
+      user: { id: 'UADMIN' },
+      trigger_id: 'FRESH',
+      container: { type: 'message', channel_id: 'DPRIVATE', message_ts: '1.2' },
+      channel: { id: 'DPRIVATE' },
+      actions: [{ type: 'button', action_id: 'yeti_entry_resume', value: h.draft._id }],
+    },
+  });
+  assert.deepEqual(h.calls, ['ack', 'modal-open']);
+  assert.match(JSON.stringify(h.updated.at(-1)), /"level":"error"/);
+  assert.doesNotMatch(JSON.stringify(h.updated.at(-1)), /submit.*Save/);
+});
+
+test('receipt recovery rejects invalid IDs and forwarded public or mismatched origins before opening a modal', async () => {
+  for (const [channel, origin, value] of [
+    ['COTHER', 'COTHER', 'valid'],
+    ['DPRIVATE', 'DOTHER', 'valid'],
+    ['DPRIVATE', 'DPRIVATE', 'invalid'],
+  ]) {
+    const h = setup();
+    await h.invoke('yeti_entry_resume', {
+      body: {
+        type: 'block_actions',
+        team: { id: 'TONE' },
+        user: { id: 'UADMIN' },
+        trigger_id: 'FRESH',
+        container: { type: 'message', channel_id: origin, message_ts: '1.2' },
+        channel: { id: channel },
+        actions: [
+          {
+            type: 'button',
+            action_id: 'yeti_entry_resume',
+            value: value === 'valid' ? h.draft._id : value,
+          },
+        ],
+      },
+    });
+    assert.deepEqual(h.calls, ['ack']);
+    assert.equal(h.updated.length, 0);
+  }
 });
