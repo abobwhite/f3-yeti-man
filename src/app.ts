@@ -283,12 +283,13 @@ const scoringJobs = createScoringPreviewJobs({
   publishOutcome: publishAdminOutcome,
   async presentPreview(c, viewId, previewId, error, editorDraftId) {
     const preview = previewId ? await scoring.inspect(c, previewId) : undefined;
-    if (preview?.editorDraftId) {
-      const draft = await createWizardRepository(database.db).get(c, preview.editorDraftId);
+    const draftId = preview?.editorDraftId ?? editorDraftId;
+    const draft = draftId ? await createWizardRepository(database.db).get(c, draftId) : undefined;
+    if (draft) {
       if (
         draft.viewId !== viewId ||
         draft.status !== 'editing' ||
-        (preview.editorDraftVersion !== undefined && draft.version !== preview.editorDraftVersion)
+        (preview?.editorDraftVersion !== undefined && draft.version !== preview.editorDraftVersion)
       )
         return;
     }
@@ -299,6 +300,13 @@ const scoringJobs = createScoringPreviewJobs({
         ? seasonScoringPreviewView(preview)
         : {
             type: 'modal',
+            ...(draft
+              ? {
+                  callback_id: 'yeti_setup_submit',
+                  private_metadata: JSON.stringify({ id: draft._id, version: draft.version }),
+                  notify_on_close: true,
+                }
+              : {}),
             title: plainText('Scoring preview'),
             close: plainText('Close'),
             blocks: [
@@ -506,6 +514,22 @@ registerScoringHomeRuntime({
   configuration,
   scoring,
   jobs: scoringJobs,
+  async discardEditor(c, previewId, viewId) {
+    const preview = await scoring.retained(c, previewId);
+    if (!preview.editorDraftId) return;
+    const repository = createWizardRepository(database.db);
+    const draft = await repository.get(c, preview.editorDraftId);
+    if (
+      draft.status === 'editing' &&
+      draft.viewId === viewId &&
+      draft.version === preview.editorDraftVersion
+    )
+      await repository.replace(c, draft, {
+        ...draft,
+        status: 'cancelled',
+        version: draft.version + 1,
+      });
+  },
   async returnToEditor(c, draftId, viewId) {
     const draft = await createWizardRepository(database.db).get(c, draftId);
     await workspaceContexts.requireAdmin(c);
@@ -741,7 +765,9 @@ operationHandlers['configuration-save'] = registerConfigurationRuntime({
     const selected = draft.content.seasons.find((s) => s.id === draft.selectedSeasonId);
     return {
       type: 'modal',
-      callback_id: 'yeti_scoring_loading',
+      callback_id: 'yeti_setup_submit',
+      private_metadata: JSON.stringify({ id: draft._id, version: draft.version }),
+      notify_on_close: true,
       title: plainText('Scoring preview'),
       close: plainText('Cancel'),
       blocks: [

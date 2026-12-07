@@ -246,6 +246,11 @@ function runtime(
         if (stale) throw new Error('SCORING_PREVIEW_STALE');
       },
     } as never,
+    discardEditor: async (_c, previewId, viewId) => {
+      calls.push('discard-editor');
+      assert.equal(previewId, id);
+      assert.equal(viewId, 'VONE');
+    },
     returnToEditor: async (_c, draftId, viewId) => {
       calls.push('return-editor');
       assert.equal(draftId, id);
@@ -358,7 +363,7 @@ test('persisted legacy review still queues safely and Cancel does not activate a
   assert.match(JSON.stringify(stale.acknowledgements), /Could not queue/);
   const cancelled = runtime();
   await cancelled.run('view_closed', { view: { ...cancelled.view, private_metadata: id } });
-  assert.deepEqual(cancelled.calls, ['ack', 'resolve', 'cancel']);
+  assert.deepEqual(cancelled.calls, ['ack', 'resolve', 'cancel', 'discard-editor']);
   assert.equal(cancelled.calls.includes('queue-activation'), false);
   const oldClose = runtime();
   oldClose.stale();
@@ -590,7 +595,7 @@ test('Back returns to the same private shared editor and Cancel cannot queue act
   await f.run('yeti_scoring_back', {
     body: {
       ...f.body,
-      view: { ...f.body.view, private_metadata: p.private_metadata },
+      view: { ...f.body.view, callback_id: p.callback_id, private_metadata: p.private_metadata },
       actions: [{ value: id }],
     },
   });
@@ -602,7 +607,27 @@ test('Back returns to the same private shared editor and Cancel cannot queue act
     view: { ...cancelled.view, private_metadata: p.private_metadata },
   });
   assert.equal(cancelled.calls.includes('cancel'), true);
+  assert.equal(cancelled.calls.includes('discard-editor'), true);
+  assert.equal(f.calls.includes('discard-editor'), false, 'Back retains edits');
   assert.equal(cancelled.activations.length, 0);
+});
+
+test('Back from a failed preview retains edits without treating draft close metadata as a preview', async () => {
+  const f = runtime(false, undefined, true);
+  await f.run('yeti_scoring_back', {
+    body: {
+      ...f.body,
+      view: {
+        ...f.body.view,
+        callback_id: 'yeti_setup_submit',
+        private_metadata: JSON.stringify({ id, version: 3 }),
+      },
+      actions: [{ value: id }],
+    },
+  });
+  assert.equal(f.calls.includes('cancel'), false);
+  assert.equal(f.calls.includes('discard-editor'), false);
+  assert.equal(f.calls.includes('return-editor'), true);
 });
 
 test('season progress shows publication honestly, retains exact context and bounds retries', () => {

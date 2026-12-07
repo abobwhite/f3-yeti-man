@@ -270,6 +270,7 @@ export function registerScoringHomeRuntime(options: {
   jobs: Pick<ScoringPreviewJobs, 'queueProposal' | 'queueReview'>;
   activation?: ScoringActivationControls;
   returnToEditor?(c: WorkspaceContext, draftId: string, viewId: string): Promise<ModalView>;
+  discardEditor?(c: WorkspaceContext, previewId: string, viewId: string): Promise<void>;
   publishOutcome?(c: WorkspaceContext, notice: string): Promise<void>;
 }) {
   const { app, contexts, scoring, jobs } = options;
@@ -397,7 +398,10 @@ export function registerScoringHomeRuntime(options: {
     const action = body.actions[0];
     const id = z.uuid().parse(action && 'value' in action ? action.value : undefined);
     const c = await resolve(body.team.id, body.user.id);
-    if (body.view.private_metadata.startsWith('{')) {
+    if (
+      body.view.callback_id === 'yeti_scoring_review' &&
+      body.view.private_metadata.startsWith('{')
+    ) {
       const previewId = z.uuid().parse(JSON.parse(body.view.private_metadata).id);
       await scoring.cancel(c, previewId);
     }
@@ -491,16 +495,15 @@ export function registerScoringHomeRuntime(options: {
       await ack();
       try {
         const c = await resolve(body.team?.id ?? '', body.user.id);
-        await scoring.cancel(
-          c,
-          z
-            .uuid()
-            .parse(
-              view.private_metadata.startsWith('{')
-                ? JSON.parse(view.private_metadata).id
-                : view.private_metadata,
-            ),
-        );
+        const previewId = z
+          .uuid()
+          .parse(
+            view.private_metadata.startsWith('{')
+              ? JSON.parse(view.private_metadata).id
+              : view.private_metadata,
+          );
+        await scoring.cancel(c, previewId);
+        await options.discardEditor?.(c, previewId, view.id);
         await options.publishOutcome?.(
           c,
           'Scoring preview cancelled. Reopen scoring configuration for a new proposal.',
