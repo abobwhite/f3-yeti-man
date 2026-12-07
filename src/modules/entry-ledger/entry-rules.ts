@@ -7,6 +7,13 @@ import { parseTemperature, pointsForTemperature, sumPoints } from './scoring.ts'
 import { type ValidatedEntryFacts, workoutReferenceInputSchema } from './types.ts';
 
 const inputSchema = z.object({
+  reviewedScoring: z
+    .object({
+      seasonId: z.uuid(),
+      scoringPolicyId: z.uuid(),
+      scoringPolicyRevision: z.number().int().positive(),
+    })
+    .optional(),
   entryId: z.uuid().optional(),
   reference: workoutReferenceInputSchema,
   temperatureF: z.union([z.number(), z.string()]),

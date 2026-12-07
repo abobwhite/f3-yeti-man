@@ -102,7 +102,14 @@ test('registered season handlers preserve private preview, validation, confirmat
         handlers.set(`options:${id}`, fn);
       },
       action: (id: string | RegExp, fn: (args: Record<string, unknown>) => Promise<void>) => {
-        handlers.set(typeof id === 'string' ? id : 'yeti_season_page', fn);
+        handlers.set(
+          typeof id === 'string'
+            ? id
+            : id.source.includes('edit_lock')
+              ? 'yeti_season_preview'
+              : 'yeti_season_page',
+          fn,
+        );
       },
       view: (
         id: string | { type: string },
@@ -244,7 +251,7 @@ test('registered season handlers preserve private preview, validation, confirmat
   await close(args);
   assert.match(
     JSON.stringify(seasonAdminHomeBlocks([season as never, { ...season, locked: true } as never])),
-    /Find a season/,
+    /yeti_settings_season/,
   );
 });
 

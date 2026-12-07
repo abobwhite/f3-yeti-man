@@ -5,7 +5,15 @@ import type { SetupInput } from '../configuration.ts';
 import { f3Id } from '../f3-nation/directory.ts';
 import { type AdminBackend, type AdminProposal, wizardSeasonSchema } from './types.ts';
 
-export const steps = ['region', 'aos', 'seasons', 'scoring', 'integrations', 'review'] as const;
+export const steps = [
+  'region',
+  'aos',
+  'seasons',
+  'scoring',
+  'integrations',
+  'administrators',
+  'review',
+] as const;
 export const days = [
   ['mon', 'Monday'],
   ['tue', 'Tuesday'],
@@ -31,6 +39,13 @@ export const timezones = [
 const text = z.string().max(3000);
 const workoutSchema = z.object({ id: z.uuid(), day: text, time: text });
 export const wizardSchema = z.object({
+  adminsReviewed: z.boolean().default(false),
+  mode: z.enum(['initial-setup', 'standalone', 'view-only']).default('initial-setup'),
+  group: z.enum(['region', 'aos', 'seasons', 'scoring', 'integrations']).optional(),
+  selectedSeasonId: z.uuid().optional(),
+  admins: z
+    .object({ adminUserIds: z.array(z.string()), expectedRevision: z.number().int().nonnegative() })
+    .optional(),
   route: z.object({
     step: z.enum([...steps, 'ao-editor', 'season-editor', 'band-editor']),
     id: z.uuid().optional(),
@@ -76,6 +91,14 @@ export function initialWizard(
   const id = randomUUID();
   return wizardSchema.parse({
     route: { step: 'region', page: 0 },
+    ...(snapshot.admins
+      ? {
+          admins: {
+            adminUserIds: snapshot.admins.adminUserIds,
+            expectedRevision: snapshot.admins.adminRevision,
+          },
+        }
+      : {}),
     expectedRevision: snapshot.configuration?.revision ?? 0,
     expectedSeasons: snapshot.seasons.map(({ id, version }) => ({ id, version })),
     scoringReadOnly: snapshot.scoringReadOnly,
@@ -97,7 +120,10 @@ export function initialWizard(
           }))
         : [],
       seasons: snapshot.seasons.length
-        ? snapshot.seasons
+        ? snapshot.seasons.map((s) => ({
+            ...s,
+            scoringBands: s.scoringBands ?? value.scoringBands,
+          }))
         : [
             {
               id,
@@ -107,6 +133,7 @@ export function initialWizard(
               endDate: `${year + 1}-02-${last}`,
               version: 0,
               locked: false,
+              scoringBands: value.scoringBands,
             },
           ],
       bands: value.scoringBands.map((b) => ({
@@ -126,10 +153,12 @@ const slackValue = z.object({
   selected_user: text.nullable().optional(),
   selected_date: text.nullable().optional(),
   selected_time: text.nullable().optional(),
+  selected_users: z.array(text).optional(),
   selected_option: z.object({ value: text }).nullable().optional(),
 });
 export function mergeWizardValues(before: Wizard, raw: unknown): Wizard {
   const s = structuredClone(before);
+  if (s.mode === 'view-only') return s;
   const values = z.record(z.string(), z.record(z.string(), slackValue)).parse(raw);
   const read = (block: string, action = 'value') => {
     const v = values[block]?.[action];
@@ -173,6 +202,10 @@ export function mergeWizardValues(before: Wizard, raw: unknown): Wizard {
       for (const k of ['minF', 'maxF', 'points'] as const) set(b, k, read(`band:${b.id}:${k}`));
     }
   if (s.route.step === 'integrations') set(s.content, 'sourceUserId', read('source_user'));
+  if (s.route.step === 'administrators' && s.admins) {
+    const selected = values.admins?.value?.selected_users;
+    if (selected) s.admins.adminUserIds = selected;
+  }
   return wizardSchema.parse(s);
 }
 function find<T extends { id: string }>(items: T[], id: string | undefined): T {
@@ -189,6 +222,9 @@ function number(value: string): number {
 }
 export function wizardProposal(s: Wizard): AdminProposal {
   return {
+    ...(s.group ? { group: s.group } : {}),
+    ...(s.selectedSeasonId ? { selectedSeasonId: s.selectedSeasonId } : {}),
+    ...(s.admins ? { admins: s.admins } : {}),
     expectedRevision: s.expectedRevision,
     expectedSeasons: s.expectedSeasons,
     configuration: {
@@ -215,7 +251,17 @@ export function wizardProposal(s: Wizard): AdminProposal {
       automaticBackblastRepliesEnabled: s.content.replies,
       ...(s.content.sourceUserId ? { trustedF3BotUserId: s.content.sourceUserId } : {}),
     },
-    seasons: s.content.seasons,
+    seasons: s.content.seasons.map((season) => ({
+      ...season,
+      scoringBands:
+        season.id === s.selectedSeasonId || (!s.selectedSeasonId && !season.scoringBands)
+          ? s.content.bands.map((b) => ({
+              minF: number(b.minF),
+              maxF: number(b.maxF),
+              points: number(b.points),
+            }))
+          : season.scoringBands,
+    })),
   };
 }
 function validateStep(s: Wizard) {
@@ -262,6 +308,8 @@ function validateStep(s: Wizard) {
   }
   if (s.route.step === 'scoring')
     validateScoringBands(wizardProposal(s).configuration.scoringBands);
+  if (s.route.step === 'administrators' && s.admins && !s.admins.adminUserIds.length)
+    throw new Error('FINAL_ADMIN_REQUIRED');
   if (s.route.step === 'integrations' && c.replies && !c.sourceUserId)
     throw new Error('Choose the F3 Nation app user or turn automatic replies Off.');
 }
@@ -276,12 +324,53 @@ export function applyWizardAction(before: Wizard, action: string, value?: string
   switch (action) {
     case 'next':
       validateStep(s);
+      if (s.route.step === 'administrators') s.adminsReviewed = true;
+      if (s.route.step === 'scoring') {
+        const selected = c.seasons.find((season) => season.id === s.selectedSeasonId);
+        if (selected) selected.scoringBands = wizardProposal(s).configuration.scoringBands;
+      }
+      if (s.mode === 'standalone' && s.group === 'seasons' && s.route.step === 'scoring') {
+        go('season-editor', s.selectedSeasonId);
+        break;
+      }
+      if (
+        s.mode !== 'initial-setup' &&
+        (s.route.step === s.group || (s.route.step === 'season-editor' && s.group === 'seasons'))
+      ) {
+        go('review');
+        break;
+      }
       if (s.route.step === 'ao-editor') go('aos');
       else if (s.route.step === 'season-editor') go('seasons');
       else if (s.route.step === 'band-editor') go('scoring');
-      else go(steps[Math.min(steps.length - 1, steps.indexOf(s.route.step) + 1)]);
+      else {
+        if (s.route.step === 'seasons' && !s.selectedSeasonId)
+          s.selectedSeasonId = c.seasons[0]?.id;
+        go(steps[Math.min(steps.length - 1, steps.indexOf(s.route.step) + 1)]);
+      }
       break;
     case 'back':
+      if (s.route.step === 'scoring') {
+        validateStep(s);
+        const selected = c.seasons.find((season) => season.id === s.selectedSeasonId);
+        if (selected) selected.scoringBands = wizardProposal(s).configuration.scoringBands;
+      }
+      if (s.mode === 'standalone' && s.route.step === 'scoring' && s.group === 'seasons') {
+        go('season-editor', s.selectedSeasonId);
+        break;
+      }
+      if (s.mode !== 'initial-setup' && s.route.step === s.group) break;
+      if (s.mode !== 'initial-setup' && s.route.step === 'review' && s.group) {
+        go(
+          s.group === 'seasons' && c.seasons.some((season) => season.id === s.selectedSeasonId)
+            ? 'season-editor'
+            : s.group,
+          c.seasons.some((season) => season.id === s.selectedSeasonId)
+            ? s.selectedSeasonId
+            : undefined,
+        );
+        break;
+      }
       if (s.route.step === 'ao-editor') go('aos');
       else if (s.route.step === 'season-editor') go('seasons');
       else if (s.route.step === 'band-editor') go('scoring');
@@ -303,20 +392,80 @@ export function applyWizardAction(before: Wizard, action: string, value?: string
         endDate: '',
         version: 0,
         locked: false,
+        scoringBands: wizardProposal(s).configuration.scoringBands,
       });
+      if (s.mode === 'standalone') s.selectedSeasonId = id;
       go('season-editor', id);
       break;
     }
-    case 'edit_season':
+    case 'edit_season': {
       if (s.route.step !== 'seasons') throw new Error('WRONG_STEP');
-      find(c.seasons, value);
+      const season = find(c.seasons, value);
+      if (s.mode === 'standalone') {
+        s.selectedSeasonId = season.id;
+        s.scoringReadOnly = season.locked;
+        c.bands = (season.scoringBands ?? wizardProposal(s).configuration.scoringBands).map(
+          (b) => ({
+            id: randomUUID(),
+            minF: String(b.minF),
+            maxF: String(b.maxF),
+            points: String(b.points),
+          }),
+        );
+      }
       go('season-editor', value);
       break;
+    }
+    case 'remove_current_season': {
+      if (s.route.step !== 'season-editor' || s.mode !== 'standalone')
+        throw new Error('WRONG_STEP');
+      const season = find(c.seasons, s.route.id);
+      if (season.locked) throw new Error('SEASON_LOCKED');
+      if (c.seasons.length === 1) throw new Error('SEASON_REQUIRED');
+      c.seasons = c.seasons.filter((item) => item.id !== season.id);
+      go('review');
+      break;
+    }
     case 'remove_season':
       if (s.route.step !== 'seasons') throw new Error('WRONG_STEP');
       if (find(c.seasons, value).locked) throw new Error('SEASON_LOCKED');
       c.seasons = c.seasons.filter((x) => x.id !== value);
+      if (s.mode === 'standalone') {
+        s.selectedSeasonId = value;
+        go('review');
+      }
       break;
+    case 'season_scoring': {
+      if (s.route.step !== 'season-editor') throw new Error('WRONG_STEP');
+      const season = find(c.seasons, s.route.id);
+      s.selectedSeasonId = season.id;
+      c.bands = (season.scoringBands ?? wizardProposal(s).configuration.scoringBands).map((b) => ({
+        id: randomUUID(),
+        minF: String(b.minF),
+        maxF: String(b.maxF),
+        points: String(b.points),
+      }));
+      s.scoringReadOnly = season.locked;
+      go('scoring');
+      break;
+    }
+    case 'select_scoring_season': {
+      if (s.route.step !== 'scoring') throw new Error('WRONG_STEP');
+      validateStep(s);
+      const previous = c.seasons.find((season) => season.id === s.selectedSeasonId);
+      if (previous) previous.scoringBands = wizardProposal(s).configuration.scoringBands;
+      const season = find(c.seasons, value);
+      s.selectedSeasonId = season.id;
+      c.bands = (season.scoringBands ?? wizardProposal(s).configuration.scoringBands).map((b) => ({
+        id: randomUUID(),
+        minF: String(b.minF),
+        maxF: String(b.maxF),
+        points: String(b.points),
+      }));
+      s.scoringReadOnly = season.locked;
+      s.route.page = 0;
+      break;
+    }
     case 'edit_band':
       if (s.route.step !== 'scoring') throw new Error('WRONG_STEP');
       if (s.scoringReadOnly) throw new Error('SCORING_HISTORY_READ_ONLY');

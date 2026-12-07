@@ -10,11 +10,11 @@ test('setup Home limits controls and private operation state to admins, includin
   assert.equal(setupHome(status, true).blocks.length, 3);
   assert.equal(
     setupHome({ ready: true, missingSettings: [], configurationRevision: 1 }, true).blocks.length,
-    3,
+    2,
   );
-  assert.match(
+  assert.doesNotMatch(
     JSON.stringify(setupHome({ ready: true, missingSettings: [] }, true)),
-    /Edit configuration/,
+    /Edit configuration|yeti_setup_open|yeti_setup_resume/,
   );
   assert.match(
     JSON.stringify(setupHome(status, true, 'Configuration save is pending.')),

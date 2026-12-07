@@ -185,8 +185,11 @@ export function createLedgerReportReads({
                     ? [...policies.values()]
                     : [
                         {
-                          scoringPolicyId: config.scoringPolicyId,
-                          scoringPolicyRevision: config.scoringPolicyRevision,
+                          scoringPolicyId:
+                            season.scoring?.applied.scoringPolicyId ?? config.scoringPolicyId,
+                          scoringPolicyRevision:
+                            season.scoring?.applied.scoringPolicyRevision ??
+                            config.scoringPolicyRevision,
                         },
                       ],
                 pending: !!season.pendingScoringOperationId,

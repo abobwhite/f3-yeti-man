@@ -5,7 +5,7 @@ import { assertWorkspaceContext } from '../workspace-foundation/context.ts';
 import { proposedPolicySchema } from '../workspace-foundation/scoring-policies.ts';
 import { entrySchema } from './entry-repository.ts';
 import { publishedEntries } from './published-scores.ts';
-import { createSeasonRepository } from './season-repository.ts';
+import { createSeasonRepository, seasonInputSchema } from './season-repository.ts';
 
 const metric = z.object({
   userId: z.string(),
@@ -47,6 +47,14 @@ export const scoringPreviewSchema = z.object({
   createdAt: z.date(),
   expiresAt: z.date(),
   policy: proposedPolicySchema,
+  seasonEdit: seasonInputSchema.optional(),
+  editorDraftId: z.uuid().optional(),
+  editorDraftVersion: z.number().int().positive().optional(),
+  seasonId: z.uuid().optional(),
+  seasonLabel: z.string().optional(),
+  seasonStartDate: z.iso.date().optional(),
+  seasonEndDate: z.iso.date().optional(),
+  aoLabels: z.record(z.string(), z.string()).optional(),
   configurationRevision: amount,
   factsHash: z.string().length(64),
   operationKey: z.string().min(1).max(200).optional(),
@@ -83,9 +91,14 @@ export function createScoringPreviewRepository(db: Db) {
       );
       return raw ? scoringPreviewSchema.parse(raw) : undefined;
     },
-    async latest(c: WorkspaceContext, session: ClientSession) {
+    async latest(c: WorkspaceContext, session: ClientSession, seasonId?: string) {
       const raw = await previews.findOne(
-        { ...scope(c), actorUserId: c.actorUserId, status: { $ne: 'cancelled' } },
+        {
+          ...scope(c),
+          actorUserId: c.actorUserId,
+          status: { $ne: 'cancelled' },
+          ...(seasonId ? { seasonId } : {}),
+        },
         { session, sort: { createdAt: -1, _id: -1 } },
       );
       return raw ? scoringPreviewSchema.parse(raw) : undefined;
@@ -111,8 +124,10 @@ export function createScoringPreviewRepository(db: Db) {
         { session },
       );
     },
-    async facts(c: WorkspaceContext, session: ClientSession) {
-      const seasons = await createSeasonRepository(db).list(c.teamId, c.regionId, session);
+    async facts(c: WorkspaceContext, session: ClientSession, seasonId?: string) {
+      const seasons = (await createSeasonRepository(db).list(c.teamId, c.regionId, session)).filter(
+        (s) => !seasonId || s.seasonId === seasonId,
+      );
       const raw = await db
         .collection('entries')
         .find(

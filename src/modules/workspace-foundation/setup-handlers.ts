@@ -1,13 +1,16 @@
 import type { App, BlockAction } from '@slack/bolt';
-import type { Block } from '@slack/types';
+import type { Block, ModalView } from '@slack/types';
 import { z } from 'zod';
 import { plainText, sectionBlock } from '../../shared/slack-blocks.ts';
 import type { createConfigurationProvider } from './configuration.ts';
 import { wizardNotice } from './configuration-wizard/errors.ts';
 import { mergeWizardValues } from './configuration-wizard/model.ts';
+import type { ConfigurationDraft } from './configuration-wizard/repository.ts';
 import type { WizardService } from './configuration-wizard/service.ts';
+import type { SettingsGroup } from './configuration-wizard/types.ts';
 import { configurationStatusView, wizardView } from './configuration-wizard/views.ts';
 import type { createWorkspaceContextProvider, WorkspaceContext } from './context.ts';
+import type { HomeResult } from './home-results.ts';
 import { requireMember } from './members.ts';
 import { setupHome } from './setup-home.ts';
 
@@ -34,6 +37,18 @@ export function registerSetupHandlers(options: {
   contexts: ReturnType<typeof createWorkspaceContextProvider>;
   configuration: ReturnType<typeof createConfigurationProvider>;
   wizard: WizardService;
+  publishHome?(context: WorkspaceContext): Promise<void>;
+  homeResult?(context: WorkspaceContext): Promise<HomeResult | undefined>;
+  recoverScoring?(
+    context: WorkspaceContext,
+    draft: ConfigurationDraft,
+    viewId: string,
+  ): Promise<ModalView | undefined>;
+  previewScoring?(
+    context: WorkspaceContext,
+    draft: ConfigurationDraft,
+    viewId: string,
+  ): Promise<ModalView>;
   adminPanels?: (context: WorkspaceContext) => Promise<Block[]>;
 }) {
   const { app, contexts, configuration, wizard } = options;
@@ -68,6 +83,10 @@ export function registerSetupHandlers(options: {
     if (event.tab !== 'home') return;
     const context = await resolve(body.team_id, event.user);
     await requireMember(context, event.user, client, contexts.assertActive);
+    if (options.publishHome) {
+      await options.publishHome(context);
+      return;
+    }
     let isAdmin = true;
     try {
       await contexts.requireAdmin(context);
@@ -88,41 +107,96 @@ export function registerSetupHandlers(options: {
       view: setupHome(
         await configuration.getSetupStatus(context),
         isAdmin,
-        notice,
+        options.homeResult ? undefined : notice,
         last?.status === 'editing' ? last._id : undefined,
         isAdmin ? await options.adminPanels?.(context) : undefined,
+        isAdmin ? await options.homeResult?.(context) : undefined,
       ),
     });
   });
-  app.action<BlockAction>(/^yeti_setup_(open|resume)$/, async ({ ack, body, client }) => {
-    await ack();
-    if (!('trigger_id' in body) || !body.team?.id) return;
-    const opened = await client.views.open({
-      trigger_id: body.trigger_id,
-      view: messageView('Loading configuration…'),
-    });
-    if (!opened.view?.id) return;
-    try {
-      const context = await resolve(body.team.id, body.user.id);
-      await contexts.requireAdmin(context);
-      await requireMember(context, context.actorUserId, client, contexts.assertActive);
-      const action = body.actions[0];
-      const id =
-        action &&
-        'action_id' in action &&
-        action.action_id === 'yeti_setup_resume' &&
-        'value' in action
-          ? action.value
-          : undefined;
-      let draft = id ? await wizard.get(context, id) : await wizard.open(context);
-      if (draft.status !== 'editing') throw new Error('DRAFT_VERSION_CONFLICT');
-      draft = await wizard.attach(context, draft._id, opened.view.id);
-      await client.views.update({ view_id: opened.view.id, view: wizardView(draft) });
-    } catch (error) {
-      await client.views.update({
-        view_id: opened.view.id,
-        view: messageView(wizardNotice(error)),
+  app.action<BlockAction>(
+    /^yeti_(?:setup_(?:open|resume)|settings_(?:region|aos|seasons|season|scoring|integrations))$/,
+    async ({ ack, body, client }) => {
+      await ack();
+      if (!('trigger_id' in body) || !body.team?.id) return;
+      const opened = await client.views.open({
+        trigger_id: body.trigger_id,
+        view: messageView('Loading configuration…'),
       });
+      if (!opened.view?.id) return;
+      try {
+        const context = await resolve(body.team.id, body.user.id);
+        await contexts.requireAdmin(context);
+        await requireMember(context, context.actorUserId, client, contexts.assertActive);
+        const action = body.actions[0];
+        const id =
+          action &&
+          'action_id' in action &&
+          action.action_id === 'yeti_setup_resume' &&
+          'value' in action
+            ? action.value
+            : undefined;
+        const actionId = action && 'action_id' in action ? action.action_id : '';
+        const setting = actionId.startsWith('yeti_settings_')
+          ? actionId.slice('yeti_settings_'.length)
+          : undefined;
+        const group = (setting === 'season' ? 'seasons' : setting) as SettingsGroup | undefined;
+        const seasonId =
+          (setting === 'season' || setting === 'scoring') &&
+          action &&
+          'value' in action &&
+          action.value
+            ? z.uuid().parse(action.value)
+            : undefined;
+        let draft = id
+          ? await wizard.get(context, id)
+          : await wizard.open(context, group, seasonId);
+        if (draft.status !== 'editing') throw new Error('DRAFT_VERSION_CONFLICT');
+        if (setting === 'seasons' && !seasonId)
+          draft = await wizard.change(context, draft._id, draft.version, {}, 'add_season');
+        draft = await wizard.attach(context, draft._id, opened.view.id);
+        await client.views.update({
+          view_id: opened.view.id,
+          view:
+            (draft.selectedSeasonId
+              ? await options.recoverScoring?.(context, draft, opened.view.id)
+              : undefined) ?? wizardView(draft),
+        });
+      } catch (error) {
+        await client.views.update({
+          view_id: opened.view.id,
+          view: messageView(wizardNotice(error)),
+        });
+      }
+    },
+  );
+  app.options('wizard_select_scoring_season', async ({ ack, body }) => {
+    try {
+      if (body.type !== 'block_suggestion' || !body.team?.id || !body.view)
+        throw new Error('INVALID_SUGGESTION');
+      const c = await resolve(body.team.id, body.user.id);
+      const meta = readWizardMetadata(body.view.private_metadata);
+      const draft = await wizard.get(c, meta.id);
+      if (
+        draft.viewId !== body.view.id ||
+        draft.version !== meta.version ||
+        draft.status !== 'editing'
+      )
+        throw new Error('DRAFT_VIEW_CONFLICT');
+      const query = body.value.trim().toLowerCase();
+      await ack({
+        options: draft.content.seasons
+          .filter((s) => `${s.label} ${s.startDate} ${s.endDate}`.toLowerCase().includes(query))
+          .slice(0, 100)
+          .map((s) => ({
+            text: plainText(
+              `${s.label || 'New season'} · ${s.startDate} → ${s.endDate}`.slice(0, 75),
+            ),
+            value: s.id,
+          })),
+      });
+    } catch {
+      await ack({ options: [] });
     }
   });
   app.options('wizard_field_region', async ({ ack, body }) => {
@@ -196,6 +270,19 @@ export function registerSetupHandlers(options: {
       context = await resolve(body.team?.id ?? '', body.user.id);
       meta = readWizardMetadata(view.private_metadata);
       const current = await wizard.get(context, meta.id);
+      if (
+        current.mode === 'standalone' &&
+        current.route.step === 'scoring' &&
+        current.content.seasons.find((s) => s.id === current.selectedSeasonId)?.version &&
+        options.previewScoring
+      ) {
+        const retained = await wizard.retain(context, meta.id, meta.version, view.state.values);
+        await ack({
+          response_action: 'update',
+          view: await options.previewScoring(context, retained, view.id),
+        });
+        return;
+      }
       const next =
         current.route.step === 'review'
           ? await wizard.queue(context, meta.id, meta.version, view.id)

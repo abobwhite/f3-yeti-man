@@ -133,3 +133,38 @@ test('profile loading is bounded, opt-in and reports invalid files without echoi
     rmSync(folder, { recursive: true, force: true });
   }
 });
+
+test('dev seed snapshots explicit per-season ranges and initializes omitted ranges from the template', () => {
+  const input = {
+    ...profile(),
+    scoringBands: [{ minF: -40, maxF: 120, points: 2 }],
+    seasons: [
+      {
+        selector: 'first',
+        label: 'First',
+        startDate: '2026-01-01',
+        endDate: '2026-06-30',
+        scoringBands: [{ minF: -40, maxF: 120, points: 7 }],
+      },
+      { selector: 'second', label: 'Second', startDate: '2026-07-01', endDate: '2026-12-31' },
+    ],
+  };
+  const seed = buildDevSeed(input);
+  assert.deepEqual(seed.seasons[0].scoringBands, [{ minF: -40, maxF: 120, points: 7 }]);
+  assert.deepEqual(seed.seasons[1].scoringBands, [{ minF: -40, maxF: 120, points: 2 }]);
+  assert.notEqual(seed.seasons[1].scoringBands, seed.configuration.scoringBands);
+  assert.notEqual(seed.seasons[0].scoringBands, seed.seasons[1].scoringBands);
+  input.scoringBands[0].points = 99;
+  input.seasons[0].scoringBands![0].points = 88;
+  assert.equal(seed.configuration.scoringBands[0].points, 2);
+  assert.equal(seed.seasons[0].scoringBands[0].points, 7);
+  assert.equal(seed.seasons[1].scoringBands[0].points, 2);
+  assert.throws(
+    () =>
+      buildDevSeed({
+        ...input,
+        seasons: [{ ...input.seasons[0], scoringBands: [{ minF: -40, maxF: 119, points: 1 }] }],
+      }),
+    /gap/,
+  );
+});

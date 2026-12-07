@@ -15,6 +15,7 @@ test('independent AO schedules prefill exact minutes; reconfiguration preserves 
         admin.save(
           s.context,
           {
+            group: 'aos',
             configuration: prepared,
             expectedRevision,
             expectedSeasons: snapshot.seasons.map(({ id, version }) => ({ id, version })),
@@ -89,6 +90,7 @@ test('deactivation retains AO identity and its channel reservation; last active 
         admin.save(
           s.context,
           {
+            group: 'aos',
             configuration,
             expectedRevision: revision,
             expectedSeasons: snapshot.seasons.map(({ id, version }) => ({ id, version })),

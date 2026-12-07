@@ -31,6 +31,13 @@ export const draftSchema = z.object({
       summary: z.string(),
     })
     .optional(),
+  reviewedScoring: z
+    .object({
+      seasonId: z.uuid(),
+      scoringPolicyId: z.uuid(),
+      scoringPolicyRevision: z.number().int().positive(),
+    })
+    .optional(),
   configurationRevision: z.number().int().positive(),
   version: z.number().int().positive(),
   status: z.enum(['editing', 'queued', 'saved', 'cancelled']),

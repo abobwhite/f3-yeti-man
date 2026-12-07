@@ -19,7 +19,7 @@ import { createF3NationClient } from './f3-nation/client.ts';
 import { configurationStorage, validateLinkedSetup } from './f3-nation/configuration.ts';
 import { createF3Directory, type F3Directory, f3Id } from './f3-nation/directory.ts';
 import { requireMember } from './members.ts';
-import { proposedPolicySchema } from './scoring-policies.ts';
+import { createScoringPolicyProposals, proposedPolicySchema } from './scoring-policies.ts';
 
 const slackId = z.string().regex(/^[A-Z][A-Z0-9]+$/);
 const slot = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/);
@@ -70,7 +70,15 @@ const configurationSchema = setupInputSchema.extend({
     })
     .optional(),
 });
-export type ReadyConfiguration = z.infer<typeof configurationSchema>;
+export type EntryScoringReview = {
+  seasonId: string;
+  scoringPolicyId: string;
+  scoringPolicyRevision: number;
+};
+export type ReadyConfiguration = z.infer<typeof configurationSchema> & {
+  entryScoring?: EntryScoringReview;
+  seasonScoringResolved?: boolean;
+};
 const storedConfigurationSchema = configurationSchema.extend({
   regionName: z.string().optional(),
   aos: z
@@ -579,6 +587,43 @@ export function createConfigurationProvider(
         { session },
       );
       return next;
+    },
+    async snapshotSeasonPolicy(context: WorkspaceContext, bands: unknown, session: ClientSession) {
+      await admin.requireAdmin(context, session);
+      const base = await rawConfiguration(context, session);
+      if (!base) throw new Error('SETUP_REQUIRED');
+      const policy = await createScoringPolicyProposals(db).save(
+        context,
+        bands,
+        base,
+        session,
+        now(),
+      );
+      return {
+        scoringPolicyId: policy._id,
+        scoringPolicyRevision: policy.revision,
+        bands: policy.bands,
+      };
+    },
+    async readScoringPolicy(
+      context: WorkspaceContext,
+      reference: { scoringPolicyId: string; scoringPolicyRevision: number },
+      session?: ClientSession,
+    ) {
+      await admin.assertActive(context, session);
+      const filter = {
+        _id: reference.scoringPolicyId,
+        teamId: context.teamId,
+        regionId: context.regionId,
+        revision: reference.scoringPolicyRevision,
+      };
+      const raw =
+        (await policies.findOne(filter, { session })) ??
+        (await db
+          .collection<{ _id: string; bands: unknown }>('scoringPolicyProposals')
+          .findOne(filter, { session }));
+      if (!raw) throw new Error('SCORING_POLICY_HISTORY_UNAVAILABLE');
+      return validateScoringBands(raw.bands);
     },
     rawConfiguration,
     getSetupStatus: status,

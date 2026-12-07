@@ -10,6 +10,7 @@ import type { HandlerResult } from '../workspace-foundation/dispatcher.ts';
 import type { createOperationRepository, Operation } from '../workspace-foundation/operations.ts';
 import type { createScoringPreviewProvider } from './scoring-preview.ts';
 import { createScoringPreviewRepository } from './scoring-preview-repository.ts';
+import { seasonInputSchema } from './season-repository.ts';
 
 export function currentScoringPreviewNotice(
   input: {
@@ -30,6 +31,10 @@ export function currentScoringPreviewNotice(
 const intentSchema = z.discriminatedUnion('kind', [
   z.object({
     kind: z.literal('propose'),
+    seasonEdit: seasonInputSchema.optional(),
+    seasonId: z.uuid().optional(),
+    editorDraftId: z.uuid().optional(),
+    editorDraftVersion: z.number().int().positive().optional(),
     revision: z.number().int().positive(),
     bands: z.array(scoringBandSchema).min(1),
   }),
@@ -42,6 +47,7 @@ const requestSchema = z.object({
   actorUserId: z.string(),
   requestId: z.string().min(1).max(200),
   intent: intentSchema,
+  viewId: z.string().optional(),
   status: z.enum(['pending', 'succeeded', 'failed']),
   createdAt: z.date(),
   notice: z.string().max(500).optional(),
@@ -61,7 +67,7 @@ function failureNotice(error: unknown): string | undefined {
   if (error instanceof RangeError || error instanceof z.ZodError)
     return 'Scoring preview could not complete because the proposed points or totals are invalid. Reopen scoring configuration to correct them. Applied scores have not changed.';
   if (
-    /^(CONFIGURATION_REVISION_CONFLICT|SCORING_PREVIEW_|SETUP_REQUIRED|NOT_FOUND_OR_FORBIDDEN)/.test(
+    /^(CONFIGURATION_REVISION_CONFLICT|SCORING_PREVIEW_|SETUP_REQUIRED|NOT_FOUND_OR_FORBIDDEN|SEASON_|LEGACY_SCORING_)/.test(
       code,
     )
   )
@@ -75,6 +81,13 @@ export function createScoringPreviewJobs(options: {
   operations: Pick<ReturnType<typeof createOperationRepository>, 'enqueue'>;
   scoring: ReturnType<typeof createScoringPreviewProvider>;
   latestOperationUpdatedAt?(context: WorkspaceContext): Promise<Date | undefined>;
+  presentPreview?(
+    context: WorkspaceContext,
+    viewId: string,
+    previewId?: string,
+    error?: string,
+    editorDraftId?: string,
+  ): Promise<void>;
   publishOutcome(context: WorkspaceContext, notice: string): Promise<void>;
 }) {
   const { contexts, scoring } = options;
@@ -97,6 +110,7 @@ export function createScoringPreviewJobs(options: {
     c: WorkspaceContext,
     requestId: string,
     intent: z.infer<typeof intentSchema>,
+    viewId?: string,
   ) {
     const fields = {
       requestId: requestSchema.shape.requestId.parse(requestId),
@@ -117,6 +131,7 @@ export function createScoringPreviewJobs(options: {
         _id: randomUUID(),
         ...scope(c),
         ...fields,
+        ...(viewId ? { viewId } : {}),
         status: 'pending',
         createdAt: new Date(),
       });
@@ -136,13 +151,32 @@ export function createScoringPreviewJobs(options: {
   return {
     queueProposal(
       c: WorkspaceContext,
-      input: { requestId: string; revision: number; bands: unknown },
+      input: {
+        requestId: string;
+        revision: number;
+        bands: unknown;
+        seasonId?: string;
+        editorDraftId?: string;
+        editorDraftVersion?: number;
+        seasonEdit?: unknown;
+        viewId?: string;
+      },
     ) {
-      return queue(c, input.requestId, {
-        kind: 'propose',
-        revision: input.revision,
-        bands: [...validateScoringBands(input.bands)],
-      });
+      return queue(
+        c,
+        input.requestId,
+        {
+          kind: 'propose',
+          ...(input.seasonEdit ? { seasonEdit: seasonInputSchema.parse(input.seasonEdit) } : {}),
+          ...(input.seasonId ? { seasonId: input.seasonId } : {}),
+          ...(input.editorDraftId
+            ? { editorDraftId: input.editorDraftId, editorDraftVersion: input.editorDraftVersion }
+            : {}),
+          revision: input.revision,
+          bands: [...validateScoringBands(input.bands)],
+        },
+        input.viewId,
+      );
     },
     queueReview(c: WorkspaceContext, input: { requestId: string; previewId: string }) {
       return queue(c, input.requestId, { kind: 'review', previewId: input.previewId });
@@ -182,6 +216,8 @@ export function createScoringPreviewJobs(options: {
         });
         if (!raw) return { status: 'failed', resultCode: 'SCORING_REQUEST_NOT_FOUND' };
         let record = requestSchema.parse(raw);
+        if (record.viewId && Date.now() - record.createdAt.getTime() < 750)
+          return { status: 'pending', resultCode: 'WAIT_FOR_MODAL_ACK', retryAfterMs: 750 };
         if (job.operationKey !== `scoring-preview:${record._id}`)
           return { status: 'failed', resultCode: 'SCORING_REQUEST_CONFLICT' };
         const c = await contexts.resolveWorkspaceContext({
@@ -200,6 +236,10 @@ export function createScoringPreviewJobs(options: {
                     record.intent.bands,
                     record.intent.revision,
                     job.operationKey,
+                    record.intent.seasonId,
+                    record.intent.editorDraftId,
+                    record.intent.editorDraftVersion,
+                    record.intent.seasonEdit,
                   )
                 : await scoring.review(c, record.intent.previewId, job.operationKey);
             record = {
@@ -228,12 +268,26 @@ export function createScoringPreviewJobs(options: {
           );
         }
         await contexts.requireAdmin(c);
-        await options.publishOutcome(
-          c,
-          (await visible(c, record))
-            ? (record.notice ?? 'Scoring request completed. Reopen Home.')
-            : 'This scoring request is no longer current. Check scoring configuration and update progress on Home.',
-        );
+        if (record.viewId && options.presentPreview) {
+          try {
+            await options.presentPreview(
+              c,
+              record.viewId,
+              record.status === 'succeeded' ? record.resultRef : undefined,
+              record.status === 'failed' ? record.notice : undefined,
+              record.intent.kind === 'propose' ? record.intent.editorDraftId : undefined,
+            );
+          } catch {
+            /* Reopening the selected season recovers the durable preview. */
+          }
+        }
+        if (!record.viewId)
+          await options.publishOutcome(
+            c,
+            (await visible(c, record))
+              ? (record.notice ?? 'Scoring request completed. Reopen Home.')
+              : 'This scoring request is no longer current. Check scoring configuration and update progress on Home.',
+          );
         return {
           status: record.status === 'succeeded' ? 'succeeded' : 'failed',
           resultCode:

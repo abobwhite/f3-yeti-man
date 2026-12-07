@@ -3,12 +3,13 @@ import test from 'node:test';
 import {
   parsePolicyLines,
   registerScoringHomeRuntime,
-  scoringAdminHomeBlocks,
   scoringOperationView,
   scoringPreviewView,
   scoringProposalForm,
   scoringProposalNotice,
   scoringProposalView,
+  seasonScoringPreviewView,
+  seasonScoringProgressView,
 } from '../../../src/modules/entry-ledger/scoring-home.ts';
 import type { ScoringPreview } from '../../../src/modules/entry-ledger/scoring-preview-repository.ts';
 
@@ -82,7 +83,6 @@ test('scoring proposal supports every accepted temperature as a distinct band wi
   assert.deepEqual(parsePolicyLines(text), all);
   assert.equal(inputs[0].optional, false);
   assert.ok(inputs.slice(1).every((b) => b.optional));
-  assert.match(JSON.stringify(scoringAdminHomeBlocks()), /yeti_scoring_open/);
 });
 
 test('policy line parser preserves arbitrary whole values and rejects malformed lines', () => {
@@ -128,20 +128,38 @@ test('impact pagination exposes every participant, AO rank, archived entry and l
 });
 
 type Handler = (args: Record<string, unknown>) => Promise<void>;
-function runtime(reviewed = false, operation?: Parameters<typeof scoringOperationView>[0]) {
-  const handlers = new Map<string, Handler>();
+function scopedPreview(): ScoringPreview {
+  return {
+    ...preview(),
+    seasonId: id,
+    seasonLabel: 'Winter & cold',
+    seasonStartDate: '2026-12-01',
+    seasonEndDate: '2027-02-28',
+    editorDraftId: id,
+    aoLabels: { ao: 'The Forge' },
+  };
+}
+function runtime(
+  reviewed = false,
+  operation?: Parameters<typeof scoringOperationView>[0],
+  scoped = false,
+) {
+  const handlers: { key: string | RegExp; handler: Handler }[] = [];
   const calls: string[] = [],
     updates: unknown[] = [],
-    acknowledgements: unknown[] = [];
+    opened: unknown[] = [],
+    acknowledgements: unknown[] = [],
+    activations: unknown[] = [],
+    resumes: unknown[] = [],
+    operationLookups: string[] = [];
   let denied = false,
-    stale = false,
-    configured = true;
-  let proposalFailure: Error | undefined;
+    stale = false;
   const c = { teamId: 'TONE', regionId: id, actorUserId: 'UADMIN', installationId: 'TONE' };
   const client = {
     views: {
-      open: async () => {
+      open: async (args: unknown) => {
         calls.push('open');
+        opened.push(args);
         return { view: { id: 'VONE' } };
       },
       update: async (args: unknown) => {
@@ -152,17 +170,9 @@ function runtime(reviewed = false, operation?: Parameters<typeof scoringOperatio
   };
   registerScoringHomeRuntime({
     app: {
-      action: (key: string | RegExp, fn: Handler) =>
-        handlers.set(
-          typeof key === 'string'
-            ? key
-            : key.test('yeti_scoring_page')
-              ? 'yeti_scoring_page'
-              : 'yeti_scoring_refresh',
-          fn,
-        ),
-      view: (key: string | { type: string }, fn: Handler) =>
-        handlers.set(typeof key === 'string' ? key : key.type, fn),
+      action: (key: string | RegExp, handler: Handler) => handlers.push({ key, handler }),
+      view: (key: string | { type: string }, handler: Handler) =>
+        handlers.push({ key: typeof key === 'string' ? key : key.type, handler }),
       logger: { info: () => calls.push('info') },
     } as never,
     appId: 'AAPP',
@@ -180,68 +190,55 @@ function runtime(reviewed = false, operation?: Parameters<typeof scoringOperatio
     configuration: {
       rawConfiguration: async () => {
         calls.push('configuration');
-        return configured ? { revision: 1, scoringBands: bands } : undefined;
+        return { revision: 1, scoringBands: bands };
       },
     } as never,
     activation: {
       queueActivation: async (_c, input) => {
         calls.push('queue-activation');
-        assert.equal(input.previewId, id);
-        assert.equal(input.reason, 'New points');
+        activations.push(input);
       },
       queueResume: async (_c, input) => {
         calls.push('queue-resume');
-        assert.equal(input.operationId, id);
-        assert.equal(input.requestId, `resume:VONE:${id}:3:${id}`);
+        resumes.push(input);
+      },
+      operation: async (_c, requestedId) => {
+        calls.push('exact-operation');
+        operationLookups.push(requestedId);
+        assert.ok(operation);
+        assert.equal(requestedId, operation._id);
+        return operation;
       },
       latestOperation: async () => {
-        calls.push('operation');
-        return operation;
+        calls.push('latest-operation');
+        return operation
+          ? {
+              ...operation,
+              _id: '00000000-0000-4000-8000-000000000099',
+              seasonLabel: 'Unrelated newer season',
+            }
+          : undefined;
       },
     },
     jobs: {
-      queueProposal: async (
-        _c: unknown,
-        input: { revision: number; bands: unknown; requestId: string },
-      ) => {
+      queueProposal: async () => {
         calls.push('queue-proposal');
-        if (stale || denied) throw new Error('CONFIGURATION_REVISION_CONFLICT');
-        assert.equal(input.revision, 1);
-        assert.deepEqual(input.bands, bands);
-        assert.equal(input.requestId, 'propose:VONE');
       },
       queueReview: async (_c: unknown, input: { previewId: string; requestId: string }) => {
         calls.push('queue-review');
-        if (stale || denied) throw new Error('SCORING_PREVIEW_STALE');
         assert.equal(input.previewId, id);
         assert.equal(input.requestId, 'review:VONE');
       },
     } as never,
     scoring: {
-      latest: async () => {
-        calls.push('latest');
-        if (stale) return undefined;
-        return preview();
-      },
-      propose: async (_c: unknown, value: unknown, revision: number) => {
-        calls.push('propose');
-        if (proposalFailure) throw proposalFailure;
-        assert.deepEqual(value, bands);
-        assert.equal(revision, 1);
-        if (stale || denied) throw new Error('SCORING_PREVIEW_STALE');
-        return preview();
-      },
       inspect: async (_c: unknown, value: string) => {
         calls.push('inspect');
         assert.equal(value, id);
-        if (stale) throw new Error('SCORING_PREVIEW_STALE');
-        return { ...preview(), status: reviewed ? 'reviewed' : 'proposed' };
-      },
-      review: async (_c: unknown, value: string) => {
-        calls.push('review');
-        assert.equal(value, id);
-        if (stale) throw new Error('SCORING_PREVIEW_STALE');
-        return preview();
+        if (stale || denied) throw new Error('SCORING_PREVIEW_STALE');
+        return {
+          ...(scoped ? scopedPreview() : preview()),
+          status: reviewed ? 'reviewed' : 'proposed',
+        };
       },
       cancel: async (_c: unknown, value: string) => {
         calls.push('cancel');
@@ -249,13 +246,24 @@ function runtime(reviewed = false, operation?: Parameters<typeof scoringOperatio
         if (stale) throw new Error('SCORING_PREVIEW_STALE');
       },
     } as never,
+    returnToEditor: async (_c, draftId, viewId) => {
+      calls.push('return-editor');
+      assert.equal(draftId, id);
+      assert.equal(viewId, 'VONE');
+      return {
+        type: 'modal',
+        title: { type: 'plain_text', text: 'Shared editor' },
+        close: { type: 'plain_text', text: 'Cancel' },
+        blocks: [],
+      };
+    },
   });
   const body = {
     team: { id: 'TONE' },
     user: { id: 'UADMIN' },
     trigger_id: 'TRIGGER',
     actions: [{ value: JSON.stringify({ id, page: 1 }) }],
-    view: { id: 'VONE', hash: 'hash' },
+    view: { id: 'VONE', hash: 'hash', private_metadata: id },
   };
   const view = {
     id: 'VONE',
@@ -263,9 +271,11 @@ function runtime(reviewed = false, operation?: Parameters<typeof scoringOperatio
     state: { values: { bands0: { value: { value: '-40, 120, 4' } } } },
   };
   async function run(key: string, extra: Record<string, unknown> = {}) {
-    const handler = handlers.get(key);
-    assert.ok(handler, key);
-    await handler({
+    const match = handlers.find((item) =>
+      typeof item.key === 'string' ? item.key === key : item.key.test(key),
+    );
+    assert.ok(match, key);
+    await match.handler({
       body,
       view,
       client,
@@ -279,7 +289,11 @@ function runtime(reviewed = false, operation?: Parameters<typeof scoringOperatio
   return {
     calls,
     updates,
+    opened,
     acknowledgements,
+    activations,
+    resumes,
+    operationLookups,
     body,
     view,
     run,
@@ -289,52 +303,30 @@ function runtime(reviewed = false, operation?: Parameters<typeof scoringOperatio
     stale: () => {
       stale = true;
     },
-    failProposal: (error: Error) => {
-      proposalFailure = error;
-    },
-    unconfigure: () => {
-      configured = false;
-    },
   };
 }
 
-test('scoring opening consumes its trigger before database work and denies unauthorized/unconfigured actors', async () => {
-  const f = runtime();
-  await f.run('yeti_scoring_open');
-  assert.ok(f.calls.indexOf('ack') < f.calls.indexOf('resolve'));
-  assert.ok(f.calls.indexOf('open') < f.calls.indexOf('resolve'));
-  assert.match(JSON.stringify(f.updates), /Temperature bands/);
-  for (const alter of ['deny', 'unconfigure'] as const) {
-    const g = runtime();
-    g[alter]();
-    await g.run('yeti_scoring_open');
-    assert.equal(JSON.stringify(g.updates).includes('Temperature bands'), false);
+test('obsolete regional open/latest/status actions redirect to season Modify without loading or mutating policy', async () => {
+  for (const action of ['yeti_scoring_open', 'yeti_scoring_latest', 'yeti_scoring_status']) {
+    const f = runtime();
+    await f.run(action);
+    assert.deepEqual(f.calls, ['ack', 'open']);
+    assert.match(JSON.stringify(f.opened), /affected season.*Modify editor/);
+    assert.equal(f.updates.length, 0);
+    const missing = runtime();
+    await missing.run(action, { body: {} });
+    assert.deepEqual(missing.calls, ['ack']);
   }
-  const g = runtime();
-  await g.run('yeti_scoring_open', { body: {} });
-  assert.deepEqual(g.calls, ['ack']);
 });
 
-test('propose durably queues before clearing and never races a remote modal update with its response', async () => {
-  const f = runtime();
-  await f.run('yeti_scoring_propose');
-  assert.deepEqual(f.calls, ['resolve', 'queue-proposal', 'ack']);
-  assert.deepEqual(f.acknowledgements.at(-1), { response_action: 'clear' });
-  assert.equal(f.updates.length, 0);
-  const g = runtime();
-  g.stale();
-  await g.run('yeti_scoring_propose');
-  assert.match(JSON.stringify(g.acknowledgements), /changed|reopen/i);
-  const h = runtime();
-  await h.run('yeti_scoring_propose', { view: { ...h.view, private_metadata: 'bad' } });
-  assert.equal(h.calls.includes('queue-proposal'), false);
-  assert.match(JSON.stringify(h.acknowledgements), /Could not preview/);
-  const k = runtime();
-  await k.run('yeti_scoring_propose', {
-    view: { ...k.view, state: { values: { bands0: { value: { value: 'not a policy' } } } } },
-  });
-  assert.deepEqual(k.calls, ['ack']);
-  assert.match(JSON.stringify(k.acknowledgements), /Could not preview/);
+test('an obsolete regional form cannot queue a proposal, including malformed or stale input', async () => {
+  for (const private_metadata of [JSON.stringify({ revision: 1 }), 'bad']) {
+    const f = runtime();
+    await f.run('yeti_scoring_propose', { view: { ...f.view, private_metadata } });
+    assert.deepEqual(f.calls, ['ack']);
+    assert.match(JSON.stringify(f.acknowledgements.at(-1)), /regional scoring form is obsolete/);
+    assert.match(JSON.stringify(f.acknowledgements.at(-1)), /applied scores are unchanged/);
+  }
 });
 
 test('pagination inspects current previews, binds view updates and replaces stale views privately', async () => {
@@ -355,57 +347,38 @@ test('pagination inspects current previews, binds view updates and replaces stal
   assert.deepEqual(k.calls, ['ack']);
 });
 
-test('review queues before clear, latest preview opens via a fresh trigger, and cancel remains safe', async () => {
+test('persisted legacy review still queues safely and Cancel does not activate a policy', async () => {
   const f = runtime();
   await f.run('yeti_scoring_review', { view: { ...f.view, private_metadata: id } });
   assert.deepEqual(f.calls, ['resolve', 'inspect', 'queue-review', 'ack']);
   assert.deepEqual(f.acknowledgements.at(-1), { response_action: 'clear' });
-  assert.equal(f.updates.length, 0);
-  const g = runtime();
-  g.stale();
-  await g.run('yeti_scoring_review', { view: { ...g.view, private_metadata: id } });
-  assert.match(JSON.stringify(g.acknowledgements), /Could not queue/);
-  const h = runtime();
-  await h.run('view_closed', { view: { ...h.view, private_metadata: id } });
-  assert.deepEqual(h.calls, ['ack', 'resolve', 'cancel']);
-  const k = runtime();
-  k.stale();
-  await k.run('view_closed', { view: { ...k.view, private_metadata: id } });
-  assert.deepEqual(k.calls, ['ack', 'resolve', 'cancel', 'info']);
-  const latest = runtime();
-  await latest.run('yeti_scoring_latest');
-  assert.ok(latest.calls.indexOf('open') < latest.calls.indexOf('resolve'));
-  assert.match(JSON.stringify(latest.updates), /PROPOSED ONLY/);
-  const unavailable = runtime();
-  unavailable.stale();
-  await unavailable.run('yeti_scoring_latest');
-  assert.match(JSON.stringify(unavailable.updates), /No current scoring preview/);
+  const stale = runtime();
+  stale.stale();
+  await stale.run('yeti_scoring_review', { view: { ...stale.view, private_metadata: id } });
+  assert.match(JSON.stringify(stale.acknowledgements), /Could not queue/);
+  const cancelled = runtime();
+  await cancelled.run('view_closed', { view: { ...cancelled.view, private_metadata: id } });
+  assert.deepEqual(cancelled.calls, ['ack', 'resolve', 'cancel']);
+  assert.equal(cancelled.calls.includes('queue-activation'), false);
+  const oldClose = runtime();
+  oldClose.stale();
+  await oldClose.run('view_closed', { view: { ...oldClose.view, private_metadata: id } });
+  assert.deepEqual(oldClose.calls, ['ack', 'resolve', 'cancel', 'info']);
 });
 
-test('failed policy validation preserves raw table chunks and explains exact gaps for correction', async () => {
-  const f = runtime();
+test('persisted raw proposal rendering keeps chunks verbatim for decoding and diagnostic recovery', () => {
   const chunks = [' -40, 0, 5 ', ' 2, 120, 0 ', ''];
-  f.failProposal(new RangeError('Scoring bands leave a gap from 1°F to 1°F.'));
-  await f.run('yeti_scoring_propose', {
-    view: {
-      ...f.view,
-      state: {
-        values: Object.fromEntries(chunks.map((value, i) => [`bands${i}`, { value: { value } }])),
-      },
-    },
-  });
-  const update = f.acknowledgements.at(-1) as { view: ReturnType<typeof scoringProposalForm> };
-  assert.equal(update.view.callback_id, 'yeti_scoring_propose');
-  assert.deepEqual(JSON.parse(update.view.private_metadata), { revision: 1 });
-  const inputs = update.view.blocks.filter((b) => b.type === 'input');
+  const form = scoringProposalForm(
+    1,
+    chunks,
+    scoringProposalNotice(new RangeError('Scoring bands leave a gap from 1°F to 1°F.')),
+  );
   assert.deepEqual(
-    inputs.map((b) => b.element.initial_value ?? ''),
+    form.blocks.filter((b) => b.type === 'input').map((b) => b.element.initial_value ?? ''),
     chunks,
   );
-  assert.equal(update.view.submit.text, 'Preview');
-  assert.match(JSON.stringify(update), /Scoring bands leave a gap from 1°F to 1°F/);
-  assert.match(JSON.stringify(update), /"type":"alert"/);
-  assert.deepEqual(f.calls, ['ack']);
+  assert.deepEqual(JSON.parse(form.private_metadata), { revision: 1 });
+  assert.match(JSON.stringify(form), /Scoring bands leave a gap from 1°F to 1°F/);
 });
 
 test('policy errors expose safe validation details and friendly refresh/access guidance without leaking internals', () => {
@@ -491,22 +464,22 @@ test('operation view distinguishes desired and applied policies, pages every sea
   assert.match(complete, /review the current policy/);
 });
 
-test('progress callbacks use fresh triggers, current authorization, protected refreshes and the same resumable operation', async () => {
+test('retry resumes and renders the exact operation even when another season has a newer update', async () => {
   const operation = {
     _id: id,
     version: 3,
     status: 'error',
+    seasonId: id,
+    seasonLabel: 'Winter',
+    seasonStartDate: '2026-12-01',
+    seasonEndDate: '2027-02-28',
     publishedPolicyRevision: 1,
     desiredPolicy: { revision: 2 },
     retryCount: 0,
     seasons: [],
   } as never;
   const f = runtime(false, operation);
-  await f.run('yeti_scoring_status');
-  assert.ok(f.calls.indexOf('open') < f.calls.indexOf('resolve'));
-  assert.ok(f.calls.indexOf('authorize') < f.calls.indexOf('operation'));
-  assert.match(JSON.stringify(f.updates.at(-1)), /Desired policy/);
-  await f.run('yeti_scoring_refresh', {
+  await f.run('yeti_scoring_retry', {
     body: {
       ...f.body,
       actions: [
@@ -517,20 +490,17 @@ test('progress callbacks use fresh triggers, current authorization, protected re
       ],
     },
   });
-  assert.ok(f.calls.includes('queue-resume'));
+  assert.deepEqual(f.operationLookups, [id]);
+  assert.equal(f.calls.includes('latest-operation'), false);
+  assert.deepEqual(f.resumes, [
+    { requestId: `resume:VONE:${id}:3:${id}`, operationId: id, viewId: 'VONE' },
+  ]);
+  assert.match(JSON.stringify(f.updates.at(-1)), /Winter/);
+  assert.doesNotMatch(JSON.stringify(f.updates.at(-1)), /Unrelated newer season/);
   assert.match(JSON.stringify(f.updates.at(-1)), /hash/);
-  await f.run('yeti_scoring_refresh', {
-    body: {
-      ...f.body,
-      actions: [{ action_id: 'yeti_scoring_refresh', value: JSON.stringify({ page: 0 }) }],
-    },
-  });
-  assert.match(JSON.stringify(f.updates.at(-1)), /Scoring update/);
-  await f.run('yeti_scoring_refresh', { body: { ...f.body, actions: [{ value: 'bad' }] } });
-  assert.match(JSON.stringify(f.updates.at(-1)), /committed progress is retained/);
   const denied = runtime(false, operation);
   denied.deny();
-  await denied.run('yeti_scoring_refresh', {
+  await denied.run('yeti_scoring_retry', {
     body: {
       ...denied.body,
       actions: [
@@ -542,11 +512,123 @@ test('progress callbacks use fresh triggers, current authorization, protected re
     },
   });
   assert.equal(denied.calls.includes('queue-resume'), false);
-  assert.equal(denied.calls.includes('operation'), false);
-  const empty = runtime();
-  await empty.run('yeti_scoring_status');
-  assert.match(JSON.stringify(empty.updates.at(-1)), /No scoring update/);
-  empty.deny();
-  await empty.run('yeti_scoring_status');
-  assert.match(JSON.stringify(empty.updates.at(-1)), /Check current admin access/);
+  assert.equal(denied.operationLookups.length, 0);
+});
+
+test('season impact pages identify readable context, before/after ranges, all PAX and named AOs', () => {
+  const p = scopedPreview();
+  const first = seasonScoringPreviewView(p);
+  const metadata = JSON.parse(first.private_metadata);
+  assert.equal(metadata.id, id);
+  assert.ok(metadata.pages > 1);
+  assert.equal(first.submit.text, 'Next impact page');
+  assert.ok(!first.blocks.some((block) => block.type === 'input'));
+  const content = Array.from({ length: metadata.pages }, (_, page) =>
+    JSON.stringify(seasonScoringPreviewView(p, page)),
+  ).join('\n');
+  assert.match(content, /Winter &amp; cold/);
+  assert.match(content, /2026-12-01.*2027-02-28/);
+  assert.match(content, /Before/);
+  assert.match(content, /After/);
+  assert.match(content, /UPAX29/);
+  assert.match(content, /The Forge/);
+  assert.match(content, /Qualifying days/);
+  assert.match(content, /Patch/);
+  assert.doesNotMatch(content, /Keep proposal|Confirm and apply|Open latest/);
+  const last = seasonScoringPreviewView(p, 999, 'Reason kept');
+  assert.equal(last.submit.text, 'Apply changes');
+  const reason = last.blocks.find((block) => block.type === 'input');
+  assert.ok(reason && reason.type === 'input');
+  assert.equal(reason.block_id, 'reason');
+  assert.equal(reason.element.initial_value, 'Reason kept');
+  assert.match(JSON.stringify(last), /Back to edits/);
+  assert.equal(JSON.parse(seasonScoringPreviewView(p, -1).private_metadata).page, 0);
+  const unknownAo = { ...p, aoLabels: {} };
+  assert.match(JSON.stringify(seasonScoringPreviewView(unknownAo, 999)), /Former AO/);
+});
+
+test('scoped impact advances inside the modal and requires a reason before its single Apply action', async () => {
+  const f = runtime(false, undefined, true);
+  const p = scopedPreview();
+  const first = seasonScoringPreviewView(p);
+  await f.run('yeti_scoring_review', {
+    view: { ...f.view, private_metadata: first.private_metadata },
+  });
+  assert.equal(f.activations.length, 0);
+  assert.match(JSON.stringify(f.acknowledgements.at(-1)), /Impact page 2/);
+  assert.equal(
+    (f.acknowledgements.at(-1) as { response_action: string }).response_action,
+    'update',
+  );
+  const last = seasonScoringPreviewView(p, 999);
+  await f.run('yeti_scoring_review', {
+    view: { ...f.view, private_metadata: last.private_metadata },
+  });
+  assert.equal(f.activations.length, 0);
+  assert.match(JSON.stringify(f.acknowledgements.at(-1)), /Enter a reason/);
+  await f.run('yeti_scoring_review', {
+    view: {
+      ...f.view,
+      private_metadata: last.private_metadata,
+      state: { values: { reason: { value: { value: '  New points  ' } } } },
+    },
+  });
+  assert.deepEqual(f.activations, [
+    { requestId: `activate:VONE:${id}`, previewId: id, reason: 'New points', viewId: 'VONE' },
+  ]);
+  const ack = f.acknowledgements.at(-1) as { response_action: string };
+  assert.equal(ack.response_action, 'update');
+  assert.match(JSON.stringify(ack), /Applying changes for Winter/);
+  assert.match(JSON.stringify(ack), /publication is not complete/);
+  assert.equal(f.updates.length, 0, 'submit acknowledgement owns the modal transition');
+  assert.equal(f.calls.includes('queue-review'), false);
+});
+
+test('Back returns to the same private shared editor and Cancel cannot queue activation', async () => {
+  const f = runtime(false, undefined, true);
+  const p = seasonScoringPreviewView(scopedPreview());
+  await f.run('yeti_scoring_back', {
+    body: {
+      ...f.body,
+      view: { ...f.body.view, private_metadata: p.private_metadata },
+      actions: [{ value: id }],
+    },
+  });
+  assert.ok(f.calls.indexOf('cancel') < f.calls.indexOf('return-editor'));
+  assert.match(JSON.stringify(f.updates), /Shared editor/);
+  assert.equal(f.activations.length, 0);
+  const cancelled = runtime(false, undefined, true);
+  await cancelled.run('view_closed', {
+    view: { ...cancelled.view, private_metadata: p.private_metadata },
+  });
+  assert.equal(cancelled.calls.includes('cancel'), true);
+  assert.equal(cancelled.activations.length, 0);
+});
+
+test('season progress shows publication honestly, retains exact context and bounds retries', () => {
+  const operation = {
+    _id: id,
+    version: 3,
+    seasonId: id,
+    seasonLabel: 'Winter',
+    seasonStartDate: '2026-12-01',
+    seasonEndDate: '2027-02-28',
+    status: 'staging',
+    retryCount: 0,
+    seasons: [{ expectedCount: 8, stagedCount: 3 }],
+  };
+  const render = (changes: object = {}) =>
+    JSON.stringify(seasonScoringProgressView({ ...operation, ...changes } as never));
+  assert.match(render(), /3 of 8 entries/);
+  assert.match(render(), /updates automatically/);
+  assert.match(render(), /Publication is not complete/);
+  assert.doesNotMatch(render(), /Success/);
+  assert.match(render({ status: 'publishing' }), /Publishing/);
+  assert.match(render({ status: 'error' }), /Failed/);
+  assert.match(render({ status: 'error' }), /yeti_scoring_retry/);
+  assert.doesNotMatch(render({ status: 'error', retryCount: 5 }), /yeti_scoring_retry/);
+  assert.match(render({ status: 'completed' }), /Success.*Changes published/);
+  assert.match(render({ status: 'completed' }), /yeti_settings_season/);
+  assert.doesNotMatch(render({ status: 'completed' }), /yeti_scoring_retry/);
+  assert.equal(seasonScoringProgressView(operation as never).private_metadata, id);
 });

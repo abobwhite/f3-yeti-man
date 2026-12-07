@@ -6,6 +6,7 @@ import { proposedPolicySchema } from '../workspace-foundation/scoring-policies.t
 import { entrySchema } from './entry-repository.ts';
 import { publishedEntries } from './published-scores.ts';
 import { stagedRevisionSchema, stagedScoreSchema } from './recalculation-batches.ts';
+import { seasonInputSchema } from './season-repository.ts';
 export const seasonProgressSchema = z.object({
   seasonId: z.uuid(),
   generationId: z.uuid(),
@@ -23,6 +24,12 @@ export const recalculationSchema = z
     regionId: z.uuid(),
     operationKey: z.string().min(1).max(200),
     kind: z.enum(['policy', 'unlock-catchup']).optional(),
+    seasonEdit: seasonInputSchema.optional(),
+    catalogCaptured: z.boolean().optional(),
+    seasonId: z.uuid().optional(),
+    seasonLabel: z.string().optional(),
+    seasonStartDate: z.iso.date().optional(),
+    seasonEndDate: z.iso.date().optional(),
     previewId: z.uuid(),
     confirmedBy: z.string(),
     reason: z.string().trim().min(1).max(500),

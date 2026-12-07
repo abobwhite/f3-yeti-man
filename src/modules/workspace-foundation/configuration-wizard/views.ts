@@ -17,6 +17,7 @@ import {
   formText,
   selectMenu,
 } from '../../../shared/slack-form-blocks.ts';
+import { adminEditorBlocks } from '../admin-editor.ts';
 import { days, pageSize, steps, timezones, type Wizard } from './model.ts';
 import type { ConfigurationDraft } from './repository.ts';
 
@@ -53,30 +54,10 @@ function paging(blocks: Block[], count: number, page: number) {
     ),
   );
 }
-export function wizardView(d: ConfigurationDraft): ModalView {
+/** Shared field blocks for first setup, standalone edits and read-only season views. */
+export function settingsEditorBlocks(d: ConfigurationDraft): Block[] {
   const { content: c, route: r } = d;
   const blocks: Block[] = [];
-  const metadata = JSON.stringify({ id: d._id, version: d.version });
-  const headings: Record<Wizard['route']['step'], string> = {
-    region: 'Region',
-    aos: 'AOs',
-    seasons: 'Seasons',
-    scoring: 'Scoring',
-    integrations: 'Integrations',
-    review: 'Review',
-    'ao-editor': 'AO details',
-    'season-editor': 'Season details',
-    'band-editor': 'Scoring band',
-  };
-  blocks.push(headerBlock(headings[r.step]));
-  if (d.error)
-    blocks.push(sectionBlock('*Changes were not saved:*'), ...plainTextSections(d.error));
-  if (steps.includes(r.step as (typeof steps)[number]))
-    blocks.push(
-      sectionBlock(
-        `Step ${steps.indexOf(r.step as (typeof steps)[number]) + 1} of ${steps.length} · Changes remain private until you confirm.`,
-      ),
-    );
   if (r.step === 'region') {
     const choices = [...timezones];
     if (!choices.some((t) => t.value === c.timezone))
@@ -202,6 +183,7 @@ export function wizardView(d: ConfigurationDraft): ModalView {
     paging(blocks, c.seasons.length, page);
     blocks.push(actionBlock(btn('Add season', 'add_season')));
   }
+  if (r.step === 'administrators') blocks.push(...adminEditorBlocks(d.admins?.adminUserIds ?? []));
   if (r.step === 'season-editor') {
     const s = find(c.seasons, r.id);
     if (s.locked)
@@ -216,12 +198,45 @@ export function wizardView(d: ConfigurationDraft): ModalView {
         formDate('season_start', 'Start date', s.startDate),
         formDate('season_end', 'End date', s.endDate),
       );
+    blocks.push(actionBlock(btn('Temperature ranges & points', 'season_scoring')));
+    if (s.version > 0 && !s.locked && d.mode === 'standalone')
+      blocks.push(actionBlock(removeBtn('Remove season', 'remove_current_season', s.id)));
+    if (s.version > 0)
+      blocks.push(
+        actionBlock(
+          button(s.locked ? 'Unlock season' : 'Lock season', 'yeti_season_edit_lock', s.id),
+        ),
+      );
   }
   if (r.step === 'scoring') {
+    const selected = c.seasons.find((s) => s.id === d.selectedSeasonId);
+    if (selected)
+      blocks.push(
+        sectionBlock(
+          `*${text(selected.label)}* · ${selected.startDate} → ${selected.endDate}${selected.locked ? ' · Locked (read-only)' : ''}`,
+        ),
+      );
+    if (c.seasons.length > 1)
+      blocks.push(
+        formActions({
+          type: 'external_select',
+          action_id: 'wizard_select_scoring_season',
+          min_query_length: 0,
+          placeholder: plainText('Choose a season'),
+          ...(selected
+            ? {
+                initial_option: {
+                  text: plainText((selected.label || 'New season').slice(0, 75)),
+                  value: selected.id,
+                },
+              }
+            : {}),
+        }),
+      );
     if (d.scoringReadOnly)
       blocks.push(
         sectionBlock(
-          'Scoring is read-only because entries exist. Reviewed scoring changes and recalculation will be available in a later update.',
+          'Scoring is read-only because entries exist. Unlock this season explicitly before changing its ranges and points.',
         ),
       );
     else
@@ -311,8 +326,14 @@ export function wizardView(d: ConfigurationDraft): ModalView {
             .join('\n')}`,
       ),
       ...c.seasons.map(
-        (s) => `*${text(s.label)}*${s.locked ? ' · Locked' : ''}\n${s.startDate} → ${s.endDate}`,
+        (s) =>
+          `*${text(s.label)}*${s.locked ? ' · Locked' : ''}\n${s.startDate} → ${s.endDate}\n${(s.scoringBands ?? []).map((b) => `${b.minF} to ${b.maxF}°F · ${b.points} points`).join('\n')}`,
       ),
+      ...(d.admins
+        ? [
+            `*Designated administrators*\n${d.admins.adminUserIds.map((id) => `<@${id}>`).join(', ')}`,
+          ]
+        : []),
       ...c.bands.map((b) => `${b.minF}°F to ${b.maxF}°F · ${b.points} points`),
     ].flatMap((detail) =>
       Array.from({ length: Math.ceil(detail.length / 2500) }, (_, i) =>
@@ -328,19 +349,75 @@ export function wizardView(d: ConfigurationDraft): ModalView {
       ),
     );
   }
-  if (r.step !== 'region') blocks.push(actionBlock(btn('Back', 'back')));
+  return blocks;
+}
+export function wizardView(d: ConfigurationDraft): ModalView {
+  const { content: c, route: r } = d;
+  const headings: Record<Wizard['route']['step'], string> = {
+    region: 'Region',
+    aos: 'AOs',
+    seasons: 'Seasons',
+    scoring: 'Temperature ranges & points',
+    administrators: 'Administrators',
+    integrations: 'Integrations',
+    review: 'Review',
+    'ao-editor': 'AO details',
+    'season-editor': 'Season details',
+    'band-editor': 'Scoring band',
+  };
+  const blocks: Block[] = [headerBlock(headings[r.step])];
+  if (d.error) {
+    blocks.push(sectionBlock('*Changes were not saved:*'), ...plainTextSections(d.error));
+    if (d.mode === 'standalone')
+      blocks.push(actionBlock(btn('Review current settings', 'refresh_settings')));
+  }
+  if (d.mode === 'initial-setup' && steps.includes(r.step as (typeof steps)[number]))
+    blocks.push(
+      sectionBlock(
+        `Step ${steps.indexOf(r.step as (typeof steps)[number]) + 1} of ${steps.length} · Changes remain private until you confirm.`,
+      ),
+    );
+  blocks.push(...settingsEditorBlocks(d));
   const nested = ['ao-editor', 'season-editor', 'band-editor'].includes(r.step);
+  if (
+    r.step !== 'region' &&
+    (d.mode === 'initial-setup' ||
+      nested ||
+      r.step === 'review' ||
+      (r.step === 'scoring' && d.group === 'seasons'))
+  )
+    blocks.push(actionBlock(btn('Back', 'back')));
+  const selected = c.seasons.find((s) => s.id === d.selectedSeasonId || s.id === r.id);
+  const readOnly =
+    d.mode === 'view-only' ||
+    (d.scoringReadOnly && r.step === 'scoring') ||
+    (r.step === 'season-editor' && selected?.locked);
   return {
     type: 'modal',
     callback_id: 'yeti_setup_submit',
-    private_metadata: metadata,
+    private_metadata: JSON.stringify({ id: d._id, version: d.version }),
     notify_on_close: true,
-    title: plainText('Yeti configuration'),
-    submit: plainText(r.step === 'review' ? 'Confirm configuration' : nested ? 'Done' : 'Next'),
+    title: plainText(d.mode === 'initial-setup' ? 'Yeti configuration' : 'Yeti settings'),
+    ...(!readOnly
+      ? {
+          submit: plainText(
+            r.step === 'scoring' && d.mode === 'standalone' && selected?.version
+              ? 'Preview changes'
+              : r.step === 'review'
+                ? d.mode === 'standalone'
+                  ? 'Save'
+                  : 'Confirm configuration'
+                : nested || (r.step === 'scoring' && d.group === 'seasons')
+                  ? 'Done'
+                  : 'Next',
+          ),
+        }
+      : {}),
     close: plainText('Cancel'),
     blocks,
   };
 }
+
 export function configurationStatusView(d: ConfigurationDraft): ModalView {
   const saved = d.status === 'saved';
   return {

@@ -115,6 +115,7 @@ export async function manualDatabase(configured = true) {
     fenceActive: contexts.fenceActive,
     assertConfigured: configuration.assertConfigured,
     readConfigured: configuration.readConfigured,
+    readScoringPolicy: configuration.readScoringPolicy,
   };
   const entries = createEntryProvider({ db, client, foundation, slack, now: () => clock });
   const operations = createOperationRepository(db, contexts.assertActive);

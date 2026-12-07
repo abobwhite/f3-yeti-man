@@ -114,7 +114,10 @@ test('local signed HTTP flow confirms setup, private Save/Modify/Cancel and real
     await submitSetup(); // Scoring -> integrations.
     await setupAction('toggle_replies');
     assert.match(JSON.stringify(setup), /Turn On/); // Replies are now Off.
-    await submitSetup(); // Integrations -> Review.
+    await submitSetup(); // Integrations -> Administrators.
+    assert.match(JSON.stringify(setup), /Administrators/);
+    assert.match(JSON.stringify(setup), /Step 6 of 7/);
+    await submitSetup({ admins: { value: { selected_users: ['UADMIN'] } } }); // Administrators -> Review.
     assert.match(JSON.stringify(setup), /Confirm configuration/);
     assert.equal(await db.collection('regionConfigurations').countDocuments({}), 0);
     assert.equal(await db.collection('seasons').countDocuments({}), 0);
@@ -138,7 +141,8 @@ test('local signed HTTP flow confirms setup, private Save/Modify/Cancel and real
     assert.equal(await db.collection('configurationRevisions').countDocuments({}), 1);
     await eventually(() =>
       [...s.views.values()].some(
-        (view) => view.type === 'home' && JSON.stringify(view).includes('Configuration saved.'),
+        (view) =>
+          view.type === 'home' && JSON.stringify(view).includes('Initial configuration saved.'),
       ),
     );
     await s.command('UADMIN', 'CAO');
@@ -510,7 +514,7 @@ test('local signed HTTP flow confirms setup, private Save/Modify/Cancel and real
     });
     assert.deepEqual(await adminSave.json(), { response_action: 'clear' });
     await eventually(
-      async () => (await db.collection('adminSettingsAudit').countDocuments({})) === 1,
+      async () => (await db.collection('adminSettingsAudit').countDocuments({})) === 2,
     );
     assert.deepEqual((await db.collection('regions').findOne({ teamId: 'TLOCAL' }))?.adminUserIds, [
       'UADMIN',
@@ -552,20 +556,63 @@ test('local signed HTTP flow confirms setup, private Save/Modify/Cancel and real
     }
 
     const oldScoringPolicy = configuration.scoringPolicyId;
-    await s.payload('block_actions', 'UADMIN', {
-      actions: [{ type: 'button', action_id: 'yeti_scoring_open' }],
-    });
-    await eventually(() => !!latestView('yeti_scoring_propose'));
-    const scoringForm = latestView('yeti_scoring_propose');
-    assert.ok(scoringForm);
-    const proposed = await s.payload('view_submission', 'UADMIN', {
-      view: { ...scoringForm, state: { values: { bands0: field('-40, 120, 2') } } },
-    });
-    assert.deepEqual(await proposed.json(), { response_action: 'clear' });
-    await eventually(
-      async () =>
-        (await db.collection('scoringPreviews').countDocuments({ teamId: 'TLOCAL' })) === 1,
-    );
+    const oldSeasonPolicy = (
+      await db.collection('seasons').findOne({ seasonId: configuredSeason.seasonId })
+    )?.scoring.applied.scoringPolicyId;
+    async function openScoringPreview(points: number) {
+      const before = latestView('yeti_setup_submit')?.id;
+      await s.payload('block_actions', 'UADMIN', {
+        actions: [
+          { type: 'button', action_id: 'yeti_settings_scoring', value: configuredSeason.seasonId },
+        ],
+      });
+      await eventually(
+        () => !!latestView('yeti_setup_submit') && latestView('yeti_setup_submit')?.id !== before,
+      );
+      const editor = latestView('yeti_setup_submit');
+      assert.ok(editor);
+      const scoringViewId = String(editor.id);
+      const draftId = JSON.parse(String(editor.private_metadata)).id;
+      const privateDraft = await db.collection('configurationDrafts').findOne({ _id: draftId });
+      assert.ok(privateDraft);
+      const keep = privateDraft.content.bands[0].id;
+      for (const band of privateDraft.content.bands.slice(1)) {
+        const current = s.views.get(scoringViewId);
+        assert.ok(current);
+        const version = JSON.parse(String(current.private_metadata)).version;
+        await s.payload('block_actions', 'UADMIN', {
+          view: { ...current, state: { values: {} } },
+          actions: [{ type: 'button', action_id: 'wizard_remove_band', value: band.id }],
+        });
+        await eventually(
+          () => JSON.parse(String(s.views.get(scoringViewId)?.private_metadata)).version > version,
+        );
+      }
+      const current = s.views.get(scoringViewId);
+      assert.ok(current);
+      const response = await s.payload('view_submission', 'UADMIN', {
+        view: {
+          ...current,
+          state: {
+            values: {
+              [`band:${keep}:minF`]: field('-40'),
+              [`band:${keep}:maxF`]: field('120'),
+              [`band:${keep}:points`]: field(String(points)),
+            },
+          },
+        },
+      });
+      const ack = await response.json();
+      assert.equal(ack.response_action, 'update');
+      assert.match(JSON.stringify(ack.view), /Calculating the impact/);
+      s.views.set(scoringViewId, { ...ack.view, id: scoringViewId });
+      await eventually(() => s.views.get(scoringViewId)?.callback_id === 'yeti_scoring_review');
+      const preview = s.views.get(scoringViewId);
+      assert.ok(preview);
+      return preview;
+    }
+    const cancelledPreview = await openScoringPreview(2);
+    const cancelledPreviewId = JSON.parse(String(cancelledPreview.private_metadata)).id;
     assert.equal(
       (await db.collection('regionConfigurations').findOne({ teamId: 'TLOCAL' }))?.scoringPolicyId,
       oldScoringPolicy,
@@ -574,96 +621,59 @@ test('local signed HTTP flow confirms setup, private Save/Modify/Cancel and real
       (await db.collection('entries').findOne({ entryId: saved.entryId }))?.pointsPerPax,
       5,
     );
-    // Preview persistence precedes its Home callback and operational acknowledgement.
-    // Keep the fake Slack server/database alive until that final worker has drained.
-    await eventually(async () => {
-      const completed = await db.collection('operationalJobs').countDocuments({
-        teamId: 'TLOCAL',
-        operationKey: { $regex: '^scoring-preview:' },
-        status: 'succeeded',
-      });
-      return completed === 1;
-    });
+    assert.equal(await db.collection('scoringRecalculations').countDocuments({}), 0);
     assert.equal(s.messages.size, 1);
     assert.ok(s.methods.every((method) => !method.startsWith('f3.')));
-
-    // C2: review is separate from activation; cancelled previews cannot change competition data.
-    const openLatestPreview = async () => {
-      const before = latestView('yeti_scoring_review')?.id;
-      await s.payload('block_actions', 'UADMIN', {
-        actions: [{ type: 'button', action_id: 'yeti_scoring_latest' }],
-      });
-      await eventually(
-        () =>
-          !!latestView('yeti_scoring_review') && latestView('yeti_scoring_review')?.id !== before,
-      );
-      const view = latestView('yeti_scoring_review');
-      assert.ok(view);
-      return view;
-    };
-    const cancelledPreview = await openLatestPreview();
     await s.payload('view_closed', 'UADMIN', { view: cancelledPreview });
     await eventually(
       async () =>
-        (await db.collection('scoringPreviews').findOne({ _id: cancelledPreview.private_metadata }))
-          ?.status === 'cancelled',
+        (await db.collection('scoringPreviews').findOne({ _id: cancelledPreviewId }))?.status ===
+        'cancelled',
     );
-    await eventually(() =>
-      [...s.views.values()].some(
-        (view) => view.type === 'home' && /Scoring preview cancelled/.test(JSON.stringify(view)),
-      ),
-    );
-    const cancelledHome = [...s.views.values()].findLast((view) => view.type === 'home');
-    assert.doesNotMatch(JSON.stringify(cancelledHome), /Scoring preview is ready/);
     assert.equal(await db.collection('scoringRecalculations').countDocuments({}), 0);
     assert.equal(
       (await db.collection('regionConfigurations').findOne({ teamId: 'TLOCAL' }))?.scoringPolicyId,
       oldScoringPolicy,
     );
+    assert.equal(
+      (await db.collection('seasons').findOne({ seasonId: configuredSeason.seasonId }))?.scoring
+        .applied.scoringPolicyId,
+      oldSeasonPolicy,
+    );
 
-    const oldFormId = latestView('yeti_scoring_propose')?.id;
-    await s.payload('block_actions', 'UADMIN', {
-      actions: [{ type: 'button', action_id: 'yeti_scoring_open' }],
-    });
-    await eventually(() => latestView('yeti_scoring_propose')?.id !== oldFormId);
-    const applyForm = latestView('yeti_scoring_propose');
-    assert.ok(applyForm);
-    const proposalAck = await s.payload('view_submission', 'UADMIN', {
-      view: { ...applyForm, state: { values: { bands0: field('-40, 120, 4') } } },
-    });
-    assert.deepEqual(await proposalAck.json(), { response_action: 'clear' });
-    await eventually(
-      async () =>
-        (await db.collection('scoringPreviews').countDocuments({ status: 'proposed' })) === 1,
-    );
-    const review = await openLatestPreview();
-    const reviewAck = await s.payload('view_submission', 'UADMIN', {
-      view: { ...review, state: { values: {} } },
-    });
-    assert.deepEqual(await reviewAck.json(), { response_action: 'clear' });
-    await eventually(
-      async () =>
-        (await db.collection('scoringPreviews').findOne({ _id: review.private_metadata }))
-          ?.status === 'reviewed',
-    );
-    assert.equal(await db.collection('scoringRecalculations').countDocuments({}), 0);
-    const confirmation = await openLatestPreview();
-    assert.match(JSON.stringify(confirmation), /Confirm and apply/);
+    // Shared structured edits lead directly to impact/reason/Apply and result in this same modal.
+    const confirmation = await openScoringPreview(4);
+    assert.match(JSON.stringify(confirmation), /Apply changes/);
+    assert.match(JSON.stringify(confirmation), /Reason \/ comment/);
     const applyAck = await s.payload('view_submission', 'UADMIN', {
       view: {
         ...confirmation,
         state: { values: { reason: field('Isolated scoring lifecycle smoke') } },
       },
     });
-    assert.deepEqual(await applyAck.json(), { response_action: 'clear' });
+    const queued = await applyAck.json();
+    assert.equal(queued.response_action, 'update');
+    assert.match(JSON.stringify(queued.view), /Applying changes/);
+    const scoringViewId = String(confirmation.id);
+    s.views.set(scoringViewId, { ...queued.view, id: scoringViewId });
     await eventually(
-      async () =>
-        (await db.collection('scoringRecalculations').countDocuments({ status: 'completed' })) ===
-        1,
+      () =>
+        s.views.get(scoringViewId)?.callback_id === 'yeti_scoring_progress' &&
+        /Changes published/.test(JSON.stringify(s.views.get(scoringViewId))),
+    );
+    assert.equal(
+      (await db.collection('scoringRecalculations').findOne({ status: 'completed' }))?.seasons
+        .length,
+      1,
     );
     const applied = await db.collection('regionConfigurations').findOne({ teamId: 'TLOCAL' });
-    assert.notEqual(applied?.scoringPolicyId, oldScoringPolicy);
+    assert.equal(applied?.scoringPolicyId, oldScoringPolicy);
     assert.equal(applied?.scoringUpdate, undefined);
+    assert.notEqual(
+      (await db.collection('seasons').findOne({ seasonId: configuredSeason.seasonId }))?.scoring
+        .applied.scoringPolicyId,
+      oldSeasonPolicy,
+    );
     // Publication changes projections, preserving the original fact revision and score provenance.
     assert.equal((await db.collection('entries').findOne({ entryId: saved.entryId }))?.version, 2);
     assert.equal(

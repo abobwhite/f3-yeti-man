@@ -43,6 +43,8 @@ export async function recalculationDatabase(count = 7) {
     await s.db
       .collection('entries')
       .updateOne({ _id: first._id }, { $set: { status: 'archived' } });
+  // This fixture exercises pre-upgrade regional jobs; scoped policies have dedicated fixtures.
+  await s.db.collection('seasons').updateMany({}, { $unset: { scoring: '' } });
   const previews = createScoringPreviewProvider({
     db: s.db,
     contexts: s.contexts,

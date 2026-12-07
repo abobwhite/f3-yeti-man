@@ -183,6 +183,8 @@ export function editorView(draft: EntryDraft, config: ReadyConfiguration) {
   const selected = choices.find((option) => option.value === draft.values.aoId);
   let scoringPreview = 'Enter a whole actual temperature to calculate points.';
   try {
+    if (config.seasonScoringResolved && !config.entryScoring)
+      throw new Error('WORKOUT_OUTSIDE_CONFIGURED_SEASONS');
     scoringPreview = `At this temperature, current settings award ${pointsForTemperature(parseTemperature(draft.values.temperatureF), config.scoringBands)} points per PAX.`;
   } catch {
     /* Incomplete form values are expected. */

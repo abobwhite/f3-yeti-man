@@ -1,14 +1,13 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createAdminConfiguration } from '../../../src/modules/entry-ledger/admin-configuration.ts';
-import { scoringAdminHomeBlocks } from '../../../src/modules/entry-ledger/scoring-home.ts';
 import { seasonAdminHomeBlocks } from '../../../src/modules/entry-ledger/season-home.ts';
-import { adminSettingsHomeBlocks } from '../../../src/modules/workspace-foundation/admin-home.ts';
 import {
   createAdminSettingsProvider,
   provisionAdminSettingsIndexes,
 } from '../../../src/modules/workspace-foundation/admin-settings.ts';
 import type { ChannelClient } from '../../../src/modules/workspace-foundation/channels.ts';
+import { settingsHomeBlocks } from '../../../src/modules/workspace-foundation/settings-home.ts';
 import { setupHome } from '../../../src/modules/workspace-foundation/setup-home.ts';
 import { manualDatabase } from '../../fixtures/manual-database.ts';
 
@@ -122,17 +121,22 @@ test('C2: independently configured regions retain private admin controls, setup 
 
     for (const c of [s.context, two]) {
       const status = await s.configuration.getSetupStatus(c);
+      const configuration = await s.configuration.rawConfiguration(c);
+      assert.ok(configuration);
       const panels = [
-        ...adminSettingsHomeBlocks(),
+        ...settingsHomeBlocks(configuration, (await settings.load(c)).adminUserIds),
         ...seasonAdminHomeBlocks(await s.seasons.listSeasons(c)),
-        ...scoringAdminHomeBlocks(),
       ];
       const admin = JSON.stringify(setupHome(status, true, undefined, undefined, panels));
       assert.match(admin, /yeti_admins_open/);
-      assert.match(admin, /yeti_season_preview/);
-      assert.match(admin, /yeti_scoring_open/);
+      assert.match(admin, /yeti_settings_season/);
+      assert.match(admin, /yeti_settings_scoring/);
+      assert.doesNotMatch(
+        admin,
+        /yeti_setup_open|yeti_setup_resume|yeti_scoring_open|yeti_scoring_latest|yeti_scoring_status/,
+      );
       const member = JSON.stringify(setupHome(status, false));
-      assert.doesNotMatch(member, /yeti_admins_open|yeti_season_preview|yeti_scoring_open/);
+      assert.doesNotMatch(member, /yeti_admins_open|yeti_settings_season|yeti_settings_scoring/);
     }
     const backend = createAdminConfiguration(s.db, s.contexts, s.configuration, s.seasons);
     await assert.rejects(backend.load(s.other), /NOT_FOUND_OR_FORBIDDEN/);

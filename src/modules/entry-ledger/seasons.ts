@@ -82,6 +82,9 @@ export function createSeasonProvider(db: Db, admin: AdminBoundary, now = () => n
   });
   const requests = db.collection<z.infer<typeof requestSchema>>('seasonLockRequests');
 
+  let ensurePolicy:
+    | ((context: WorkspaceContext, season: Season, session: ClientSession) => Promise<Season>)
+    | undefined;
   let readConfiguration:
     | ((
         context: WorkspaceContext,
@@ -108,6 +111,11 @@ export function createSeasonProvider(db: Db, admin: AdminBoundary, now = () => n
     | undefined;
 
   async function catchupPreview(context: WorkspaceContext, season: Season, session: ClientSession) {
+    if (season.scoring) {
+      if (season.scoring.applied.scoringPolicyId !== season.scoring.desired.scoringPolicyId)
+        throw new Error('SEASON_POLICY_CATCHUP_REQUIRED');
+      return { catchupRequired: false };
+    }
     const config = await readConfiguration?.(context, session);
     if (!config || !season.locked) return { catchupRequired: false };
     const raw = await db
@@ -204,9 +212,12 @@ export function createSeasonProvider(db: Db, admin: AdminBoundary, now = () => n
           return saved;
         }
         await repository.fenceCatalog(context.teamId, context.regionId, session);
-        const before = seasonId
+        let before = seasonId
           ? await repository.get(context.teamId, context.regionId, seasonId, session)
           : null;
+        if (before && ensurePolicy && !before.scoring)
+          before = await ensurePolicy(context, before, session);
+        if (before?.pendingScoringOperationId) throw new Error('SCORING_UPDATE_IN_PROGRESS');
         if (seasonId && !before) throw new Error('SEASON_NOT_FOUND');
         if (before && before.version !== expectedVersion) throw new Error('VERSION_CONFLICT');
         if (!before && expectedVersion !== undefined) throw new Error('VERSION_CONFLICT');
@@ -236,7 +247,7 @@ export function createSeasonProvider(db: Db, admin: AdminBoundary, now = () => n
             throw new Error('SEASON_PREVIEW_STALE');
         }
         let needsCatchup = false;
-        if (action === 'unlock' && before) {
+        if (action === 'unlock' && before && !before.scoring) {
           const configuration = await readConfiguration?.(context, session);
           const outdated =
             configuration &&
@@ -411,10 +422,14 @@ export function createSeasonProvider(db: Db, admin: AdminBoundary, now = () => n
       await admin.requireAdmin(context);
       const season = await repository.get(context.teamId, context.regionId, seasonId);
       if (!season) throw new Error('SEASON_NOT_FOUND');
+      if (season.pendingScoringOperationId) throw new Error('SCORING_UPDATE_IN_PROGRESS');
       return {
         season,
         ...(await repository.lockCounts(context.teamId, context.regionId, season, now())),
       };
+    },
+    registerSeasonPolicyMigration(migrate: NonNullable<typeof ensurePolicy>) {
+      ensurePolicy = migrate;
     },
     registerConfigurationReader(reader: NonNullable<typeof readConfiguration>) {
       if (readConfiguration) throw new Error('Configuration reader already registered.');
@@ -442,8 +457,10 @@ export function createSeasonProvider(db: Db, admin: AdminBoundary, now = () => n
     async previewSeasonLock(context: WorkspaceContext, seasonId: string, locked: boolean) {
       z.uuid().parse(seasonId);
       return admin.withAdminCommit(context, async (session) => {
-        const season = await repository.get(context.teamId, context.regionId, seasonId, session);
+        let season = await repository.get(context.teamId, context.regionId, seasonId, session);
         if (!season) throw new Error('SEASON_NOT_FOUND');
+        if (ensurePolicy && !season.scoring) season = await ensurePolicy(context, season, session);
+        if (season.pendingScoringOperationId) throw new Error('SCORING_UPDATE_IN_PROGRESS');
         if (season.locked === locked)
           throw new Error(locked ? 'SEASON_ALREADY_LOCKED' : 'SEASON_ALREADY_OPEN');
         const configuration = await readConfiguration?.(context, session);

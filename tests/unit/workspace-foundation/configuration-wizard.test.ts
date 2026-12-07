@@ -364,7 +364,7 @@ test('region, integrations and navigation reject forged control values and prese
   assert.throws(() => applyWizardAction(s, 'next'), /F3 Nation/);
   s = mergeWizardValues(s, { source_user: { value: { selected_user: 'UF3' } } });
   s = applyWizardAction(s, 'next');
-  assert.equal(s.route.step, 'review');
+  assert.equal(s.route.step, 'administrators');
   s = applyWizardAction(s, 'back');
   s = mergeWizardValues(s, { source_user: { value: { selected_user: null } } });
   assert.equal(s.content.sourceUserId, '');

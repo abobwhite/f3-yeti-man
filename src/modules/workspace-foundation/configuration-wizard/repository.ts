@@ -11,6 +11,7 @@ export const configurationDraftSchema = wizardSchema.extend({
   version: z.number().int().positive(),
   status: z.enum(['editing', 'queued', 'saved', 'cancelled']),
   expiresAt: z.date(),
+  actionStartedAt: z.date().optional(),
   viewId: z.string().optional(),
   operationKey: z.string().optional(),
   error: z.string().optional(),
@@ -55,6 +56,47 @@ export function createWizardRepository(db: Db) {
       });
       if (!raw) throw new Error('DRAFT_NOT_FOUND_OR_FORBIDDEN');
       return configurationDraftSchema.parse(raw);
+    },
+    async editingDraft(
+      c: WorkspaceContext,
+      group: NonNullable<Wizard['group']>,
+      seasonId: string | undefined,
+      now: Date,
+    ) {
+      assertWorkspaceContext(c);
+      const raw = await drafts.findOne(
+        {
+          teamId: c.teamId,
+          regionId: c.regionId,
+          actorUserId: c.actorUserId,
+          mode: 'standalone',
+          status: 'editing',
+          group,
+          ...(seasonId
+            ? { selectedSeasonId: z.uuid().parse(seasonId) }
+            : { selectedSeasonId: { $exists: false } }),
+          expiresAt: { $gt: now },
+        },
+        { sort: { expiresAt: -1, _id: -1 } },
+      );
+      return raw ? configurationDraftSchema.parse(raw) : undefined;
+    },
+    async scoringDraft(c: WorkspaceContext, seasonId: string, now: Date) {
+      assertWorkspaceContext(c);
+      const raw = await drafts.findOne(
+        {
+          teamId: c.teamId,
+          regionId: c.regionId,
+          actorUserId: c.actorUserId,
+          selectedSeasonId: z.uuid().parse(seasonId),
+          mode: 'standalone',
+          status: 'editing',
+          'route.step': { $in: ['scoring', 'band-editor'] },
+          expiresAt: { $gt: now },
+        },
+        { sort: { expiresAt: -1, _id: -1 } },
+      );
+      return raw ? configurationDraftSchema.parse(raw) : undefined;
     },
     async latest(c: WorkspaceContext) {
       assertWorkspaceContext(c);

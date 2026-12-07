@@ -114,7 +114,7 @@ Source/test structure and code style inherit SPEC-common.md.
 - CAPTURE-A8: Admin archive discovery, reason/confirmation/Cancel, archived-summary replacement and archive-list inspection work without deleting data/messages. Non-admin and locked-season actions fail server-side; stale editors cannot undo archive. Restore is confirmed and uses the same authorization, season-lock and audit protections.
 - CAPTURE-A9: Forms and summaries identify the saved object as a Yeti Man entry; reference-field corrections and archive do not modify source Slack posts or issue calls to the F3 Nation app.
 
-- CAPTURE-A10: Required setup gates manual/automated capture and stale Save alike; errors identify the missing admin settings. Dates/scoring use the reviewed region configuration. Manual entry and explicit existing-message actions remain available when automatic replies are OFF.
+- CAPTURE-A10: Required setup gates manual/automated capture and stale Save alike; errors identify the missing admin settings. Dates use the reviewed configuration; scoring uses the referenced season’s applied policy. Private forms retain the reviewed season/policy reference and require explicit renewed review after publication. Manual entry and explicit existing-message actions remain available when automatic replies are OFF.
 
 - CAPTURE-A11: Modify for both manual and Backblast-linked entries opens an actor-private editor while the public summary stays visible; stale Save/Cancel cannot replace a newer version or expose drafts.
 - CAPTURE-A12: A known-PAX roster can save with an explicit unresolved-attendee warning and no provisional credit; adding a newly identified local user later updates the same unlocked entry once.

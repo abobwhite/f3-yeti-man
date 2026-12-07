@@ -136,6 +136,48 @@ export function createAdminSettingsProvider(
     if (draft.status !== 'queued' || draft.operationKey !== operationKey)
       throw new Error('ADMIN_DRAFT_CLOSED');
   }
+  async function prepareSelection(c: WorkspaceContext, input: unknown, members: MemberClient) {
+    const proposed = validateAdminUserIds(input);
+    await requireMember(c, c.actorUserId, members, contexts.assertActive);
+    for (const userId of proposed) await requireMember(c, userId, members, contexts.assertActive);
+    return proposed;
+  }
+  async function persistSelection(
+    c: WorkspaceContext,
+    id: string,
+    input: unknown,
+    expectedRevision: number,
+    session: ClientSession,
+  ) {
+    const proposed = validateAdminUserIds(input);
+    const current = await load(c, session);
+    if (current.adminRevision !== expectedRevision) throw new Error('ADMIN_REVISION_CONFLICT');
+    const result = await regions.updateOne(
+      {
+        _id: c.teamId,
+        ...scope(c),
+        ...(expectedRevision === 0
+          ? { $or: [{ adminRevision: 0 }, { adminRevision: { $exists: false } }] }
+          : { adminRevision: expectedRevision }),
+      },
+      { $set: { adminUserIds: proposed, adminRevision: current.adminRevision + 1 } },
+      { session },
+    );
+    if (result.matchedCount !== 1) throw new Error('ADMIN_REVISION_CONFLICT');
+    await db.collection('adminSettingsAudit').insertOne(
+      auditSchema.parse({
+        ...scope(c),
+        draftId: id,
+        revision: current.adminRevision + 1,
+        actorUserId: c.actorUserId,
+        committedAt: now(),
+        before: current.adminUserIds,
+        after: proposed,
+      }),
+      { session },
+    );
+    return { adminUserIds: proposed, adminRevision: current.adminRevision + 1 };
+  }
   async function save(
     c: WorkspaceContext,
     id: string,
@@ -151,33 +193,7 @@ export function createAdminSettingsProvider(
     return contexts.withAdminCommit(c, async (session) => {
       const draft = await get(c, id, session);
       saving(draft, operationKey);
-      const current = await load(c, session);
-      if (current.adminRevision !== draft.expectedRevision)
-        throw new Error('ADMIN_REVISION_CONFLICT');
-      const result = await regions.updateOne(
-        {
-          _id: c.teamId,
-          ...scope(c),
-          ...(draft.expectedRevision === 0
-            ? { $or: [{ adminRevision: 0 }, { adminRevision: { $exists: false } }] }
-            : { adminRevision: draft.expectedRevision }),
-        },
-        { $set: { adminUserIds: proposed, adminRevision: current.adminRevision + 1 } },
-        { session },
-      );
-      if (result.matchedCount !== 1) throw new Error('ADMIN_REVISION_CONFLICT');
-      await db.collection('adminSettingsAudit').insertOne(
-        auditSchema.parse({
-          ...scope(c),
-          draftId: id,
-          revision: current.adminRevision + 1,
-          actorUserId: c.actorUserId,
-          committedAt: now(),
-          before: current.adminUserIds,
-          after: proposed,
-        }),
-        { session },
-      );
+      const saved = await persistSelection(c, id, proposed, draft.expectedRevision, session);
       await drafts.updateOne(
         {
           _id: id,
@@ -191,10 +207,12 @@ export function createAdminSettingsProvider(
         },
         { session },
       );
-      return { adminUserIds: proposed, adminRevision: current.adminRevision + 1 };
+      return saved;
     });
   }
   return {
+    prepareSelection,
+    persistSelection,
     load,
     get,
     save,

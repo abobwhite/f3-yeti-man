@@ -29,22 +29,39 @@ type LockPreview = {
   catchupRequired?: boolean;
   catchupImpact?: ScoringPreview['seasons'][number]['impact'];
 };
-export function seasonAdminHomeBlocks(seasons: Season[]) {
+export function seasonAdminHomeBlocks(seasons: Season[], requestedPage = 0) {
+  const size = 50;
+  const page = Math.min(
+    Math.max(0, requestedPage),
+    Math.max(0, Math.ceil(seasons.length / size) - 1),
+  );
+  const ordered = [...seasons].sort(
+    (a, b) => a.startDate.localeCompare(b.startDate) || a.seasonId.localeCompare(b.seasonId),
+  );
   return [
-    sectionBlock(
-      `*Season controls*\n${seasons.length} configured seasons. Edit labels and inclusive dates through Edit configuration. Seasons remain open until explicitly locked. Search by selector or label to preview a lock/unlock, including historical seasons.`,
-    ),
-    {
-      type: 'actions' as const,
-      elements: [
-        {
-          type: 'external_select' as const,
-          action_id: 'yeti_season_preview',
-          placeholder: plainText('Find a season to lock/unlock'),
-          min_query_length: 0,
-        },
-      ],
-    },
+    sectionBlock('*Seasons*'),
+    ...(seasons.length
+      ? ordered.slice(page * size, (page + 1) * size).map((s) => ({
+          ...sectionBlock(
+            `*${escapeSlackText(s.label)}* | ${s.startDate} | ${s.endDate} | ${s.locked ? '🔒 Locked' : ''}`,
+          ),
+          accessory: button('Modify', 'yeti_settings_season', s.seasonId),
+        }))
+      : [sectionBlock('No seasons configured.')]),
+    ...(seasons.length > size
+      ? [
+          sectionBlock(`Seasons page ${page + 1} of ${Math.ceil(seasons.length / size)}`),
+          actionBlock(
+            ...(page > 0
+              ? [button('Previous seasons', 'yeti_seasons_page_previous', String(page - 1))]
+              : []),
+            ...(page + 1 < Math.ceil(seasons.length / size)
+              ? [button('Next seasons', 'yeti_seasons_page_next', String(page + 1))]
+              : []),
+          ),
+        ]
+      : []),
+    actionBlock(button('Add season', 'yeti_settings_seasons')),
   ];
 }
 
@@ -94,7 +111,7 @@ export function seasonLockView(preview: LockPreview, page = 0) {
       ...(preview.catchupRequired
         ? [
             sectionBlock(
-              'This locked season uses an older scoring policy. Confirming explicitly unlocks it and starts catch-up to the current regional policy. Entry mutations and relocking stay fenced until publication completes. Review every impact page before confirming.',
+              'This locked season uses an older scoring policy. Confirming explicitly unlocks it and starts catch-up to the this season’s desired policy. Entry mutations and relocking stay fenced until publication completes. Review every impact page before confirming.',
             ),
             ...plainTextSections(
               [
@@ -163,7 +180,11 @@ export function registerSeasonHomeRuntime(options: {
   contexts: ReturnType<typeof createWorkspaceContextProvider>;
   seasons: ReturnType<typeof createSeasonProvider>;
   operations: Pick<ReturnType<typeof createOperationRepository>, 'enqueue'>;
-  publishOutcome: (context: WorkspaceContext, notice: string) => Promise<void>;
+  publishOutcome: (
+    context: WorkspaceContext,
+    notice: string,
+    action?: { id: string; startedAt: Date },
+  ) => Promise<void>;
 }) {
   const { app, contexts, seasons } = options;
   const resolve = (teamId: string, actorUserId: string) =>
@@ -191,7 +212,7 @@ export function registerSeasonHomeRuntime(options: {
       await ack({ options: [] });
     }
   });
-  app.action<BlockAction>('yeti_season_preview', async ({ ack, body, client }) => {
+  app.action<BlockAction>(/^yeti_season_(?:preview|edit_lock)$/, async ({ ack, body, client }) => {
     await ack();
     if (!body.team?.id || !('trigger_id' in body)) return;
     const opened = await client.views.open({
@@ -293,6 +314,7 @@ export function registerSeasonHomeRuntime(options: {
           outcome.status === 'saved'
             ? outcome.outcome
             : seasonTransitionNotice(new Error(outcome.outcome)),
+          { id: request._id, startedAt: request.createdAt },
         );
       } catch {
         app.logger.info('Season status outcome is available on the app Home tab.');

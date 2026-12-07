@@ -3,11 +3,11 @@ import { z } from 'zod';
 import {
   actionBlock,
   button,
-  inputBlock,
   modalErrorBlock,
   plainText,
   sectionBlock,
 } from '../../shared/slack-blocks.ts';
+import { adminEditorBlocks } from './admin-editor.ts';
 import type { AdminSettingsDraft, AdminSettingsProvider } from './admin-settings.ts';
 import type { createWorkspaceContextProvider, WorkspaceContext } from './context.ts';
 import type { HandlerResult } from './dispatcher.ts';
@@ -27,18 +27,7 @@ export function adminSettingsView(draft: AdminSettingsDraft, error?: string) {
     title: plainText('Yeti Man admins'),
     submit: plainText('Save'),
     close: plainText('Cancel'),
-    blocks: [
-      ...(error ? [modalErrorBlock(error)] : []),
-      sectionBlock(
-        'Slack workspace owners and admins already have Yeti Man admin access. Designate other local members here, regardless of their Slack role. Keep at least one designated admin.',
-      ),
-      inputBlock('admins', 'Designated admins', {
-        type: 'multi_users_select' as const,
-        action_id: 'value',
-        initial_users: draft.adminUserIds,
-        max_selected_items: 100,
-      }),
-    ],
+    blocks: [...(error ? [modalErrorBlock(error)] : []), ...adminEditorBlocks(draft.adminUserIds)],
   };
 }
 export function readAdminSelection(values: unknown): string[] {
@@ -68,7 +57,11 @@ export function registerAdminSettingsRuntime(options: {
   settings: AdminSettingsProvider;
   operations: Pick<ReturnType<typeof createOperationRepository>, 'enqueue'>;
   tenantSlack: Pick<ReturnType<typeof createTenantSlackClients>, 'channels'>;
-  publishOutcome(context: WorkspaceContext, notice: string): Promise<void>;
+  publishOutcome(
+    context: WorkspaceContext,
+    notice: string,
+    action?: { id: string; startedAt: Date },
+  ): Promise<void>;
 }) {
   const { app, contexts, settings } = options;
   const resolve = (teamId: string, actorUserId: string) =>
@@ -157,7 +150,10 @@ export function registerAdminSettingsRuntime(options: {
         draft.status === 'saved'
           ? 'Designated admins saved.'
           : `Admin settings were not saved. ${draft.error ?? 'Reopen Manage admins and review the proposal.'}`;
-      await options.publishOutcome(c, notice);
+      await options.publishOutcome(c, notice, {
+        id: draft.operationKey ?? draft._id,
+        startedAt: draft.createdAt ?? new Date(0),
+      });
       return {
         status: draft.status === 'saved' ? 'succeeded' : 'failed',
         resultCode:

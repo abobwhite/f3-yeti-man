@@ -421,6 +421,7 @@ test('two configured tenants advance independently and foreign operation/season 
       'other-season',
       'Independent season',
     );
+    const lockPreview = await s.seasons.previewSeasonLock(s.context, s.seasonId, true);
     const first = await s.recalculations.start(
       s.context,
       s.proposal._id,
@@ -429,7 +430,6 @@ test('two configured tenants advance independently and foreign operation/season 
     );
     const seal = await s.configuration.rawConfiguration(s.context);
     await assert.rejects(s.recalculations.get(otherTenant, first._id), /RECALCULATION_NOT_FOUND/);
-    const lockPreview = await s.seasons.previewSeasonLock(s.context, s.seasonId, true);
     await assert.rejects(s.seasons.inspectSeasonLockPreview(otherTenant, lockPreview.previewId));
     await s.jobs.queueResume(otherTenant, { requestId: 'foreign-resume', operationId: first._id });
     const foreignJob = await s.operations.claim();
