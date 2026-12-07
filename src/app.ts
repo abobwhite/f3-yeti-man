@@ -425,11 +425,12 @@ export const privateReceipts = createPrivateReceiptDelivery({
     ),
   confirmation: summaries.delivery.confirmation,
   reserve: (context) => operations.reserveDeliverySlot(context, new Date(), 1100),
-  post: async (context, actorUserId, text) => {
+  post: async (context, actorUserId, text, blocks) => {
     const response = await privateReceiptSlack.chat.postMessage({
       token: await tenantSlack.token(context.teamId),
       channel: actorUserId,
       text,
+      blocks,
       unfurl_links: false,
       unfurl_media: false,
     });
@@ -437,13 +438,14 @@ export const privateReceipts = createPrivateReceiptDelivery({
       throw new Error('PRIVATE_RECEIPT_OUTCOME_UNKNOWN');
     return { channel: response.channel, ts: response.ts };
   },
-  update: async (context, reference, text) => {
+  update: async (context, reference, text, blocks) => {
     if (!reference.channel.startsWith('D')) throw new Error('PRIVATE_RECEIPT_DESTINATION_INVALID');
     const response = await privateReceiptSlack.chat.update({
       token: await tenantSlack.token(context.teamId),
       channel: reference.channel,
       ts: reference.ts,
       text,
+      blocks,
     });
     if (!response.ok) throw new Error('PRIVATE_RECEIPT_OUTCOME_UNKNOWN');
   },

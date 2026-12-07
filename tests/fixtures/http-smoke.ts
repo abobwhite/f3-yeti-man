@@ -27,7 +27,10 @@ export async function httpSmoke(options: { seedProfile?: unknown } = {}) {
     string,
     { channel: string; ts: string; text: string; blocks: unknown[] }
   >();
-  const privateMessages = new Map<string, { channel: string; ts: string; text: string }>();
+  const privateMessages = new Map<
+    string,
+    { channel: string; ts: string; text: string; blocks: unknown[] }
+  >();
   const methods: string[] = [];
   const responses: Record<string, unknown>[] = [];
   let sequence = 0;

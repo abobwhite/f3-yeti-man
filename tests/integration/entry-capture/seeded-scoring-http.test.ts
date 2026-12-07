@@ -77,7 +77,7 @@ test('seeded two-AO HTTP capture retains a fenced Modify, resumes scoring throug
     async function recoverFromReceipt() {
       await eventually(() =>
         [...s.privateMessages.values()].some((message) =>
-          message.text.includes(`/yeti resume ${draftId}`),
+          JSON.stringify(message.blocks).includes(draftId),
         ),
       );
       const previousViewId = activeViewId;

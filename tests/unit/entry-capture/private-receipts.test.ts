@@ -9,7 +9,7 @@ test('private receipts distinguish queued, committed publication pending, succes
   const failed = privateReceiptContent({ ...f.draft, errorCode: 'SEASON_LOCKED' });
   assert.ok(failed?.complete);
   assert.match(failed.text, /not saved|not committed/i);
-  assert.match(failed.text, new RegExp(`/yeti resume ${f.draft._id}`));
+  assert.match(JSON.stringify(failed.blocks), new RegExp(f.draft._id));
   const saved = { ...f.draft, status: 'saved' as const, receiptEntryId: f.draft._id };
   const pending = privateReceiptContent(saved, { text: 'Saved; message update pending.' });
   assert.equal(pending?.complete, false);
@@ -210,4 +210,21 @@ test('receipt retries preserve slow saves, authorization, rate limits, and super
   candidate = false;
   await worker.runOnce();
   assert.equal(posts, before);
+});
+
+test('rejection receipts offer a concise direct Resume draft action without command copying', () => {
+  const f = manualFixture();
+  const message = privateReceiptContent({
+    ...f.draft,
+    errorCode: `ENTRY_ALREADY_EXISTS:${f.draft._id}`,
+  });
+  assert.ok(message);
+  assert.ok(message.text.length < 200);
+  assert.doesNotMatch(message.text, /\/yeti|[0-9a-f]{8}-[0-9a-f-]{27}/);
+  const action = message.blocks
+    .flatMap((block) => ('elements' in block ? block.elements : []))
+    .find((element) => element.action_id === 'yeti_entry_resume');
+  assert.ok(action);
+  assert.equal(action.text.text, 'Resume draft');
+  assert.equal(action.value, f.draft._id);
 });

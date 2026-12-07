@@ -57,7 +57,10 @@ export type EntryDraft = z.infer<typeof draftSchema>;
 export async function provisionDraftIndexes(db: Db) {
   await db
     .collection('entryPrivateReceipts')
-    .createIndexes([{ key: { status: 1, availableAt: 1, leaseUntil: 1 } }]);
+    .createIndexes([
+      { key: { status: 1, availableAt: 1, leaseUntil: 1 } },
+      { key: { status: 1, layoutVersion: 1, availableAt: 1 } },
+    ]);
   await db
     .collection('entryDrafts')
     .createIndexes([

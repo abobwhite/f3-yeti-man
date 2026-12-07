@@ -308,12 +308,44 @@ test('local signed HTTP flow confirms setup, private Save/Modify/Cancel and real
     );
     await eventually(() =>
       [...s.privateMessages.values()].some((message) =>
-        message.text.includes(`/yeti resume ${duplicateId}`),
+        JSON.stringify(message.blocks).includes(duplicateId),
       ),
     );
     assert.ok([...s.privateMessages.values()].every((message) => message.channel === 'DUADMIN'));
-    // Closure cannot reopen a rejected editor; a fresh user interaction recovers all inputs.
-    await s.command('UADMIN', 'CAO', 'resume');
+    const receipt = [...s.privateMessages.values()].find((message) =>
+      JSON.stringify(message.blocks).includes(duplicateId),
+    );
+    assert.ok(receipt);
+    assert.doesNotMatch(receipt.text, /\/yeti resume/);
+    const resumeAction = (
+      receipt.blocks as { elements?: { type: string; action_id: string; value: string }[] }[]
+    )
+      .flatMap((block) => block.elements ?? [])
+      .find((action) => action.action_id === 'yeti_entry_resume');
+    assert.ok(resumeAction);
+    const recoveryClick = {
+      container: { type: 'message', channel_id: receipt.channel, message_ts: receipt.ts },
+      channel: { id: receipt.channel },
+      actions: [resumeAction],
+    };
+    const retainedBeforeForeignClick = await db
+      .collection('entryDrafts')
+      .findOne({ _id: duplicateId });
+    await s.payload('block_actions', 'UOTHER', recoveryClick);
+    await eventually(() =>
+      [...s.views.values()].some(
+        (view) =>
+          view.callback_id === 'yeti_manual_status' &&
+          JSON.stringify(view).includes('Verify the AO'),
+      ),
+    );
+    assert.deepEqual(
+      await db.collection('entryDrafts').findOne({ _id: duplicateId }),
+      retainedBeforeForeignClick,
+    );
+    assert.equal(await db.collection('entries').countDocuments({}), 1);
+    // The receipt button supplies a fresh trigger and opens only its actor's retained inputs.
+    await s.payload('block_actions', 'UADMIN', recoveryClick);
     await eventually(() => !!modal() && modal()?.id !== duplicateView.id);
     const recovered = modal();
     assert.ok(recovered);

@@ -536,3 +536,50 @@ test('primary Review access failure preserves the review action and current priv
   assert.match(JSON.stringify(response.view.blocks), /Current workspace access/);
   assert.ok(response.view.blocks.length >= view.blocks.length);
 });
+
+test('receipt recovery opens a fresh private view and scopes the draft to the clicking actor', async () => {
+  const h = setup();
+  await h.invoke('yeti_entry_resume', {
+    body: {
+      type: 'block_actions',
+      team: { id: 'TONE' },
+      user: { id: 'UADMIN' },
+      trigger_id: 'FRESH',
+      container: { type: 'message', channel_id: 'DPRIVATE', message_ts: '1.2' },
+      channel: { id: 'DPRIVATE' },
+      actions: [{ type: 'button', action_id: 'yeti_entry_resume', value: h.draft._id }],
+    },
+  });
+  assert.deepEqual(h.calls, ['ack', 'modal-open']);
+  assert.match(JSON.stringify(h.updated.at(-1)), /"level":"error"/);
+  assert.doesNotMatch(JSON.stringify(h.updated.at(-1)), /submit.*Save/);
+});
+
+test('receipt recovery rejects invalid IDs and forwarded public or mismatched origins before opening a modal', async () => {
+  for (const [channel, origin, value] of [
+    ['COTHER', 'COTHER', 'valid'],
+    ['DPRIVATE', 'DOTHER', 'valid'],
+    ['DPRIVATE', 'DPRIVATE', 'invalid'],
+  ]) {
+    const h = setup();
+    await h.invoke('yeti_entry_resume', {
+      body: {
+        type: 'block_actions',
+        team: { id: 'TONE' },
+        user: { id: 'UADMIN' },
+        trigger_id: 'FRESH',
+        container: { type: 'message', channel_id: origin, message_ts: '1.2' },
+        channel: { id: channel },
+        actions: [
+          {
+            type: 'button',
+            action_id: 'yeti_entry_resume',
+            value: value === 'valid' ? h.draft._id : value,
+          },
+        ],
+      },
+    });
+    assert.deepEqual(h.calls, ['ack']);
+    assert.equal(h.updated.length, 0);
+  }
+});

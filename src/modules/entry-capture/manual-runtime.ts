@@ -1,4 +1,5 @@
 import type { App, SlackViewMiddlewareArgs, ViewSubmitAction } from '@slack/bolt';
+import { z } from 'zod';
 import { timeSuggestions } from '../../shared/clock-times.ts';
 import type { createConfigurationProvider } from '../workspace-foundation/configuration.ts';
 import type {
@@ -35,6 +36,52 @@ export function registerManualCapture(options: {
   const resolve = (teamId: string, actorUserId: string) =>
     options.contexts.resolveWorkspaceContext({ teamId, actorUserId, appId: options.appId });
   const openModification = registerModifyHandlers({ app, capture, resolve });
+  async function openRecovery(
+    context: WorkspaceContext,
+    draftId: string,
+    triggerId: string,
+    client: App['client'],
+  ) {
+    const opened = await client.views.open({
+      trigger_id: triggerId,
+      view: privateStatusView('Opening your private draft…'),
+    });
+    if (!opened.view?.id) return;
+    try {
+      const view = await capture.resume(context, draftId, client);
+      await client.views.update({ view_id: opened.view.id, view });
+    } catch (error) {
+      await client.views.update({
+        view_id: opened.view.id,
+        view: privateStatusView(
+          editorErrorMessage(error instanceof Error ? error.message : 'SAVE_FAILED'),
+          'error',
+        ),
+      });
+    }
+  }
+  app.action('yeti_entry_resume', async ({ ack, body, client }) => {
+    await ack();
+    try {
+      if (body.type !== 'block_actions' || !body.team?.id || !('trigger_id' in body)) return;
+      const source = z
+        .object({
+          container: z.object({
+            type: z.literal('message'),
+            channel_id: z.string().regex(/^D[A-Z0-9]+$/),
+          }),
+          channel: z.object({ id: z.string() }),
+          actions: z.array(z.object({ value: z.uuid() })).length(1),
+        })
+        .parse(body);
+      if (source.channel.id !== source.container.channel_id) return;
+      const context = await resolve(body.team.id, body.user.id);
+      await openRecovery(context, source.actions[0].value, body.trigger_id, client);
+    } catch {
+      app.logger.info('Private draft recovery requires a valid receipt and current actor access.');
+    }
+  });
+
   app.command('/yeti', async ({ ack, command, client, respond }) => {
     await ack();
     const context = await resolve(command.team_id, command.user_id);
@@ -65,24 +112,7 @@ export function registerManualCapture(options: {
         if (parts.length > 2) throw new Error('DRAFT_ID_REQUIRED');
         const draftId = parts[1] ?? (await options.drafts.latestSubmitted(context))?._id;
         if (!draftId) throw new Error('DRAFT_NOT_FOUND_OR_FORBIDDEN');
-        const opened = await client.views.open({
-          trigger_id: command.trigger_id,
-          view: privateStatusView('Recovering your private inputs…'),
-        });
-        if (opened.view?.id) {
-          try {
-            const view = await capture.resume(context, draftId, client);
-            await client.views.update({ view_id: opened.view.id, view });
-          } catch (error) {
-            await client.views.update({
-              view_id: opened.view.id,
-              view: privateStatusView(
-                editorErrorMessage(error instanceof Error ? error.message : 'SAVE_FAILED'),
-                'error',
-              ),
-            });
-          }
-        }
+        await openRecovery(context, draftId, command.trigger_id, client);
         return;
       }
       const entryId = editCommandId(command.text);

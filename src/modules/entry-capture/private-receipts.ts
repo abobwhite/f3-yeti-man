@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { ClientSession, Db } from 'mongodb';
 import { z } from 'zod';
+import { actionBlock, button, sectionBlock } from '../../shared/slack-blocks.ts';
 import { assertWorkspaceContext, type WorkspaceContext } from '../workspace-foundation/context.ts';
 import type { EntryDraft } from './drafts.ts';
 import { editorErrorMessage } from './editor.ts';
@@ -26,6 +27,7 @@ const receiptSchema = z.object({
     .regex(/^\d+\.\d+$/)
     .optional(),
   text: z.string().optional(),
+  layoutVersion: z.literal(1).optional(),
 });
 export type PrivateReceipt = z.infer<typeof receiptSchema>;
 export async function queuePrivateReceipt(
@@ -51,17 +53,32 @@ export async function queuePrivateReceipt(
     { session },
   );
 }
-export function privateReceiptContent(draft: EntryDraft, confirmation?: { text: string }) {
+export type PrivateReceiptBlocks = (
+  | ReturnType<typeof sectionBlock>
+  | ReturnType<typeof actionBlock>
+)[];
+export function privateReceiptContent(
+  draft: EntryDraft,
+  confirmation?: { text: string },
+): { text: string; blocks: PrivateReceiptBlocks; complete: boolean } | undefined {
   if (draft.status === 'saved' && confirmation)
     return {
       text: `Your entry is committed. ${confirmation.text}`,
+      blocks: [],
       complete: !confirmation.text.includes('pending'),
     };
-  if (draft.status === 'editing' && draft.errorCode)
+  if (draft.status === 'editing' && draft.errorCode) {
+    const reason = editorErrorMessage(draft.errorCode, draft.entryId).split(/(?<=\.)\s+/)[0];
+    const text = `Not saved. ${reason} Your inputs are kept.`;
     return {
-      text: `This save was not committed. ${editorErrorMessage(draft.errorCode, draft.entryId)}\nYour complete proposal is retained privately. Run /yeti resume ${draft._id} to review current settings and edit your inputs.`,
+      text: `${text} Resume draft to review and edit.`,
+      blocks: [
+        sectionBlock(text),
+        actionBlock(button('Resume draft', 'yeti_entry_resume', draft._id)),
+      ],
       complete: true,
     };
+  }
   return undefined;
 }
 export function createPrivateReceiptRepository(db: Db) {
@@ -78,7 +95,11 @@ export function createPrivateReceiptRepository(db: Db) {
           teamId: row.teamId,
           regionId: row.regionId,
           actorUserId: row.actorUserId,
-          $or: [{ status: 'pending' }, { status: 'leased', leaseUntil: { $lte: new Date() } }],
+          $or: [
+            { status: 'pending' },
+            { status: 'leased', leaseUntil: { $lte: new Date() } },
+            { status: 'delivered', layoutVersion: { $ne: 1 }, availableAt: { $lte: new Date() } },
+          ],
         },
         { $set: { status: 'pending', availableAt: new Date(Date.now() + 60_000) } },
       );
@@ -94,6 +115,7 @@ export function createPrivateReceiptRepository(db: Db) {
           $or: [
             { status: 'pending', availableAt: { $lte: now } },
             { status: 'leased', leaseUntil: { $lte: now } },
+            { status: 'delivered', layoutVersion: { $ne: 1 }, availableAt: { $lte: now } },
           ],
         },
         { sort: { availableAt: 1, createdAt: 1 } },
@@ -107,6 +129,7 @@ export function createPrivateReceiptRepository(db: Db) {
           $or: [
             { status: 'pending', availableAt: { $lte: now } },
             { status: 'leased', leaseUntil: { $lte: now } },
+            { status: 'delivered', layoutVersion: { $ne: 1 }, availableAt: { $lte: now } },
           ],
         },
         {
@@ -141,6 +164,7 @@ export function createPrivateReceiptRepository(db: Db) {
         channel?: string;
         ts?: string;
         text?: string;
+        layoutVersion?: 1;
       },
     ) {
       const { delayMs = 1500, ...fields } = outcome;
@@ -171,11 +195,13 @@ export function createPrivateReceiptDelivery(options: {
     context: WorkspaceContext,
     actorUserId: string,
     text: string,
+    blocks: PrivateReceiptBlocks,
   ): Promise<{ channel: string; ts: string }>;
   update(
     context: WorkspaceContext,
     reference: { channel: string; ts: string },
     text: string,
+    blocks: PrivateReceiptBlocks,
   ): Promise<unknown>;
 }) {
   return {
@@ -202,7 +228,7 @@ export function createPrivateReceiptDelivery(options: {
         await options.authorize(context);
         const draft = await options.load(context, row);
         if (draft.operationKey !== row.operationKey || draft.status === 'cancelled') {
-          await options.repository.finish(context, row, { status: 'delivered' });
+          await options.repository.finish(context, row, { status: 'delivered', layoutVersion: 1 });
           return;
         }
         const confirmation =
@@ -214,9 +240,15 @@ export function createPrivateReceiptDelivery(options: {
           await options.repository.finish(context, row, { status: 'pending' });
           return;
         }
-        if (content.text === row.text && row.channel && row.ts) {
+        if (
+          content.text === row.text &&
+          row.channel &&
+          row.ts &&
+          (row.layoutVersion === 1 || content.blocks.length === 0)
+        ) {
           await options.repository.finish(context, row, {
             status: content.complete ? 'delivered' : 'pending',
+            layoutVersion: 1,
           });
           return;
         }
@@ -230,13 +262,14 @@ export function createPrivateReceiptDelivery(options: {
         const reference = row.channel && row.ts ? { channel: row.channel, ts: row.ts } : undefined;
         let result: { channel: string; ts: string };
         if (reference) {
-          await options.update(context, reference, content.text);
+          await options.update(context, reference, content.text, content.blocks);
           result = reference;
-        } else result = await options.post(context, row.actorUserId, content.text);
+        } else result = await options.post(context, row.actorUserId, content.text, content.blocks);
         await options.repository.finish(context, row, {
           status: content.complete ? 'delivered' : 'pending',
           ...result,
           text: content.text,
+          layoutVersion: 1,
         });
       } catch (error) {
         const slack = error as { retryAfter?: number; code?: string; data?: { error?: string } };
