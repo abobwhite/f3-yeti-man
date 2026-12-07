@@ -15,6 +15,7 @@ const instanceDetail = instanceRow.extend({
   org: z.object({ id: f3Id, parentId: f3Id }),
   paxCount: z.number().int().nonnegative(),
   fngCount: z.number().int().nonnegative(),
+  meta: z.unknown().optional(),
   slackChannels: z.object({ backblast: z.object({ channelId: z.string() }).nullish() }).optional(),
 });
 const attendanceSchema = z.object({
@@ -39,6 +40,44 @@ export type BackblastLookup = {
   localStartTime?: string;
 };
 export type ExternalAttendee = { f3UserId: number; label: string | null; isQ: boolean };
+export type BackblastWeather =
+  | {
+      status: 'available';
+      temperatureF: number;
+      source: 'nws' | 'open-meteo';
+      observedAt: string;
+    }
+  | {
+      status: 'review';
+      reason: 'MISSING' | 'UNAVAILABLE' | 'INVALID' | 'FRACTIONAL' | 'OUT_OF_RANGE';
+    };
+
+const weatherEnvelope = z.object({ weather: z.unknown().optional() });
+const weatherStatus = z.object({ status: z.enum(['captured', 'unavailable']) });
+const capturedWeather = z.object({
+  status: z.literal('captured'),
+  source: z.enum(['nws', 'open-meteo']),
+  observed_at: z.iso.datetime(),
+  temperature_f: z.number(),
+});
+
+/** Weather failure is field-level review, never a substitute for actual air temperature. */
+function readWeather(meta: unknown): BackblastWeather {
+  if (meta == null) return { status: 'review', reason: 'MISSING' };
+  const envelope = weatherEnvelope.safeParse(meta);
+  if (!envelope.success) return { status: 'review', reason: 'INVALID' };
+  if (envelope.data.weather == null) return { status: 'review', reason: 'MISSING' };
+  const status = weatherStatus.safeParse(envelope.data.weather);
+  if (!status.success) return { status: 'review', reason: 'INVALID' };
+  if (status.data.status === 'unavailable') return { status: 'review', reason: 'UNAVAILABLE' };
+  const captured = capturedWeather.safeParse(envelope.data.weather);
+  if (!captured.success) return { status: 'review', reason: 'INVALID' };
+  const { temperature_f: temperatureF, source, observed_at: observedAt } = captured.data;
+  if (temperatureF < -40 || temperatureF > 120) return { status: 'review', reason: 'OUT_OF_RANGE' };
+  if (!Number.isInteger(temperatureF)) return { status: 'review', reason: 'FRACTIONAL' };
+  return { status: 'available', temperatureF, source, observedAt };
+}
+
 export type F3BackblastRead =
   | {
       status: 'candidate';
@@ -49,6 +88,7 @@ export type F3BackblastRead =
       reportedPaxCount: number;
       fngCount: number;
       fetchedAt: Date;
+      weather: BackblastWeather;
       warnings: string[];
     }
   | {
@@ -144,6 +184,7 @@ export function createF3BackblastReader(api: F3NationClient, now = () => new Dat
           reportedPaxCount: event.paxCount,
           fngCount: event.fngCount,
           fetchedAt: now(),
+          weather: readWeather(event.meta),
           warnings: [
             'F3 identities require confirmed local Slack attendance; identity linking is deferred.',
             ...(attendees.size !== event.paxCount

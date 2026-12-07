@@ -4,6 +4,18 @@ Status: implementation is underway. GitHub Issues holds live task status; [PROGR
 
 Source: [V1 specification](../docs/spec/README.md), merged in [PR #1](https://github.com/abobwhite/f3-yeti-man/pull/1). Task list target: **GitHub Issues** in `abobwhite/f3-yeti-man`; do not create a duplicate `tasks/todo.md` checklist. The [spec task index](../docs/spec/implementation-tasks.md) and per-module tables link requirements back to issues.
 
+## Weather integration follow-up — December 7, 2026
+
+The [integration contract](../docs/spec/f3-nation-integration.md) F3API-08–11 now reflects merged upstream PR #1946 and foundation PR #102. GitHub Issues remains the status authority; this index adds follow-up slices without renumbering the original backlog.
+
+| Slice | Prerequisites and boundary |
+|---|---|
+| [#106: read-only Backblast weather](https://github.com/abobwhite/f3-yeti-man/issues/106) | Merged foundation/upstream contracts; scoped actual-air candidates and explicit review states, unit/full-gate and bounded staging evidence. No capture activation or storage change. |
+| [#107: correction and cutover contract discovery](https://github.com/abobwhite/f3-yeti-man/issues/107) | Verify endpoint/permissions, metadata concurrency, recoverable coordination and historical scoring versions before splitting implementation tasks. Generic metadata upsert is insufficient evidence. |
+| [#34: runtime Backblast reconciliation](https://github.com/abobwhite/f3-yeti-man/issues/34) | Keep #31/#32/#33 blockers; consume the reviewed weather adapter through capture. Full weather ownership/prefill/write/storage transition requires #107 resolution and separately reviewed implementation acceptance. |
+
+Primary verification remains F3 Nation staging in `f3slackapptesters.slack.com`. Captured-weather live evidence is pending; production availability is not assumed. Preserve current local testing temperatures/manual controls until full cutover acceptance.
+
 ## Architecture and delivery constraints
 
 - Keep the five approved modules and one-way provider dependencies. Entries own competition facts; workouts remain external F3 Nation references. The December 2 [F3 Nation integration delta](../docs/spec/f3-nation-integration.md), tracked by [#101](https://github.com/abobwhite/f3-yeti-man/issues/101), establishes linked directory and read-only official-instance/attendance adapters. Verified Slack messages remain capture triggers; API user-identity resolution and write-back remain deferred.

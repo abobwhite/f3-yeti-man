@@ -6,6 +6,18 @@ Status: issue backlog created at the user’s request on 2026-11-23; implementat
 
 GitHub Issues is the task list target. This index links the 54 implementation tasks and 7 verification checkpoints; acceptance criteria, verification commands, likely files and external prerequisites live in each issue. The [implementation plan](../../tasks/plan.md) records execution rules and risks. There is no duplicate `tasks/todo.md` checklist.
 
+## Weather integration follow-up — December 7, 2026
+
+The [integration contract](f3-nation-integration.md) F3API-08–11 now reflects merged upstream PR #1946 and foundation PR #102. GitHub Issues remains the status authority; this index adds follow-up slices without renumbering the original backlog.
+
+| Slice | Prerequisites and boundary |
+|---|---|
+| [#106: read-only Backblast weather](https://github.com/abobwhite/f3-yeti-man/issues/106) | Merged foundation/upstream contracts; scoped actual-air candidates and explicit review states, unit/full-gate and bounded staging evidence. No capture activation or storage change. |
+| [#107: correction and cutover contract discovery](https://github.com/abobwhite/f3-yeti-man/issues/107) | Verify endpoint/permissions, metadata concurrency, recoverable coordination and historical scoring versions before splitting implementation tasks. Generic metadata upsert is insufficient evidence. |
+| [#34: runtime Backblast reconciliation](https://github.com/abobwhite/f3-yeti-man/issues/34) | Keep #31/#32/#33 blockers; consume the reviewed weather adapter through capture. Full weather ownership/prefill/write/storage transition requires #107 resolution and separately reviewed implementation acceptance. |
+
+Primary verification remains F3 Nation staging in `f3slackapptesters.slack.com`. Captured-weather live evidence is pending; production availability is not assumed. Preserve current local testing temperatures/manual controls until full cutover acceptance.
+
 ## Dependency and execution rules
 
 - Each issue contains direct **Blocked by** and **Blocks** links in its body and matching native GitHub issue relationships. The graph has 79 edges and no cycles.
