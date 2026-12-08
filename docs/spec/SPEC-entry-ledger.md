@@ -1,5 +1,7 @@
 # Spec: Entry ledger — V1
 
+December 8 confirmed weather/downrange override: [F3API-08–15](f3-nation-integration.md#nation-authoritative-weather-and-yeti-scoring-snapshots) supersede the older whole-degree upstream-read/no-rounding, manual-confirmation-before-credit, never-update-confirmed-facts, no-weather-writes and cross-region deferrals where stated. Nation is authoritative for linked current weather; immutable Yeti snapshots preserve scoring history. New runtime behavior still needs its tracked implementation acceptance; this spec update does not activate it.
+
 December 2 integration update: [F3 Nation integration delta](f3-nation-integration.md) supersedes manual directory ownership and direct-API deferrals where applicable. Linked setups query canonical region/AO/schedule data and retain only local links/mappings; saved competition facts, locks, tenant isolation and audit remain unchanged.
 
 Planned weather exception: [F3API-08–11](f3-nation-integration.md#planned-event-instance-temperature-ownership) supersede local temperature ownership and no-upstream-write statements below only at the verified post-merge cutover. Keep current local temperature storage for testing until then. After cutover, manual temperature additions/corrections update official event-instance metadata; raw temperature values are not retained locally, including in revisions. Derived scores, authorization, audit attribution and season locks remain local.
@@ -74,7 +76,7 @@ Implement these collections through ledger-local repositories over the official 
 | Collection | Key fields |
 |---|---|
 | `seasons` | Tenant keys, seasonId, selector, label, startDate, endDate, timezone, state `open/locked`, mutationFence, published scoring policy/generation, schema-v1 applied/desired policy snapshots and bands, pending recalculation operation/status, lock/unlock audit metadata |
-| `entries` | Tenant keys, entryId, seasonId, workoutReference snapshot, temperatureF, distinct paxUserIds, pointsPerPax, scoringPolicyId/scoringPolicyRevision, status `active/archived`, archive actor/time/reason when archived, version, created/updated attribution |
+| `entries` | Tenant keys, entryId, seasonId, workoutReference snapshot, normalized temperatureF, optional temperatureSnapshot (exact reading, scoring integer/rule and manual/Nation provenance; legacy records remain readable), distinct paxUserIds, pointsPerPax, scoringPolicyId/scoringPolicyRevision, status `active/archived`, archive actor/time/reason when archived, version, created/updated attribution |
 | `entrySources` | Tenant keys, channelId, messageTs, source role/type, entryId/draftId, normalized source metadata and parser version |
 | `entryRevisions` | Tenant keys, entryId, version, actor, operation, before/after snapshot, committedAt |
 | `operationReceipts` | Tenant keys, operation key, actor, payload hash, outcome, entry/version reference |

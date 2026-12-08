@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import type { SaveReceipt } from '../../../src/modules/entry-ledger/entry-repository.ts';
+import {
+  entrySchema,
+  type SaveReceipt,
+} from '../../../src/modules/entry-ledger/entry-repository.ts';
 import {
   assertEditableEntry,
   assertReceiptMatches,
@@ -292,4 +295,71 @@ test('transaction retries stop at the attempt and time limits', () => {
   assert.doesNotThrow(() => assertSaveRetryAllowed(5, 10_000, 10_000));
   assert.throws(() => assertSaveRetryAllowed(6, 10_000, 0), /ENTRY_SAVE_RETRY_REQUIRED/);
   assert.throws(() => assertSaveRetryAllowed(1, 10_000, 10_001), /ENTRY_SAVE_RETRY_REQUIRED/);
+});
+
+test('new manual saves record local temperature snapshots and cannot spoof Nation provenance', () => {
+  const entry = initial();
+  assert.deepEqual(entry.temperatureSnapshot, {
+    origin: 'manual',
+    temperatureF: 20,
+    scoringTemperatureF: 20,
+    roundingRule: 'nearest-integer-half-away-from-zero-v1',
+  });
+  const spoofed = parseSaveCommand(
+    { ...raw, temperatureSnapshot: { origin: 'f3-nation', temperatureF: 10 } },
+    0,
+    1,
+    'spoof',
+  );
+  const saved = buildSavedEntry(
+    context,
+    null,
+    facts,
+    spoofed.input,
+    spoofed.temperatureF,
+    config,
+    seasonId,
+    now,
+  );
+  assert.deepEqual(saved.temperatureSnapshot, entry.temperatureSnapshot);
+  assert.throws(() => entrySchema.parse({ ...entry, temperatureF: 10 }));
+  const { temperatureSnapshot: _snapshot, ...legacy } = entry;
+  assert.equal(entrySchema.parse(legacy).temperatureSnapshot, undefined);
+});
+
+test('ordinary local edits preserve accepted Nation snapshots and cannot become local temperature overrides', () => {
+  const before = entrySchema.parse({
+    ...initial(),
+    temperatureSnapshot: {
+      origin: 'f3-nation',
+      temperatureF: 20.1,
+      scoringTemperatureF: 20,
+      roundingRule: 'nearest-integer-half-away-from-zero-v1',
+      eventInstanceId: 30,
+      regionId: 10,
+      aoId: 20,
+      fetchedAt: now,
+    },
+  });
+  const updated = buildSavedEntry(context, before, facts, command.input, 20, config, seasonId, now);
+  assert.deepEqual(updated.temperatureSnapshot, before.temperatureSnapshot);
+  assert.equal(updated.version, 2);
+  assert.throws(
+    () =>
+      buildSavedEntry(
+        context,
+        before,
+        { ...facts, workoutReference: { ...facts.workoutReference, aoId: crypto.randomUUID() } },
+        command.input,
+        20,
+        config,
+        seasonId,
+        now,
+      ),
+    /NATION_EVENT_ATTACHMENT_REQUIRED/,
+  );
+  assert.throws(
+    () => buildSavedEntry(context, before, facts, command.input, 21, config, seasonId, now),
+    /NATION_WEATHER_UPDATE_REQUIRED/,
+  );
 });

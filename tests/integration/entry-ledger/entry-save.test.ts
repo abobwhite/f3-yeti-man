@@ -206,6 +206,12 @@ test('atomic saves converge, bind retries and preserve authoritative history on 
     const entry = await p.getEntry(c, saved.entryId);
     assert.equal(entry.version, 1);
     assert.equal(entry.pointsPerPax, 2);
+    assert.deepEqual(entry.temperatureSnapshot, {
+      origin: 'manual',
+      temperatureF: 20,
+      scoringTemperatureF: 20,
+      roundingRule: 'nearest-integer-half-away-from-zero-v1',
+    });
     const winningCommand = commands.find((command) => command.key === saved.operationKey)!;
     assert.deepEqual(entry.paxUserIds, [...new Set(winningCommand.input.reference.paxUserIds)]);
     assert.equal(await s.db.collection('entryRevisions').countDocuments({}), 1);
@@ -246,6 +252,16 @@ test('atomic saves converge, bind retries and preserve authoritative history on 
     assert.equal(updated.createdBy, 'UADMIN');
     assert.equal(updated.updatedBy, 'UOTHER');
     assert.equal(updated.pointsPerPax, 5);
+    assert.equal(updated.temperatureSnapshot?.temperatureF, 0);
+    const revisions = await s.db
+      .collection('entryRevisions')
+      .find({ entryId: saved.entryId })
+      .sort({ version: 1 })
+      .toArray();
+    assert.deepEqual(revisions[0].after.temperatureSnapshot, entry.temperatureSnapshot);
+    assert.deepEqual(revisions[1].before.temperatureSnapshot, entry.temperatureSnapshot);
+    assert.deepEqual(revisions[1].after.temperatureSnapshot, updated.temperatureSnapshot);
+    assert.equal(revisions[0].after.temperatureF, 20);
     await assert.rejects(p.saveEntry(c, edit, 1, 1, 'stale'), /VERSION_CONFLICT/);
     assert.equal((await p.findByWorkoutReference(c, input.reference))?.entryId, saved.entryId);
     await assert.rejects(p.getEntry(c, crypto.randomUUID()), /NOT_FOUND_OR_FORBIDDEN/);

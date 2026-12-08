@@ -103,3 +103,100 @@ test('ambiguity, foreign source data, missing Backblast, planned attendance and 
     assert.match(result.warnings.join(' '), /count differs/);
   }
 });
+
+const captured = {
+  status: 'captured',
+  source: 'nws',
+  observed_at: '2026-12-01T10:30:00Z',
+  temperature_f: 32,
+  feels_like_f: 18,
+};
+
+test('scoped Backblast weather preserves actual air temperature and observation provenance only', async () => {
+  for (const source of ['nws', 'open-meteo']) {
+    for (const [temperatureF, scoringTemperatureF] of [
+      [-40, -40],
+      [-20.5, -21],
+      [-0.5, -1],
+      [-0.1, 0],
+      [0, 0],
+      [20.6, 21],
+      [32, 32],
+      [32.5, 33],
+      [120, 120],
+    ]) {
+      const result = await fixture({
+        detail: {
+          ...detail,
+          meta: { weather: { ...captured, source, temperature_f: temperatureF } },
+        },
+      }).reader.read({ ...input, eventInstanceId: 30 });
+      assert.equal(result.status, 'candidate');
+      if (result.status !== 'candidate') throw new Error('Expected candidate');
+      assert.deepEqual(result.weather, {
+        status: 'available',
+        temperatureF,
+        scoringTemperatureF,
+        roundingRule: 'nearest-integer-half-away-from-zero-v1',
+        source,
+        observedAt: captured.observed_at,
+      });
+      assert.equal(result.attendees.length, 2);
+    }
+  }
+});
+
+test('weather requiring review never substitutes feels-like, clamps or leaks raw data or discards attendance', async () => {
+  for (const [meta, reason] of [
+    [undefined, 'MISSING'],
+    [null, 'MISSING'],
+    [{}, 'MISSING'],
+    [{ weather: null }, 'MISSING'],
+    [{ weather: { status: 'unavailable' } }, 'UNAVAILABLE'],
+    ['private malformed metadata', 'INVALID'],
+    [[], 'INVALID'],
+    [{ weather: 'private malformed weather' }, 'INVALID'],
+    [{ weather: [] }, 'INVALID'],
+    [{ weather: {} }, 'INVALID'],
+    [{ weather: { ...captured, status: 'unknown' } }, 'INVALID'],
+    [{ weather: { ...captured, source: 'unknown' } }, 'INVALID'],
+    [{ weather: { ...captured, observed_at: 'yesterday' } }, 'INVALID'],
+    [{ weather: { ...captured, observed_at: '2026-02-30T10:30:00Z' } }, 'INVALID'],
+    [{ weather: { ...captured, temperature_f: undefined } }, 'INVALID'],
+    [{ weather: { ...captured, temperature_f: '32' } }, 'INVALID'],
+    [{ weather: { ...captured, temperature_f: null } }, 'INVALID'],
+    [{ weather: { ...captured, temperature_f: Number.NaN } }, 'INVALID'],
+    [{ weather: { ...captured, temperature_f: Number.POSITIVE_INFINITY } }, 'INVALID'],
+    [{ weather: { ...captured, temperature_f: -40.1 } }, 'OUT_OF_RANGE'],
+    [{ weather: { ...captured, temperature_f: -41 } }, 'OUT_OF_RANGE'],
+    [{ weather: { ...captured, temperature_f: 121 } }, 'OUT_OF_RANGE'],
+  ] as const) {
+    const result = await fixture({ detail: { ...detail, meta } }).reader.read(input);
+    assert.equal(result.status, 'candidate');
+    if (result.status !== 'candidate') throw new Error('Expected candidate');
+    assert.deepEqual(result.weather, { status: 'review', reason });
+    assert.equal(result.attendees.length, 2);
+  }
+});
+
+test('captured weather never bypasses instance scope, Backblast evidence or actual-attendance checks', async () => {
+  for (const [changes, reason] of [
+    [{ org: { id: 20, parentId: 99 } }, 'SOURCE_MISMATCH'],
+    [{ slackChannels: {} }, 'SOURCE_MISMATCH'],
+    [{ backblastTs: null }, 'NOT_BACKBLAST'],
+    [{ isPrivate: true }, 'NOT_BACKBLAST'],
+    [{ isActive: false }, 'NOT_BACKBLAST'],
+  ] as const) {
+    const result = await fixture({
+      detail: { ...detail, ...changes, meta: { weather: captured } },
+    }).reader.read(input);
+    assert.deepEqual(result, { status: 'review', reason });
+  }
+  assert.deepEqual(
+    await fixture({
+      detail: { ...detail, meta: { weather: captured } },
+      attendance: [{ ...attendee(1, 'PAX'), eventInstanceId: 99 }],
+    }).reader.read(input),
+    { status: 'review', reason: 'SOURCE_MISMATCH' },
+  );
+});

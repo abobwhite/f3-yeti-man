@@ -4,6 +4,19 @@ Status: implementation is underway. GitHub Issues holds live task status; [PROGR
 
 Source: [V1 specification](../docs/spec/README.md), merged in [PR #1](https://github.com/abobwhite/f3-yeti-man/pull/1). Task list target: **GitHub Issues** in `abobwhite/f3-yeti-man`; do not create a duplicate `tasks/todo.md` checklist. The [spec task index](../docs/spec/implementation-tasks.md) and per-module tables link requirements back to issues.
 
+## Weather integration follow-up — December 8, 2026
+
+The [confirmed contract](../docs/spec/f3-nation-integration.md#nation-authoritative-weather-and-yeti-scoring-snapshots) F3API-08–15 replaces Nation-only storage with **Nation authoritative + immutable Yeti scoring snapshots**. It also adopts automatic capture/synchronization for unlocked seasons, rare unlinked manual entries, optional downrange capture/search and competition-timezone eligibility. GitHub Issues is the status authority; follow-up slices do not renumber the original backlog.
+
+| Slice | Prerequisites and boundary |
+|---|---|
+| [#106: weather and scoring snapshot foundation](https://github.com/abobwhite/f3-yeti-man/issues/106) | Current PR #108: exact Nation readings, explicit whole-degree normalization, validated snapshot model and immutable manual-save history; existing source checks remain. Live captured-weather evidence is still pending. |
+| [#109: automatic create and synchronization](https://github.com/abobwhite/f3-yeti-man/issues/109) | Reviewed #106 plus trusted-source/parser/inbox #29/#30/#32; coordinate reconciliation #34 and source-change #35. No thread Save for usable weather, no-op/out-of-order convergence, only verified local identities, locked/archive/scoring fences. Split system ledger commands, durable intake and linked-event reconciliation into reviewed implementation slices. |
+| [#110: optional downrange configuration and attachment](https://github.com/abobwhite/f3-yeti-man/issues/110) | Reviewed #106; integrate #109 for automatic cross-post capture. Separate settings, official-event search/attachment and verified cross-post resolution slices. Exact current-workspace #downrange initial default; replace/clear/empty supported. |
+| [#107: safe Nation-first corrections](https://github.com/abobwhite/f3-yeti-man/issues/107) | Verify authorized update/conditional metadata semantics and remote/Mongo crash recovery before adapter/UX activation. This gates writes, not read-backed automation. Local snapshot retention removes the former upstream historical-version/storage-removal prerequisites. |
+
+Primary verification remains F3 Nation staging in `f3slackapptesters.slack.com`; never reset or mutate existing real data implicitly. Production availability is separate. Review each completed foundation slice before dependent implementation. Earlier manual-confirmation/direct-API/cross-region statements in the original task graph are superseded only by the linked confirmed contract; tenant, setup, archive, duplicate and season-lock constraints remain.
+
 ## Architecture and delivery constraints
 
 - Keep the five approved modules and one-way provider dependencies. Entries own competition facts; workouts remain external F3 Nation references. The December 2 [F3 Nation integration delta](../docs/spec/f3-nation-integration.md), tracked by [#101](https://github.com/abobwhite/f3-yeti-man/issues/101), establishes linked directory and read-only official-instance/attendance adapters. Verified Slack messages remain capture triggers; API user-identity resolution and write-back remain deferred.
