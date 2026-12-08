@@ -143,3 +143,7 @@ Approve or revise these module specifications and defaults, and the remaining pr
 ## Implementation backlog
 
 On 2026-11-23, the user requested GitHub issues with implementation details, linked dependencies and reverse links in the specification. The [plan](../../tasks/plan.md) and [spec task index](implementation-tasks.md) record 54 implementation issues, 7 verification checkpoint issues and 79 explicit dependency edges. All 224 numbered requirements/acceptance cases are mapped; issue creation does not mark any capability implemented or authorize infrastructure rollout. GitHub Issues is the task list target rather than a duplicate local todo checklist.
+
+## December 8 delivery consolidation
+
+The latest user direction supersedes the original reporting-before-ingestion priority and task/file-count PR limits. Prioritize automatic capture, combine substantially more dependent functionality per PR and reduce the active backlog to six functional batches. [Current priorities](implementation-priorities.md) and [the plan](../../tasks/plan.md) give the order. Original task IDs remain traceability; their behavioral/security/persistence criteria survive consolidation. Review occurs between complete functional batches, without additional approval for internal steps. Existing setup, tenant, identity, archive, lock, scoring, audit and verification contracts remain in force.

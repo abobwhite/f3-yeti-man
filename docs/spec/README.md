@@ -29,7 +29,7 @@ The **workout** is an external entity stored in the official F3 Nation app. F3 Y
 | [Capability map](capability-map.md) | Approved module boundaries and technical dependency direction |
 | [Implementation tasks](implementation-tasks.md) | GitHub issue index, dependencies and requirement-to-task links |
 | [Implementation plan](../../tasks/plan.md) | Ordered issue graph, parallel lanes, verification milestones and risks |
-| [Implementation priorities](implementation-priorities.md) | User-specified six-priority delivery order, with prerequisite safeguards |
+| [Implementation priorities](implementation-priorities.md) | Current consolidated delivery order, with prerequisite safeguards |
 | [Admin configuration contract](configuration-contract.md) | Required setup gate, configurable season dates/scoring, automatic-reply toggle |
 | [Common contract](SPEC-common.md) | Stack, commands, structure, style, quality, security and boundaries inherited by every module |
 | [Workspace foundation](SPEC-workspace-foundation.md) | Installations, region configuration, AO schedules, persistence and runtime |
@@ -84,14 +84,9 @@ Every `SPEC-<module-id>.md` inherits SPEC-common.md. Supporting documents do not
 
 ## Implementation priorities
 
-1. Manual entry capture.
-2. Admin configurations.
-3. Manual leaderboard reporting ranked by most total points.
-4. Backblast/Preblast capture and inline response.
-5. All other V1 work except scheduled reporting, including the new ≤32°F entry-count leaderboard and admin entry browser.
-6. Scheduled reporting features.
+December 8, 2026 direction prioritizes automatic capture and combines work into six functional batches: automatic Nation capture/sync (#109), manual Nation editing/linking (#107), manual reports/Share (#26), entry administration (#37), scheduled reports (#53), and operations/recovery (#81). Existing manual capture/admin settings are the baseline. Automatic capture no longer waits for reporting.
 
-Technical prerequisites do not change this feature ordering, and required admin setup cannot be bypassed to release capture earlier. [Priority details](implementation-priorities.md) distinguish minimal prerequisite work from full capability delivery. This records sequencing only; implementation still follows specification review and a subsequent plan.
+See [priority details](implementation-priorities.md) and [the current plan](../../tasks/plan.md). Original task IDs remain historical traceability; they do not impose separate PRs, five-file limits or intermediate review gates. Mandatory setup, tenant, identity, duplicate, archive, scoring and season-lock safeguards remain unchanged.
 
 ## Default scoring
 

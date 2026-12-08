@@ -6,8 +6,8 @@ Select by task/requirement ID, then read only the relevant sections. This is a r
 |---|---|
 | [README](docs/spec/README.md) | Product overview, terminology, priorities and end-to-end acceptance walkthrough. |
 | [Capability map](docs/spec/capability-map.md) | Five module boundaries, ownership and provider dependency direction. |
-| [Implementation tasks](docs/spec/implementation-tasks.md) | 54 implementation task links (including split IDs), checkpoints, direct blockers and requirement mapping. |
-| [Implementation priorities](docs/spec/implementation-priorities.md) | Six delivery priorities and permitted prerequisite work. |
+| [Implementation tasks](docs/spec/implementation-tasks.md) | Active consolidated batches plus historical task/checkpoint links and requirement mapping. |
+| [Implementation priorities](docs/spec/implementation-priorities.md) | Current six functional batches, automatic-capture priority and prerequisite safeguards. |
 | [Common contract](docs/spec/SPEC-common.md) | Shared engineering, persistence, validation, security and quality contracts (`COMMON-*`). |
 | [Workspace foundation](docs/spec/SPEC-workspace-foundation.md) | Tenant authorization, installation, setup, AOs, database and durable runtime (`FOUND-*`). |
 | [Configuration contract](docs/spec/configuration-contract.md) | Required setup, season/scoring settings and automatic-reply configuration (`CONFIG-*`). |
