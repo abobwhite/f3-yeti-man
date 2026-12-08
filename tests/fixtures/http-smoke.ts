@@ -20,7 +20,9 @@ async function close(server: Server) {
       server.close((error) => (error ? reject(error) : resolve())),
     );
 }
-export async function httpSmoke(options: { seedProfile?: unknown } = {}) {
+export async function httpSmoke(
+  options: { seedProfile?: unknown; downrangeChannelId?: string } = {},
+) {
   const harness = await openIntegrationDatabase();
   const views = new Map<string, Record<string, unknown>>();
   const messages = new Map<
@@ -80,12 +82,19 @@ export async function httpSmoke(options: { seedProfile?: unknown } = {}) {
           is_admin: args.user === 'UADMIN',
         },
       };
+    if (method === 'conversations.list')
+      result = {
+        ok: true,
+        channels: options.downrangeChannelId
+          ? [{ id: options.downrangeChannelId, name: 'downrange' }]
+          : [],
+      };
     if (method === 'conversations.info')
       result = {
         ok: true,
         channel: {
           id: args.channel,
-          name: 'ao-smoke',
+          name: args.channel === options.downrangeChannelId ? 'downrange' : 'ao-smoke',
           context_team_id: 'TLOCAL',
           is_channel: true,
           is_private: false,

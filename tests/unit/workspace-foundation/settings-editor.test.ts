@@ -3,6 +3,7 @@ import test from 'node:test';
 import {
   applyWizardAction,
   initialWizard,
+  mergeWizardValues,
   steps,
   wizardProposal,
 } from '../../../src/modules/workspace-foundation/configuration-wizard/model.ts';
@@ -212,4 +213,43 @@ test('Back after a proposed season removal returns to a usable list without revi
     [second.id],
   );
   assert.equal(returned.selectedSeasonId, first.id);
+});
+
+test('downrange selection is isolated to Integrations and null clear differs from an omitted legacy field', () => {
+  const saved = { ...config, downrangeChannelId: 'CDOWN' };
+  assert.equal(
+    scopedConfiguration('integrations', saved, { ...config, downrangeChannelId: null })
+      .downrangeChannelId,
+    null,
+  );
+  assert.equal(scopedConfiguration('integrations', saved, config).downrangeChannelId, 'CDOWN');
+  assert.equal(
+    scopedConfiguration('region', saved, { ...config, downrangeChannelId: null })
+      .downrangeChannelId,
+    'CDOWN',
+  );
+  const d = initialWizard({ configuration: undefined, seasons: [], scoringReadOnly: false }, saved);
+  assert.equal(d.content.downrangeChannelId, 'CDOWN');
+  d.route = { step: 'integrations', page: 0 };
+  assert.equal(wizardProposal(mergeWizardValues(d, {})).configuration.downrangeChannelId, 'CDOWN');
+  const cleared = mergeWizardValues(d, {
+    downrange_channel: { value: { selected_channel: null } },
+  });
+  assert.equal(wizardProposal(cleared).configuration.downrangeChannelId, null);
+  assert.equal(d.content.downrangeChannelId, 'CDOWN');
+});
+
+test('refresh adopts a saved downrange choice for old cached forms while retaining an explicit clear', () => {
+  const initial = initialWizard(
+    { configuration: undefined, seasons: [], scoringReadOnly: false },
+    config,
+  );
+  const current = { ...initial, content: { ...initial.content, downrangeChannelId: 'CCURRENT' } };
+  const old = { ...initial, mode: 'standalone' as const, group: 'integrations' as const };
+  assert.equal(refreshSettingsEditor(current, old).content.downrangeChannelId, 'CCURRENT');
+  assert.equal(
+    refreshSettingsEditor(current, { ...old, content: { ...old.content, downrangeChannelId: '' } })
+      .content.downrangeChannelId,
+    '',
+  );
 });

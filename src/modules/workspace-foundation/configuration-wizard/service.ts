@@ -23,6 +23,10 @@ export function createWizardService(options: {
   enqueue: ReturnType<typeof createOperationRepository>['enqueue'];
   now?: () => Date;
   directory: F3Directory;
+  downrangeDefault?(
+    context: WorkspaceContext,
+    aoChannelIds: readonly string[],
+  ): Promise<string | null>;
 }) {
   const { drafts, contexts, backend } = options,
     now = options.now ?? (() => new Date());
@@ -49,6 +53,14 @@ export function createWizardService(options: {
   function editing(d: ConfigurationDraft, version: number) {
     if (d.status !== 'editing' || d.version !== version) throw new Error('DRAFT_VERSION_CONFLICT');
     if (d.expiresAt <= now()) throw new Error('DRAFT_EXPIRED');
+  }
+  async function suggestDownrange(c: WorkspaceContext, draft: ReturnType<typeof initialWizard>) {
+    if (draft.content.downrangeChannelId === undefined && options.downrangeDefault)
+      draft.content.downrangeChannelId =
+        (await options.downrangeDefault(
+          c,
+          draft.content.aos.map((ao) => ao.channelId),
+        )) ?? '';
   }
   return {
     get,
@@ -101,6 +113,7 @@ export function createWizardService(options: {
         throw new Error('INITIAL_SETUP_ALREADY_CONFIRMED');
       if (group && !snapshot.configuration) throw new Error('SETUP_REQUIRED');
       const initial = initialWizard(snapshot, options.suggested(), now());
+
       if (group) {
         initial.mode = 'standalone';
         initial.group = group;
@@ -138,6 +151,7 @@ export function createWizardService(options: {
         const retained = await drafts.scoringDraft(c, initial.selectedSeasonId, now());
         if (retained) return retained;
       }
+      if (!group || group === 'integrations') await suggestDownrange(c, initial);
       return drafts.create(c, initial, new Date(now().getTime() + 60 * 60_000));
     },
     async change(

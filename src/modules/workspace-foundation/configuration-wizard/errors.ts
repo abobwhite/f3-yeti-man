@@ -73,6 +73,8 @@ export function wizardError(error: unknown): string | undefined {
       'Choose an active F3 Nation app/bot user from this workspace, not a human account.',
     ACTIVE_AO_REQUIRED: 'Configure at least one active workout AO in F3 Nation.',
     F3_NO_WORKOUT_AOS: 'This region has no active public first-F workout AOs in F3 Nation.',
+    DOWNRANGE_CHANNEL_IS_AO:
+      'Choose a separate channel for downrange; it cannot also be an AO channel.',
     DUPLICATE_AO_OR_CHANNEL:
       'Each AO must use a different channel. Restore an existing inactive AO to reuse its channel.',
     DUPLICATE_AO_SCHEDULE_SLOT: 'Remove duplicate workout days and start times.',
@@ -112,7 +114,7 @@ export function wizardError(error: unknown): string | undefined {
       'Unable to verify channel membership.',
     ].includes(code)
   )
-    return 'Choose a writable local public AO channel, invite the app and ensure you are a member, then try again.';
+    return 'Choose a writable local public channel, invite the app and ensure you are a member, then try again.';
   if (code.startsWith('SEASON_RETAINED_ENTRIES:')) {
     const ids = code.slice('SEASON_RETAINED_ENTRIES:'.length).split(',');
     return `These dates would exclude retained entries. Impacted entry IDs: ${ids.slice(0, 20).join(', ')}${ids.length > 20 ? ` (and ${ids.length - 20} more)` : ''}. Keep a date range containing all retained entries.`;

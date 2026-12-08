@@ -43,6 +43,7 @@ export const setupInputSchema = z.object({
   scoringBands: z.array(scoringBandSchema).min(1),
   automaticBackblastRepliesEnabled: z.boolean(),
   trustedF3BotUserId: slackId.optional(),
+  downrangeChannelId: slackId.nullable().optional(),
 });
 export type SetupInput = z.infer<typeof setupInputSchema>;
 
@@ -119,6 +120,9 @@ export function validateSetup(input: unknown): SetupInput {
   if (!value.f3NationRegionId) throw new Error('F3_REGION_REQUIRED');
   if (value.aos.some((a) => !a.f3NationAoId)) throw new Error('F3_AO_MAPPING_REQUIRED');
   if (value.trustedF3BotUserId === undefined) delete value.trustedF3BotUserId;
+  if (value.downrangeChannelId === undefined) delete value.downrangeChannelId;
+  if (value.downrangeChannelId && value.aos.some((ao) => ao.channelId === value.downrangeChannelId))
+    throw new Error('DOWNRANGE_CHANNEL_IS_AO');
   if (!validTimezone(value.timezone)) throw new Error('REGION_TIMEZONE_INVALID');
   if (!value.aos.some((ao) => ao.active)) throw new Error('ACTIVE_AO_REQUIRED');
   if (
@@ -291,6 +295,29 @@ export function createConfigurationProvider(
       } catch (error) {
         if (error instanceof ChannelInvitationRequired) invitations.push(...error.channels);
         else if (isChannelAccessFailure(error)) unavailable.push(ao.channelId);
+        else throw error;
+      }
+    }
+    if (value.downrangeChannelId) {
+      try {
+        if (prior?.downrangeChannelId !== value.downrangeChannelId)
+          await requirePublicLocalDestination(
+            context,
+            value.downrangeChannelId,
+            context.actorUserId,
+            client,
+            admin.assertActive,
+          );
+        else
+          await requirePublicLocalChannel(
+            context,
+            value.downrangeChannelId,
+            client,
+            admin.assertActive,
+          );
+      } catch (error) {
+        if (error instanceof ChannelInvitationRequired) invitations.push(...error.channels);
+        else if (isChannelAccessFailure(error)) unavailable.push(value.downrangeChannelId);
         else throw error;
       }
     }

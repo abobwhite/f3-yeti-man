@@ -281,12 +281,24 @@ export function settingsEditorBlocks(d: ConfigurationDraft): Block[] {
         'Choose the F3 Nation app/bot account. Required when automatic replies are On.',
       ),
     };
-    blocks.push(source);
+    const downrange: InputBlock = {
+      ...inputBlock('downrange_channel', 'Downrange channel', {
+        type: 'channels_select',
+        action_id: 'value',
+        placeholder: plainText('Choose a downrange channel'),
+        ...(c.downrangeChannelId ? { initial_channel: c.downrangeChannelId } : {}),
+      }),
+      optional: true,
+      hint: plainText(
+        'Choose a public workspace channel and invite Yeti Man. Leave empty to disable downrange capture.',
+      ),
+    };
+    blocks.push(source, downrange);
   }
   if (r.step === 'review') {
     blocks.push(
       sectionBlock(
-        `*${text(c.regionName)}*\nTimezone: ${text(timezones.find((t) => t.value === c.timezone)?.label ?? c.timezone)}\n${c.aos.filter((a) => a.active).length} active AOs · ${c.seasons.length} seasons · ${c.bands.length} scoring bands\nAutomatic Backblast replies: ${c.replies ? 'On' : 'Off'}${c.sourceUserId ? `\nF3 Nation app user: <@${c.sourceUserId}>` : ''}`,
+        `*${text(c.regionName)}*\nTimezone: ${text(timezones.find((t) => t.value === c.timezone)?.label ?? c.timezone)}\n${c.aos.filter((a) => a.active).length} active AOs · ${c.seasons.length} seasons · ${c.bands.length} scoring bands\nAutomatic Backblast replies: ${c.replies ? 'On' : 'Off'}${c.sourceUserId ? `\nF3 Nation app user: <@${c.sourceUserId}>` : ''}\nDownrange channel: ${c.downrangeChannelId ? `<#${c.downrangeChannelId}>` : 'Disabled'}`,
       ),
     );
     const details = [

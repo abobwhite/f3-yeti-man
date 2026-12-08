@@ -8,6 +8,7 @@ import { createWizardService } from './configuration-wizard/service.ts';
 import type { AdminBackend } from './configuration-wizard/types.ts';
 import type { createWorkspaceContextProvider, WorkspaceContext } from './context.ts';
 import type { HandlerResult } from './dispatcher.ts';
+import { defaultDownrangeChannel } from './downrange-channel.ts';
 import type { F3Directory } from './f3-nation/directory.ts';
 import type { HomeResult } from './home-results.ts';
 import type { createOperationRepository, Operation } from './operations.ts';
@@ -52,6 +53,13 @@ export function registerConfigurationRuntime(options: {
     suggested: configuration.getSuggestedSetup,
     enqueue: options.operations.enqueue,
     directory: options.directory,
+    downrangeDefault: async (context, aoChannelIds) =>
+      defaultDownrangeChannel(
+        context,
+        await tenantSlack.channels(context),
+        contexts.assertActive,
+        aoChannelIds,
+      ),
   });
   registerSetupHandlers({ ...options, wizard });
   return async (job: Operation): Promise<HandlerResult> => {

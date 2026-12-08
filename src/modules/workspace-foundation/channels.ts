@@ -6,6 +6,12 @@ const slackId = z.string().regex(/^[A-Z][A-Z0-9]+$/);
 
 export interface ChannelClient extends MemberClient {
   conversations: {
+    list?(args: {
+      types: 'public_channel';
+      exclude_archived: true;
+      limit: number;
+      cursor?: string;
+    }): Promise<unknown>;
     info(args: { channel: string }): Promise<{
       ok?: boolean;
       channel?: {

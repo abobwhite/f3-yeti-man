@@ -21,6 +21,9 @@ export function scopedConfiguration(
         ...current,
         automaticBackblastRepliesEnabled: proposed.automaticBackblastRepliesEnabled,
         trustedF3BotUserId: proposed.trustedF3BotUserId,
+        ...(proposed.downrangeChannelId !== undefined
+          ? { downrangeChannelId: proposed.downrangeChannelId }
+          : {}),
       };
     case 'seasons':
     case 'scoring':
@@ -48,6 +51,8 @@ export function refreshSettingsEditor(current: Wizard, retained: Wizard): Wizard
     case 'integrations':
       next.content.replies = retained.content.replies;
       next.content.sourceUserId = retained.content.sourceUserId;
+      if (retained.content.downrangeChannelId !== undefined)
+        next.content.downrangeChannelId = retained.content.downrangeChannelId;
       break;
     case 'seasons': {
       const selected = retained.content.seasons.find((s) => s.id === retained.selectedSeasonId);
@@ -74,7 +79,7 @@ export function currentSettingsSummary(current: Wizard, retained: Wizard): strin
         .map((a) => a.name)
         .join(', ');
     case 'integrations':
-      return `Automatic Backblast replies ${current.content.replies ? 'On' : 'Off'}`;
+      return `Automatic Backblast replies ${current.content.replies ? 'On' : 'Off'} · Downrange ${current.content.downrangeChannelId ? `<#${current.content.downrangeChannelId}>` : 'Disabled'}`;
     case 'scoring':
     case 'seasons': {
       const selected = current.content.seasons.find((s) => s.id === retained.selectedSeasonId);

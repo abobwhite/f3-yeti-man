@@ -22,7 +22,7 @@ export function settingsHomeBlocks(configuration: ReadyConfiguration, adminUserI
     { type: 'divider' as const },
     {
       ...sectionBlock(
-        `*Integrations*\nAutomatic Backblast replies: ${configuration.automaticBackblastRepliesEnabled ? 'On' : 'Off'}${configuration.trustedF3BotUserId ? ` · <@${configuration.trustedF3BotUserId}>` : ''}`,
+        `*Integrations*\nAutomatic Backblast replies: ${configuration.automaticBackblastRepliesEnabled ? 'On' : 'Off'}${configuration.trustedF3BotUserId ? ` · <@${configuration.trustedF3BotUserId}>` : ''}\nDownrange channel: ${configuration.downrangeChannelId ? `<#${configuration.downrangeChannelId}>` : 'Disabled'}`,
       ),
       accessory: button('Edit', 'yeti_settings_integrations'),
     },
