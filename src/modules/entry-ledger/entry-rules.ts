@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { z } from 'zod';
+import { manualTemperatureSnapshot } from '../../shared/temperature-snapshot.ts';
 import type { ReadyConfiguration } from '../workspace-foundation/configuration.ts';
 import type { WorkspaceContext } from '../workspace-foundation/context.ts';
 import { type Entry, entrySchema, type SaveReceipt, sourceSchema } from './entry-repository.ts';
@@ -99,6 +100,20 @@ export function buildSavedEntry(
   seasonId: string,
   timestamp: Date,
 ): Entry {
+  const snapshot = before?.temperatureSnapshot;
+  if (snapshot?.origin === 'f3-nation' && temperatureF !== snapshot.scoringTemperatureF)
+    throw new Error('NATION_WEATHER_UPDATE_REQUIRED');
+  if (
+    snapshot?.origin === 'f3-nation' &&
+    before &&
+    ((['aoId', 'localDate', 'localStartTime', 'timezone', 'offset'] as const).some(
+      (field) => facts.workoutReference[field] !== before.workoutReference[field],
+    ) ||
+      facts.workoutReference.startAtUtc.getTime() !== before.workoutReference.startAtUtc.getTime())
+  )
+    throw new Error('NATION_EVENT_ATTACHMENT_REQUIRED');
+  const temperatureSnapshot =
+    snapshot?.origin === 'f3-nation' ? snapshot : manualTemperatureSnapshot(temperatureF);
   const entryId = before?.entryId ?? randomUUID();
   const pointsPerPax = pointsForTemperature(temperatureF, config.scoringBands);
   sumPoints(facts.paxUserIds.map(() => pointsPerPax));
@@ -111,6 +126,7 @@ export function buildSavedEntry(
     seasonId,
     ...facts,
     temperatureF,
+    temperatureSnapshot,
     sourceQUserIds: before?.sourceQUserIds ?? [...new Set(input.source?.qUserIds ?? [])],
     pointsPerPax,
     scoringPolicyId: config.scoringPolicyId,

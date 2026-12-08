@@ -4,17 +4,18 @@ Status: implementation is underway. GitHub Issues holds live task status; [PROGR
 
 Source: [V1 specification](../docs/spec/README.md), merged in [PR #1](https://github.com/abobwhite/f3-yeti-man/pull/1). Task list target: **GitHub Issues** in `abobwhite/f3-yeti-man`; do not create a duplicate `tasks/todo.md` checklist. The [spec task index](../docs/spec/implementation-tasks.md) and per-module tables link requirements back to issues.
 
-## Weather integration follow-up — December 7, 2026
+## Weather integration follow-up — December 8, 2026
 
-The [integration contract](../docs/spec/f3-nation-integration.md) F3API-08–11 now reflects merged upstream PR #1946 and foundation PR #102. GitHub Issues remains the status authority; this index adds follow-up slices without renumbering the original backlog.
+The [confirmed contract](../docs/spec/f3-nation-integration.md#nation-authoritative-weather-and-yeti-scoring-snapshots) F3API-08–15 replaces Nation-only storage with **Nation authoritative + immutable Yeti scoring snapshots**. It also adopts automatic capture/synchronization for unlocked seasons, rare unlinked manual entries, optional downrange capture/search and competition-timezone eligibility. GitHub Issues is the status authority; follow-up slices do not renumber the original backlog.
 
 | Slice | Prerequisites and boundary |
 |---|---|
-| [#106: read-only Backblast weather](https://github.com/abobwhite/f3-yeti-man/issues/106) | Merged foundation/upstream contracts; scoped actual-air candidates and explicit review states, unit/full-gate and bounded staging evidence. No capture activation or storage change. |
-| [#107: correction and cutover contract discovery](https://github.com/abobwhite/f3-yeti-man/issues/107) | Verify endpoint/permissions, metadata concurrency, recoverable coordination and historical scoring versions before splitting implementation tasks. Generic metadata upsert is insufficient evidence. |
-| [#34: runtime Backblast reconciliation](https://github.com/abobwhite/f3-yeti-man/issues/34) | Keep #31/#32/#33 blockers; consume the reviewed weather adapter through capture. Full weather ownership/prefill/write/storage transition requires #107 resolution and separately reviewed implementation acceptance. |
+| [#106: weather and scoring snapshot foundation](https://github.com/abobwhite/f3-yeti-man/issues/106) | Current PR #108: exact Nation readings, explicit whole-degree normalization, validated snapshot model and immutable manual-save history; existing source checks remain. Live captured-weather evidence is still pending. |
+| [#109: automatic create and synchronization](https://github.com/abobwhite/f3-yeti-man/issues/109) | Reviewed #106 plus trusted-source/parser/inbox #29/#30/#32; coordinate reconciliation #34 and source-change #35. No thread Save for usable weather, no-op/out-of-order convergence, only verified local identities, locked/archive/scoring fences. Split system ledger commands, durable intake and linked-event reconciliation into reviewed implementation slices. |
+| [#110: optional downrange configuration and attachment](https://github.com/abobwhite/f3-yeti-man/issues/110) | Reviewed #106; integrate #109 for automatic cross-post capture. Separate settings, official-event search/attachment and verified cross-post resolution slices. Exact current-workspace #downrange initial default; replace/clear/empty supported. |
+| [#107: safe Nation-first corrections](https://github.com/abobwhite/f3-yeti-man/issues/107) | Verify authorized update/conditional metadata semantics and remote/Mongo crash recovery before adapter/UX activation. This gates writes, not read-backed automation. Local snapshot retention removes the former upstream historical-version/storage-removal prerequisites. |
 
-Primary verification remains F3 Nation staging in `f3slackapptesters.slack.com`. Captured-weather live evidence is pending; production availability is not assumed. Preserve current local testing temperatures/manual controls until full cutover acceptance.
+Primary verification remains F3 Nation staging in `f3slackapptesters.slack.com`; never reset or mutate existing real data implicitly. Production availability is separate. Review each completed foundation slice before dependent implementation. Earlier manual-confirmation/direct-API/cross-region statements in the original task graph are superseded only by the linked confirmed contract; tenant, setup, archive, duplicate and season-lock constraints remain.
 
 ## Architecture and delivery constraints
 

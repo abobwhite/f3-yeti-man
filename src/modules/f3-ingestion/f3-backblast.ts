@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { roundingRule, scoringTemperature } from '../../shared/temperature-snapshot.ts';
 import type { F3NationClient } from '../workspace-foundation/f3-nation/client.ts';
 import { f3Id, f3Pages, f3Time, parseF3 } from '../workspace-foundation/f3-nation/directory.ts';
 
@@ -44,12 +45,14 @@ export type BackblastWeather =
   | {
       status: 'available';
       temperatureF: number;
+      scoringTemperatureF: number;
+      roundingRule: typeof roundingRule;
       source: 'nws' | 'open-meteo';
       observedAt: string;
     }
   | {
       status: 'review';
-      reason: 'MISSING' | 'UNAVAILABLE' | 'INVALID' | 'FRACTIONAL' | 'OUT_OF_RANGE';
+      reason: 'MISSING' | 'UNAVAILABLE' | 'INVALID' | 'OUT_OF_RANGE';
     };
 
 const weatherEnvelope = z.object({ weather: z.unknown().optional() });
@@ -74,8 +77,14 @@ function readWeather(meta: unknown): BackblastWeather {
   if (!captured.success) return { status: 'review', reason: 'INVALID' };
   const { temperature_f: temperatureF, source, observed_at: observedAt } = captured.data;
   if (temperatureF < -40 || temperatureF > 120) return { status: 'review', reason: 'OUT_OF_RANGE' };
-  if (!Number.isInteger(temperatureF)) return { status: 'review', reason: 'FRACTIONAL' };
-  return { status: 'available', temperatureF, source, observedAt };
+  return {
+    status: 'available',
+    temperatureF,
+    scoringTemperatureF: scoringTemperature(temperatureF),
+    roundingRule,
+    source,
+    observedAt,
+  };
 }
 
 export type F3BackblastRead =

@@ -1,5 +1,7 @@
 # Spec: F3 Slack ingestion — V1
 
+December 8 confirmed weather/downrange override: [F3API-08–15](f3-nation-integration.md#nation-authoritative-weather-and-yeti-scoring-snapshots) supersede the older whole-degree upstream-read/no-rounding, manual-confirmation-before-credit, never-update-confirmed-facts, no-weather-writes and cross-region deferrals where stated. Nation is authoritative for linked current weather; immutable Yeti snapshots preserve scoring history. New runtime behavior still needs its tracked implementation acceptance; this spec update does not activate it.
+
 December 2 integration update: [F3 Nation integration delta](f3-nation-integration.md) supersedes manual directory ownership and direct-API deferrals where applicable. Linked setups query canonical region/AO/schedule data and retain only local links/mappings; saved competition facts, locks, tenant isolation and audit remain unchanged.
 
 Module id: `f3-ingestion`. Status: proposed. Depends on: `entry-capture` (and its providers transitively).

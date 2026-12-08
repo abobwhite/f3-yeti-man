@@ -1,5 +1,6 @@
 import type { ClientSession, Db } from 'mongodb';
 import { z } from 'zod';
+import { temperatureSnapshotSchema } from '../../shared/temperature-snapshot.ts';
 import { assertWorkspaceContext, type WorkspaceContext } from '../workspace-foundation/context.ts';
 import { publishedEntry } from './published-scores.ts';
 import { temperatureSchema, workoutReferenceSchema } from './types.ts';
@@ -11,28 +12,36 @@ export const sourceSchema = z.object({
   role: z.enum(['preblast', 'backblast']),
   qUserIds: z.array(id).default([]),
 });
-export const entrySchema = z.object({
-  _id: z.uuid(),
-  schemaVersion: z.literal(1),
-  teamId: id,
-  regionId: z.uuid(),
-  entryId: z.uuid(),
-  seasonId: z.uuid(),
-  workoutReference: workoutReferenceSchema,
-  temperatureF: temperatureSchema,
-  paxUserIds: z.array(id).min(1),
-  sourceQUserIds: z.array(id),
-  pointsPerPax: z.number().int().nonnegative().safe(),
-  scoringPolicyId: z.uuid(),
-  scoringPolicyRevision: z.number().int().positive(),
-  generationId: z.string().min(1),
-  status: z.enum(['active', 'archived']),
-  version: z.number().int().positive(),
-  createdBy: id,
-  createdAt: z.date(),
-  updatedBy: id,
-  updatedAt: z.date(),
-});
+export const entrySchema = z
+  .object({
+    _id: z.uuid(),
+    schemaVersion: z.literal(1),
+    teamId: id,
+    regionId: z.uuid(),
+    entryId: z.uuid(),
+    seasonId: z.uuid(),
+    workoutReference: workoutReferenceSchema,
+    temperatureF: temperatureSchema,
+    temperatureSnapshot: temperatureSnapshotSchema.optional(),
+    paxUserIds: z.array(id).min(1),
+    sourceQUserIds: z.array(id),
+    pointsPerPax: z.number().int().nonnegative().safe(),
+    scoringPolicyId: z.uuid(),
+    scoringPolicyRevision: z.number().int().positive(),
+    generationId: z.string().min(1),
+    status: z.enum(['active', 'archived']),
+    version: z.number().int().positive(),
+    createdBy: id,
+    createdAt: z.date(),
+    updatedBy: id,
+    updatedAt: z.date(),
+  })
+  .refine(
+    (entry) =>
+      !entry.temperatureSnapshot ||
+      entry.temperatureF === entry.temperatureSnapshot.scoringTemperatureF,
+    { message: 'Entry scoring temperature must match its accepted snapshot.' },
+  );
 export type Entry = z.infer<typeof entrySchema>;
 export const receiptSchema = z.object({
   teamId: id,

@@ -114,7 +114,17 @@ const captured = {
 
 test('scoped Backblast weather preserves actual air temperature and observation provenance only', async () => {
   for (const source of ['nws', 'open-meteo']) {
-    for (const temperatureF of [-40, 0, 32, 120]) {
+    for (const [temperatureF, scoringTemperatureF] of [
+      [-40, -40],
+      [-20.5, -21],
+      [-0.5, -1],
+      [-0.1, 0],
+      [0, 0],
+      [20.6, 21],
+      [32, 32],
+      [32.5, 33],
+      [120, 120],
+    ]) {
       const result = await fixture({
         detail: {
           ...detail,
@@ -126,6 +136,8 @@ test('scoped Backblast weather preserves actual air temperature and observation 
       assert.deepEqual(result.weather, {
         status: 'available',
         temperatureF,
+        scoringTemperatureF,
+        roundingRule: 'nearest-integer-half-away-from-zero-v1',
         source,
         observedAt: captured.observed_at,
       });
@@ -134,7 +146,7 @@ test('scoped Backblast weather preserves actual air temperature and observation 
   }
 });
 
-test('weather requiring review never substitutes feels-like, rounds, leaks raw data or discards attendance', async () => {
+test('weather requiring review never substitutes feels-like, clamps or leaks raw data or discards attendance', async () => {
   for (const [meta, reason] of [
     [undefined, 'MISSING'],
     [null, 'MISSING'],
@@ -155,7 +167,6 @@ test('weather requiring review never substitutes feels-like, rounds, leaks raw d
     [{ weather: { ...captured, temperature_f: null } }, 'INVALID'],
     [{ weather: { ...captured, temperature_f: Number.NaN } }, 'INVALID'],
     [{ weather: { ...captured, temperature_f: Number.POSITIVE_INFINITY } }, 'INVALID'],
-    [{ weather: { ...captured, temperature_f: 31.5 } }, 'FRACTIONAL'],
     [{ weather: { ...captured, temperature_f: -40.1 } }, 'OUT_OF_RANGE'],
     [{ weather: { ...captured, temperature_f: -41 } }, 'OUT_OF_RANGE'],
     [{ weather: { ...captured, temperature_f: 121 } }, 'OUT_OF_RANGE'],

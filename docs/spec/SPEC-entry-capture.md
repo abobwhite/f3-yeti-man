@@ -1,5 +1,7 @@
 # Spec: Entry capture — V1
 
+December 8 confirmed weather/downrange override: [F3API-08–15](f3-nation-integration.md#nation-authoritative-weather-and-yeti-scoring-snapshots) supersede the older whole-degree upstream-read/no-rounding, manual-confirmation-before-credit, never-update-confirmed-facts, no-weather-writes and cross-region deferrals where stated. Nation is authoritative for linked current weather; immutable Yeti snapshots preserve scoring history. New runtime behavior still needs its tracked implementation acceptance; this spec update does not activate it.
+
 Module id: `entry-capture`. Status: proposed. Depends on: `entry-ledger`.
 Inherits [the common contract](SPEC-common.md).
 
