@@ -8,7 +8,7 @@
 - Read the selected issue's acceptance criteria and direct blockers before implementation. GitHub Issues is the task-status authority; `PROGRESS.md` is a short local handoff, not a second backlog.
 - Use `rg -n` and bounded reads for task IDs, requirement IDs and headings. Load more specs when dependencies require them; the 1–2 file target is not a correctness limit.
 - Module specs inherit `docs/spec/SPEC-common.md`; read its relevant contracts when they apply. Read related source/tests and one existing pattern before editing.
-- Work on one feature slice or a small dependent batch. Continue in the same chat while context is useful; hand off at a completed boundary or when switching areas. See [workflow details and prompt](docs/codex-workflow.md) only when needed.
+- Deliver coherent functional batches in substantially fewer PRs. Combine dependent implementation, UI and verification tasks within the same PR; do not impose per-issue, five-file or task-counter review boundaries. Review/merge approval applies between functional batches, not between internal subtasks. Continue in the same chat while context is useful; hand off at a completed boundary or when switching areas. See [workflow details and prompt](docs/codex-workflow.md) only when needed.
 
 ## Commands and verification
 

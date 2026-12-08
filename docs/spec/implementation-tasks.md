@@ -1,44 +1,25 @@
-# Implementation tasks — V1
+# Implementation tasks — consolidated active batches
 
-December 2 integration change: [#101](https://github.com/abobwhite/f3-yeti-man/issues/101) implements F3API-01–07’s linked directory/read-adapter foundation. T24–T30/C4 now follow [the F3 Nation integration delta](f3-nation-integration.md), which supersedes their old direct-API deferrals; automatic Slack ingestion remains unfinished and separately gated.
+December 8 user direction supersedes the old microtask graph and reporting-first ingestion gate. The six active issues are **#109 automatic capture, #107 manual Nation editing/linking, #26 manual reports/Share, #37 entry administration, #53 scheduled reports, and #81 operations/recovery**. See [the current plan](../../tasks/plan.md). Original issues below are retained as historical requirement traceability; consolidated acceptance lives in the parent issues. No per-microtask or five-file PR limit applies. Do not interpret closed-as-superseded issues as completed implementation.
 
-Status: issue backlog created at the user’s request on 2026-11-23; implementation is underway. GitHub Issues holds live task status; [PROGRESS.md](../../PROGRESS.md) records the current local handoff.
+---
 
-GitHub Issues is the task list target. This index links the 54 implementation tasks and 7 verification checkpoints; acceptance criteria, verification commands, likely files and external prerequisites live in each issue. The [implementation plan](../../tasks/plan.md) records execution rules and risks. There is no duplicate `tasks/todo.md` checklist.
+## Consolidation ownership
 
-## Weather integration follow-up — December 8, 2026
-
-The [confirmed contract](f3-nation-integration.md#nation-authoritative-weather-and-yeti-scoring-snapshots) F3API-08–15 replaces Nation-only storage with **Nation authoritative + immutable Yeti scoring snapshots**. It also adopts automatic capture/synchronization for unlocked seasons, rare unlinked manual entries, optional downrange capture/search and competition-timezone eligibility. GitHub Issues is the status authority; follow-up slices do not renumber the original backlog.
-
-| Slice | Prerequisites and boundary |
+| Active issue | Former issues whose remaining acceptance it owns |
 |---|---|
-| [#106: weather and scoring snapshot foundation](https://github.com/abobwhite/f3-yeti-man/issues/106) | Current PR #108: exact Nation readings, explicit whole-degree normalization, validated snapshot model and immutable manual-save history; existing source checks remain. Live captured-weather evidence is still pending. |
-| [#109: automatic create and synchronization](https://github.com/abobwhite/f3-yeti-man/issues/109) | Reviewed #106 plus trusted-source/parser/inbox #29/#30/#32; coordinate reconciliation #34 and source-change #35. No thread Save for usable weather, no-op/out-of-order convergence, only verified local identities, locked/archive/scoring fences. Split system ledger commands, durable intake and linked-event reconciliation into reviewed implementation slices. |
-| [#111: optional downrange channel setting](https://github.com/abobwhite/f3-yeti-man/issues/111) | Independent settings slice after merged PR #108; default/replace/clear/Cancel and shared setup/Integrations UI. Automatic listening remains separate. |
-| [#110: optional downrange configuration and attachment](https://github.com/abobwhite/f3-yeti-man/issues/110) | Reviewed #106; integrate #109 for automatic cross-post capture. Separate settings, official-event search/attachment and verified cross-post resolution slices. Exact current-workspace #downrange initial default; replace/clear/empty supported. |
-| [#107: safe Nation-first corrections](https://github.com/abobwhite/f3-yeti-man/issues/107) | Verify authorized update/conditional metadata semantics and remote/Mongo crash recovery before adapter/UX activation. This gates writes, not read-backed automation. Local snapshot retention removes the former upstream historical-version/storage-removal prerequisites. |
+| #109 | #29–#36, #101, #106 and automatic portions of #110 |
+| #107 | #110 manual search/attachment and #107 corrections |
+| #26 | #25, #27, #28, #41–#45 |
+| #37 | #38–#40, #52 |
+| #53 | #54–#61 |
+| #81 | #23, #24, #46–#51, #62, #91–#100 |
 
-Primary verification remains F3 Nation staging in `f3slackapptesters.slack.com`; never reset or mutate existing real data implicitly. Production availability is separate. Review each completed foundation slice before dependent implementation. Earlier manual-confirmation/direct-API/cross-region statements in the original task graph are superseded only by the linked confirmed contract; tenant, setup, archive, duplicate and season-lock constraints remain.
+#111 is complete via merged PR #112. Merged PR #108 provides the snapshot/read foundation; remaining live weather/source evidence belongs to #109. Former issue bodies retain original criteria and point to their consolidated owner. Closing as superseded uses `not_planned`; implemented completion requires actual evidence. No separate PR is required for internal steps in an active batch.
 
-## Dependency and execution rules
+## Historical task index
 
-- Each issue contains direct **Blocked by** and **Blocks** links in its body and matching native GitHub issue relationships. The graph has 79 edges and no cycles.
-- Start a task only when its linked blockers are complete. Milestone checkpoints preserve the six user priorities; tasks at one priority with satisfied blockers may run in parallel.
-- Foundation work in priority 1 is limited to the legitimate setup/isolation/ledger/runtime prerequisites for manual capture. Full admin UI is priority 2, admin entry browsing/cold-count reports are priority 5, and scheduled execution is priority 6.
-- Shared composition/provider files require coordination even when the graph permits parallel work. Keep the approved module dependency direction and record any necessary task split before expanding beyond about five files.
-- Tasks were initially created open. Close them only with acceptance/verification evidence; spec requirements remain authoritative and no issue authorizes paid provisioning or posts to real Slack channels by itself.
-
-## Milestone exits
-
-| Priority | Checkpoint | Required result |
-|---|---|---|
-| 1 | [C1 #16](https://github.com/abobwhite/f3-yeti-man/issues/16) | Manual entry capture and its minimum prerequisites verified before later priorities |
-| 2 | [C2 #24](https://github.com/abobwhite/f3-yeti-man/issues/24) | Complete admin configurations verified before later priorities |
-| 3 | [C3 #28](https://github.com/abobwhite/f3-yeti-man/issues/28) | Manual total-points leaderboard verified before later priorities |
-| 4 | [C4 #36](https://github.com/abobwhite/f3-yeti-man/issues/36) | Backblast and Preblast capture verified before later priorities |
-| 5 | [C5 #52](https://github.com/abobwhite/f3-yeti-man/issues/52) | Remaining non-scheduled V1 capabilities verified before later priorities |
-| 6 | [C6 #61](https://github.com/abobwhite/f3-yeti-man/issues/61) | Scheduled reporting verified before final rollout readiness |
-| Launch | [C7 #62](https://github.com/abobwhite/f3-yeti-man/issues/62) | Measured hosting, regional isolation and recovery evidence |
+The original task IDs, priority headings, checkpoints and dependencies below describe the November backlog. They preserve requirement traceability and do not control current sequencing or PR boundaries. Use the active issues and [current priorities](implementation-priorities.md) for execution. F3API-08–15 supersedes older direct-API deferrals and manual-confirmation requirements. GitHub Issues remains status authority; there is no duplicate `tasks/todo.md` checklist.
 
 ## Priority 1
 

@@ -2,15 +2,15 @@
 
 The root [AGENTS.md](../AGENTS.md) holds stable repo rules. [SPEC_INDEX.md](../SPEC_INDEX.md) routes to the 16 spec files; [PROGRESS.md](../PROGRESS.md) holds the current handoff. GitHub Issues remains the backlog so there is no second task checklist to synchronize.
 
-## Choose a small slice
+## Choose a functional batch
 
-Use one feature or a small dependent batch, often 2–3 tasks. The task count is a guideline: some issues already span enough work for one chat. Check the selected issue's direct blockers and acceptance criteria, then read the relevant spec sections and nearby source/tests. Expand context when a shared contract or dependency requires it.
+Use the active consolidated issue in [tasks/plan.md](../tasks/plan.md). The user prefers substantially fewer issues and larger functional PRs. Combine dependent storage, orchestration, UI and verification within the batch; do not split merely because of a task counter or file count. Preserve module/provider boundaries and test each internal step while iterating. Check the parent acceptance criteria and genuine upstream blockers, then read the relevant specs and nearby source/tests.
 
 Use `rg -n` to locate a task/requirement/heading and bounded file reads to inspect it. Avoid dumping every spec, all source files or the complete git log. Read a selected GitHub issue once per unchanged scope; refresh its state when blocker/status decisions require current evidence.
 
-Example next-slice prompt:
+Example next-batch prompt:
 
-> Implement T11 (GitHub issue #12), after confirming blockers #8 and #11 are complete. Use PROGRESS.md and the T11 section of docs/spec/implementation-tasks.md to find its requirements in SPEC-entry-ledger.md and SPEC-entry-capture.md. Read applicable common contracts. Run affected tests while iterating and npm run check once at the end. Update PROGRESS.md with evidence, commit the checked changes and open a PR for review. Wait for the user to approve the PR before merging or starting a dependent issue.
+> Implement consolidated automatic capture issue #109. Use PROGRESS.md and tasks/plan.md, verify the actual source/identity/timezone contracts, then combine trusted intake, automatic create/sync, downrange resolution, thread results and verification in the same functional PR. Run affected tests while iterating and npm run check once at the end. Update PROGRESS.md, commit/push the checked changes and open a draft PR. Wait for user approval before merging or starting a dependent batch.
 
 When continuing within a chat, name the next task and any changed scope instead of pasting the same specs again. Start a fresh chat at a feature boundary, when switching areas, or when stale context becomes a burden. Before switching, record the current state and verification in `PROGRESS.md`; the next chat should inspect the real working tree, including uncommitted changes.
 
