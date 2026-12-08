@@ -34,6 +34,12 @@ export function reviewSections(text: string) {
   return chunks.map(sectionBlock);
 }
 export function editorErrorMessage(code: string, entryId?: string): string {
+  if (
+    /NATION_ENTRY_READ_ONLY|NATION_WEATHER_UPDATE_REQUIRED|NATION_ATTENDANCE_UPDATE_REQUIRED|NATION_EVENT_ATTACHMENT_REQUIRED/.test(
+      code,
+    )
+  )
+    return 'This entry synchronizes from F3 Nation. Correct its weather and actual attendance in the Nation Backblast; Yeti will update it while the season is unlocked.';
   if (code === 'DRAFT_REVIEW_REQUIRED')
     return 'Your retained inputs were recovered into a fresh private form. Choose Review below to confirm current settings and the latest saved entry. Save becomes available after review.';
   if (/SCORING_UPDATE_IN_PROGRESS/.test(code))

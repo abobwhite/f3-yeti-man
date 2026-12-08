@@ -13,7 +13,13 @@ const instanceDetail = instanceRow.extend({
   isActive: z.boolean(),
   isPrivate: z.boolean(),
   backblastTs: z.number().nonnegative().nullish(),
-  org: z.object({ id: f3Id, parentId: f3Id }),
+  org: z.object({ id: f3Id, parentId: f3Id, name: z.string().min(1).max(300).optional() }),
+  location: z
+    .object({
+      latitude: z.number().min(-90).max(90).nullable(),
+      longitude: z.number().min(-180).max(180).nullable(),
+    })
+    .nullish(),
   paxCount: z.number().int().nonnegative(),
   fngCount: z.number().int().nonnegative(),
   meta: z.unknown().optional(),
@@ -39,6 +45,7 @@ export type BackblastLookup = {
   channelId: string;
   eventInstanceId?: number;
   localStartTime?: string;
+  source?: { teamId: string; channelId: string; messageTs: string; downrange: boolean };
 };
 export type ExternalAttendee = { f3UserId: number; label: string | null; isQ: boolean };
 export type BackblastWeather =
@@ -90,6 +97,8 @@ function readWeather(meta: unknown): BackblastWeather {
 export type F3BackblastRead =
   | {
       status: 'candidate';
+      aoName?: string;
+      coordinates?: { latitude: number; longitude: number };
       eventInstanceId: number;
       localDate: string;
       localStartTime: string;
@@ -158,9 +167,35 @@ export function createF3BackblastReader(api: F3NationClient, now = () => new Dat
           event.org.parentId !== input.regionId ||
           event.startDate !== input.localDate ||
           (input.localStartTime && time !== input.localStartTime) ||
-          event.slackChannels?.backblast?.channelId !== input.channelId
+          (!input.source?.downrange &&
+            event.slackChannels?.backblast?.channelId !== input.channelId)
         )
           return { status: 'review', reason: 'SOURCE_MISMATCH' };
+        if (input.source) {
+          const source = input.source;
+          if (source.channelId !== input.channelId)
+            return { status: 'review', reason: 'SOURCE_MISMATCH' };
+          if (source.downrange) {
+            const proof = z
+              .object({
+                downrange_posts: z
+                  .array(z.object({ team_id: z.string(), channel: z.string(), ts: z.string() }))
+                  .max(100),
+              })
+              .safeParse(event.meta);
+            if (
+              !proof.success ||
+              !proof.data.downrange_posts.some(
+                (p) =>
+                  p.team_id === source.teamId &&
+                  p.channel === source.channelId &&
+                  p.ts === source.messageTs,
+              )
+            )
+              return { status: 'review', reason: 'SOURCE_MISMATCH' };
+          } else if (Number(source.messageTs) !== event.backblastTs)
+            return { status: 'review', reason: 'SOURCE_MISMATCH' };
+        }
         if (!event.isActive || event.isPrivate || !event.backblastTs)
           return { status: 'review', reason: 'NOT_BACKBLAST' };
         const { attendance } = parseF3(
@@ -187,6 +222,16 @@ export function createF3BackblastReader(api: F3NationClient, now = () => new Dat
         return {
           status: 'candidate',
           eventInstanceId: id,
+          ...(event.org.name ? { aoName: event.org.name } : {}),
+          ...(typeof event.location?.latitude === 'number' &&
+          typeof event.location.longitude === 'number'
+            ? {
+                coordinates: {
+                  latitude: event.location.latitude,
+                  longitude: event.location.longitude,
+                },
+              }
+            : {}),
           localDate: event.startDate,
           localStartTime: time,
           attendees: [...attendees.values()],

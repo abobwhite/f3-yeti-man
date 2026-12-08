@@ -72,3 +72,7 @@ Use affected `node --test` files while iterating and `npm run check` at the code
 AO details render a **Workouts** heading below the Slack-channel input/help and compact ordinary-text day/time rows (for example, Monday · 05:00), without code blocks or full-width field columns, using full weekday names, Monday–Sunday ordering and ascending times within each day. An empty official schedule retains explicit-time guidance. This is display ordering, never a rewrite of upstream schedules or saved competition references.
 
 The AO channel-mapping screen shows every regional AO in a single list without pagination. Keep editor access and Slack modal size limits; API response pagination remains necessary to load the complete directory.
+
+## Automatic runtime implementation evidence
+
+The consolidated #109 branch implements trusted signed intake, exact local identity resolution, automatic transactional create/sync, bounded linked-source refresh, verified downrange matching and durable thread results. See [verification and remaining live checks](../verification/automatic-capture.md). Nation event location coordinates provide timezone evidence through offline boundary lookup; the confirmed competition timezone is a local-region fallback only. Foreign missing/ambiguous timezone stays review. This does not establish safe upstream corrections; #107 still gates Nation-first editing and explicit manual adoption.

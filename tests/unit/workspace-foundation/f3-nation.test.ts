@@ -194,3 +194,18 @@ test('setup includes only organizations with active public first-F workouts, not
     [20, 24],
   );
 });
+
+test('a failed Nation read exposes only a numeric HTTP status for exact missing identity handling', async () => {
+  const client = createF3NationClient({
+    fetch: async () => new Response('private upstream error body', { status: 404 }),
+  });
+  await assert.rejects(
+    () => client.get('/v1/slack/user/TONE/UPAX', {}, true),
+    (error: unknown) =>
+      error instanceof Error &&
+      error.message === 'F3_API_UNAVAILABLE' &&
+      'status' in error &&
+      error.status === 404 &&
+      !error.message.includes('private'),
+  );
+});

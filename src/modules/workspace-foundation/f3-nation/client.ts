@@ -40,7 +40,8 @@ export function createF3NationClient(options: Options = {}) {
           signal: AbortSignal.timeout(2000),
         });
         if (response.status === 429) throw new Error('F3_API_RATE_LIMITED');
-        if (!response.ok) throw new Error('F3_API_UNAVAILABLE');
+        if (!response.ok)
+          throw Object.assign(new Error('F3_API_UNAVAILABLE'), { status: response.status });
         if (Number(response.headers.get('content-length')) > maximumBytes)
           throw new Error('F3_API_INVALID_RESPONSE');
         const reader = response.body?.getReader();

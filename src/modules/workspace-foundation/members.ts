@@ -17,6 +17,7 @@ export interface MemberClient {
         team_id?: string;
         deleted?: boolean;
         is_bot?: boolean;
+        bot_id?: string;
         is_app_user?: boolean;
         name?: string;
         real_name?: string;

@@ -142,3 +142,18 @@ test('channel mapping changes require reopening; historical review blocks remain
     if (block.type === 'section') assert.ok(block.text.text.length <= 3000);
   }
 });
+
+test('Nation-backed entry modification explains the upstream correction path until safe write-back is available', () => {
+  const f = fixture();
+  assert.throws(
+    () =>
+      modifySeed(
+        { ...f.entry, nationReference: { eventInstanceId: 30 } } as never,
+        false,
+        f.config,
+        'CAO',
+        f.now,
+      ),
+    /NATION_ENTRY_READ_ONLY/,
+  );
+});

@@ -3,8 +3,18 @@ import type { WorkspaceContext } from '../workspace-foundation/context.ts';
 import type { createMessageViews, MessageReference } from './message-views.ts';
 import { renderSummary, type SummaryState, savedConfirmation, summaryLink } from './summary.ts';
 
+export class AutomaticDeliverySuppressed extends Error {
+  constructor() {
+    super('AUTOMATIC_DELIVERY_SUPPRESSED');
+  }
+}
+
 export interface SummarySlackClient {
-  post(channelId: string, message: ReturnType<typeof renderSummary>): Promise<MessageReference>;
+  post(
+    channelId: string,
+    message: ReturnType<typeof renderSummary>,
+    threadTs?: string,
+  ): Promise<MessageReference>;
   update(
     reference: MessageReference,
     message: { text: string; blocks: ReturnType<typeof renderSummary>['blocks'] },
@@ -44,7 +54,7 @@ export function createSummaryDelivery(options: {
   ): Promise<void>;
   reserveSlot(context: WorkspaceContext, now: Date): Promise<number>;
   deferSlot(context: WorkspaceContext, until: Date): Promise<void>;
-  slack(context: WorkspaceContext): Promise<SummarySlackClient>;
+  slack(context: WorkspaceContext, state?: SummaryState): Promise<SummarySlackClient>;
   now?: () => Date;
 }) {
   const now = options.now ?? (() => new Date());
@@ -80,7 +90,6 @@ export function createSummaryDelivery(options: {
       let releaseStatus: 'idle' | 'uncertain' = 'idle';
       try {
         if (view.detailsRequested === undefined || !view.canonical) return;
-        const client = await options.slack(context);
         const wait = await options.reserveSlot(context, now());
         if (wait > 0) {
           await options.views.deferDetails(context, view, new Date(now().getTime() + wait));
@@ -89,6 +98,7 @@ export function createSummaryDelivery(options: {
         const state = await options.loadState(context, entryId);
         if (state.channelId !== view.canonical.channelId) return;
         await options.authorizeDestination(context, state.channelId, 'destination');
+        const client = await options.slack(context, state);
         if (!(await options.views.markSending(context, view, now()))) return;
         remoteStarted = true;
         await client.update(
@@ -132,15 +142,15 @@ export function createSummaryDelivery(options: {
       }
       let sending = false;
       try {
-        const client = await options.slack(context);
         const wait = await options.reserveSlot(context, now());
         if (wait > 0) {
-          await options.outbox.finish(context, job, 'pending', now(), wait);
+          await options.outbox.deferUnattempted(context, job, now(), wait);
           return;
         }
         // Reload after acquiring serialization/rate-limit boundaries. Job revisions are hints only.
         const state = await options.loadState(context, job.entryId);
         await options.authorizeDestination(context, state.channelId, 'destination');
+        const client = await options.slack(context, state);
         const message = renderSummary(state, {
           expanded: view.detailsExpanded,
           revision: view.detailsRevision,
@@ -157,7 +167,11 @@ export function createSummaryDelivery(options: {
           await client.update(canonical, message);
         else {
           const old = canonical;
-          canonical = await client.post(state.channelId, message);
+          canonical = await client.post(
+            state.channelId,
+            message,
+            state.entry.nationReference?.source.messageTs,
+          );
           if (old) previous.push(old);
           // Persist the new canonical reference before refreshing any older locations.
           pending = [...previous];
@@ -207,6 +221,12 @@ export function createSummaryDelivery(options: {
         sending = false;
         await options.outbox.finish(context, job, 'succeeded', now());
       } catch (error) {
+        if (error instanceof AutomaticDeliverySuppressed) {
+          sending = false;
+          await options.views.release(context, view, 'idle');
+          await options.outbox.finish(context, job, 'suppressed', now());
+          return;
+        }
         const delay = retryDelay(error);
         if (delay !== null) await options.deferSlot(context, new Date(now().getTime() + delay));
         const uncertain = sending && delay === null;
@@ -217,7 +237,7 @@ export function createSummaryDelivery(options: {
           job,
           uncertain ? 'uncertain' : 'pending',
           now(),
-          delay ?? 1000,
+          delay === null ? 1000 : delay + 1100,
         );
       } finally {
         if (!sending) await options.views.release(context, view, 'idle');

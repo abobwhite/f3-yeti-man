@@ -26,6 +26,7 @@ export function createAutomaticReplyDispatcher(options: {
       context: WorkspaceContext,
       expectedRevision: number,
       initiate: () => Promise<T>,
+      fence?: (session: ClientSession) => Promise<void>,
     ): Promise<{ status: 'suppressed' } | { status: 'initiated'; response: T }> {
       assertWorkspaceContext(context);
       const session = options.client.startSession();
@@ -39,6 +40,7 @@ export function createAutomaticReplyDispatcher(options: {
           return { status: 'suppressed' };
         }
         await options.configuration.assertConfigured(context, expectedRevision, session);
+        await fence?.(session);
         // assertConfigured holds the document write fence, shared by settings saves.
         // There must be no await between this permission check and request initiation.
         initiated = true;
@@ -54,7 +56,16 @@ export function createAutomaticReplyDispatcher(options: {
         return { status: 'initiated', response: result.value };
       } catch (error) {
         if (session.inTransaction()) await session.abortTransaction();
-        if (initiated) throw new Error('AUTOMATIC_REPLY_OUTCOME_UNCERTAIN', { cause: error });
+        if (
+          initiated &&
+          !(
+            typeof error === 'object' &&
+            error !== null &&
+            'retryAfter' in error &&
+            Number(error.retryAfter) > 0
+          )
+        )
+          throw new Error('AUTOMATIC_REPLY_OUTCOME_UNCERTAIN', { cause: error });
         throw error;
       } finally {
         await session.endSession();

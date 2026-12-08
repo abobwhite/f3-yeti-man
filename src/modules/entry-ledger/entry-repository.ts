@@ -2,16 +2,14 @@ import type { ClientSession, Db } from 'mongodb';
 import { z } from 'zod';
 import { temperatureSnapshotSchema } from '../../shared/temperature-snapshot.ts';
 import { assertWorkspaceContext, type WorkspaceContext } from '../workspace-foundation/context.ts';
+import { sourceSchema } from './entry-source.ts';
+import { nationReferenceSchema } from './nation-reference.ts';
 import { publishedEntry } from './published-scores.ts';
 import { temperatureSchema, workoutReferenceSchema } from './types.ts';
 
 const id = z.string().regex(/^[A-Z][A-Z0-9]+$/);
-export const sourceSchema = z.object({
-  channelId: id,
-  messageTs: z.string().regex(/^\d+\.\d+$/),
-  role: z.enum(['preblast', 'backblast']),
-  qUserIds: z.array(id).default([]),
-});
+
+export { sourceSchema } from './entry-source.ts';
 export const entrySchema = z
   .object({
     _id: z.uuid(),
@@ -23,7 +21,8 @@ export const entrySchema = z
     workoutReference: workoutReferenceSchema,
     temperatureF: temperatureSchema,
     temperatureSnapshot: temperatureSnapshotSchema.optional(),
-    paxUserIds: z.array(id).min(1),
+    paxUserIds: z.array(id),
+    nationReference: nationReferenceSchema.optional(),
     sourceQUserIds: z.array(id),
     pointsPerPax: z.number().int().nonnegative().safe(),
     scoringPolicyId: z.uuid(),
@@ -36,6 +35,18 @@ export const entrySchema = z
     updatedBy: id,
     updatedAt: z.date(),
   })
+  .refine((entry) => entry.paxUserIds.length > 0 || !!entry.nationReference, {
+    message: 'Only Nation-backed entries may have no remaining local attendees.',
+  })
+  .refine(
+    (entry) =>
+      !entry.nationReference ||
+      (entry.temperatureSnapshot?.origin === 'f3-nation' &&
+        entry.nationReference.eventInstanceId === entry.temperatureSnapshot.eventInstanceId &&
+        entry.nationReference.regionId === entry.temperatureSnapshot.regionId &&
+        entry.nationReference.aoId === entry.temperatureSnapshot.aoId),
+    { message: 'Nation reference and snapshot must agree.' },
+  )
   .refine(
     (entry) =>
       !entry.temperatureSnapshot ||
@@ -138,6 +149,23 @@ export function createEntryRepository(db: Db) {
       return decode(
         await entries.findOne({ ...scope(context), entryId: link.entryId }, { session }),
         session,
+      );
+    },
+    async linkSource(
+      context: WorkspaceContext,
+      source: z.infer<typeof sourceSchema>,
+      entryId: string,
+      session: ClientSession,
+    ) {
+      await db.collection('entrySources').insertOne(
+        {
+          ...sourceSchema.parse(source),
+          ...scope(context),
+          entryId,
+          attachedBy: context.actorUserId,
+          attachedAt: new Date(),
+        },
+        { session },
       );
     },
     async receipt(context: WorkspaceContext, operationKey: string, session?: ClientSession) {

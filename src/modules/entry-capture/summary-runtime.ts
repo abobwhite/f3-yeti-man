@@ -1,17 +1,28 @@
 import type { App } from '@slack/bolt';
+import type { WebClient } from '@slack/web-api';
 import type { Db } from 'mongodb';
 import { z } from 'zod';
 import type { createEntryProvider } from '../entry-ledger/entries.ts';
 import { createSummaryOutbox } from '../entry-ledger/summary-outbox.ts';
+import type { createAutomaticReplyDispatcher } from '../workspace-foundation/automatic-replies.ts';
 import {
   requirePublicLocalChannel,
   requirePublicLocalDestination,
 } from '../workspace-foundation/channels.ts';
-import type { createWorkspaceContextProvider } from '../workspace-foundation/context.ts';
+import type { createConfigurationProvider } from '../workspace-foundation/configuration.ts';
+import {
+  type createWorkspaceContextProvider,
+  isAutomationContext,
+  type WorkspaceContext,
+} from '../workspace-foundation/context.ts';
 import type { createInstallationStore } from '../workspace-foundation/installations.ts';
 import type { createOperationRepository } from '../workspace-foundation/operations.ts';
 import { createMessageViews } from './message-views.ts';
-import { createSummaryDelivery, startSummaryWorker } from './summary-delivery.ts';
+import {
+  AutomaticDeliverySuppressed,
+  createSummaryDelivery,
+  startSummaryWorker,
+} from './summary-delivery.ts';
 
 export function createSummaryRuntime(options: {
   db: Db;
@@ -21,6 +32,12 @@ export function createSummaryRuntime(options: {
   installations: ReturnType<typeof createInstallationStore>;
   operations: ReturnType<typeof createOperationRepository>;
   entries: ReturnType<typeof createEntryProvider>;
+  configuration?: Pick<
+    ReturnType<typeof createConfigurationProvider>,
+    'readIngestionConfiguration'
+  >;
+  automaticReplies?: ReturnType<typeof createAutomaticReplyDispatcher>;
+  deliveryClient?(token: string): Pick<WebClient, 'chat' | 'users' | 'conversations'>;
 }) {
   const outbox = createSummaryOutbox(options.db);
   const views = createMessageViews(options.db);
@@ -33,6 +50,33 @@ export function createSummaryRuntime(options: {
     if (!installation.bot?.token) throw new Error('INSTALLATION_UNAVAILABLE');
     return installation.bot.token;
   }
+  async function initiate<T>(
+    context: WorkspaceContext,
+    channelId: string,
+    send: () => Promise<T>,
+    trustedBotUserId?: string,
+  ): Promise<T> {
+    if (!isAutomationContext(context)) return send();
+    try {
+      if (!options.configuration || !options.automaticReplies)
+        throw new AutomaticDeliverySuppressed();
+      const config = await options.configuration.readIngestionConfiguration(context);
+      if (trustedBotUserId !== config.trustedF3BotUserId) throw new AutomaticDeliverySuppressed();
+      if (
+        config.downrangeChannelId !== channelId &&
+        !config.aos.some((a) => a.active && a.channelId === channelId)
+      )
+        throw new AutomaticDeliverySuppressed();
+      const result = await options.automaticReplies.dispatch(context, config.revision, send);
+      if (result.status === 'suppressed') throw new AutomaticDeliverySuppressed();
+      return result.response;
+    } catch (error) {
+      if (error instanceof Error && error.message === 'AUTOMATIC_REPLY_OUTCOME_UNCERTAIN')
+        throw error;
+      if (typeof error === 'object' && error !== null && 'retryAfter' in error) throw error;
+      throw new AutomaticDeliverySuppressed();
+    }
+  }
   const delivery = createSummaryDelivery({
     views,
     outbox,
@@ -40,19 +84,20 @@ export function createSummaryRuntime(options: {
     loadState: options.entries.getSummaryState,
     authorizeDestination: async (context, channelId, purpose) => {
       const botToken = await token(context.teamId);
+      const web = isAutomationContext(context)
+        ? (options.deliveryClient?.(botToken) ?? options.app.client)
+        : options.app.client;
       const client = {
         users: {
-          info: (args: { user: string }) =>
-            options.app.client.users.info({ ...args, token: botToken }),
+          info: (args: { user: string }) => web.users.info({ ...args, token: botToken }),
         },
         conversations: {
-          info: (args: { channel: string }) =>
-            options.app.client.conversations.info({ ...args, token: botToken }),
+          info: (args: { channel: string }) => web.conversations.info({ ...args, token: botToken }),
           members: (args: { channel: string; cursor?: string; limit?: number }) =>
-            options.app.client.conversations.members({ ...args, token: botToken }),
+            web.conversations.members({ ...args, token: botToken }),
         },
       };
-      if (purpose === 'previous') {
+      if (purpose === 'previous' || isAutomationContext(context)) {
         await requirePublicLocalChannel(context, channelId, client, options.contexts.assertActive);
         return;
       }
@@ -65,28 +110,44 @@ export function createSummaryRuntime(options: {
       );
     },
     reserveSlot: (context, now) => options.operations.reserveDeliverySlot(context, now, 1100),
-    slack: async (context) => {
+    slack: async (context, state) => {
       const botToken = await token(context.teamId);
+      const web = isAutomationContext(context)
+        ? (options.deliveryClient?.(botToken) ?? options.app.client)
+        : options.app.client;
       return {
-        async post(channelId, message) {
-          const result = await options.app.client.chat.postMessage({
-            token: botToken,
-            channel: channelId,
-            ...message,
-            unfurl_links: false,
-            unfurl_media: false,
-          });
+        async post(channelId, message, threadTs) {
+          const result = await initiate(
+            context,
+            channelId,
+            () =>
+              web.chat.postMessage({
+                token: botToken,
+                channel: channelId,
+                ...(threadTs ? { thread_ts: threadTs } : {}),
+                ...message,
+                unfurl_links: false,
+                unfurl_media: false,
+              }),
+            state?.entry.nationReference?.trustedBotUserId,
+          );
           if (!result.ok || result.channel !== channelId || !result.ts)
             throw new Error('SLACK_OUTCOME_UNKNOWN');
           return { channelId, messageTs: result.ts };
         },
         async update(reference, message) {
-          const result = await options.app.client.chat.update({
-            token: botToken,
-            channel: reference.channelId,
-            ts: reference.messageTs,
-            ...message,
-          });
+          const result = await initiate(
+            context,
+            reference.channelId,
+            () =>
+              web.chat.update({
+                token: botToken,
+                channel: reference.channelId,
+                ts: reference.messageTs,
+                ...message,
+              }),
+            state?.entry.nationReference?.trustedBotUserId,
+          );
           if (!result.ok) throw new Error('SLACK_OUTCOME_UNKNOWN');
         },
       };
@@ -152,11 +213,13 @@ export function createSummaryRuntime(options: {
       }
       const next = await outbox.next();
       if (!next) return;
-      const context = await options.contexts.resolveWorkspaceContext({
-        teamId: next.teamId,
-        actorUserId: next.actorUserId,
-        appId: options.appId,
-      });
+      const context = next.automatic
+        ? await options.contexts.resolveAutomationContext(next.teamId)
+        : await options.contexts.resolveWorkspaceContext({
+            teamId: next.teamId,
+            actorUserId: next.actorUserId,
+            appId: options.appId,
+          });
       if (context.regionId !== next.regionId) throw new Error('SUMMARY_TENANT_MAPPING_CHANGED');
       await delivery.deliver(context, next.operationKey);
     },

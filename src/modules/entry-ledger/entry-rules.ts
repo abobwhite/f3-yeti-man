@@ -112,6 +112,11 @@ export function buildSavedEntry(
       facts.workoutReference.startAtUtc.getTime() !== before.workoutReference.startAtUtc.getTime())
   )
     throw new Error('NATION_EVENT_ATTACHMENT_REQUIRED');
+  if (
+    before?.nationReference &&
+    JSON.stringify([...facts.paxUserIds].sort()) !== JSON.stringify([...before.paxUserIds].sort())
+  )
+    throw new Error('NATION_ATTENDANCE_UPDATE_REQUIRED');
   const temperatureSnapshot =
     snapshot?.origin === 'f3-nation' ? snapshot : manualTemperatureSnapshot(temperatureF);
   const entryId = before?.entryId ?? randomUUID();
@@ -127,6 +132,7 @@ export function buildSavedEntry(
     ...facts,
     temperatureF,
     temperatureSnapshot,
+    ...(before?.nationReference ? { nationReference: before.nationReference } : {}),
     sourceQUserIds: before?.sourceQUserIds ?? [...new Set(input.source?.qUserIds ?? [])],
     pointsPerPax,
     scoringPolicyId: config.scoringPolicyId,

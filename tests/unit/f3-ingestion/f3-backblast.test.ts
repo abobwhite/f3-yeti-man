@@ -200,3 +200,70 @@ test('captured weather never bypasses instance scope, Backblast evidence or actu
     { status: 'review', reason: 'SOURCE_MISMATCH' },
   );
 });
+
+test('automatic reads prove exact original or downrange source and expose official coordinate context', async () => {
+  const enriched = {
+    ...detail,
+    backblastTs: 1796200000.000001,
+    org: { ...detail.org, name: 'Test AO' },
+    location: { latitude: 32.78, longitude: -79.93 },
+    meta: {
+      weather: captured,
+      downrange_posts: [{ team_id: 'THOME', channel: 'CDR', ts: '1796200001.000001' }],
+    },
+  };
+  const reader = fixture({ detail: enriched }).reader;
+  const local = await reader.read({
+    ...input,
+    eventInstanceId: 30,
+    source: { teamId: 'THOME', channelId: 'CAO', messageTs: '1796200000.000001', downrange: false },
+  });
+  assert.equal(local.status, 'candidate');
+  if (local.status === 'candidate') {
+    assert.deepEqual(local.coordinates, { latitude: 32.78, longitude: -79.93 });
+    assert.equal(local.aoName, 'Test AO');
+  }
+  assert.deepEqual(
+    await reader.read({
+      ...input,
+      eventInstanceId: 30,
+      source: {
+        teamId: 'THOME',
+        channelId: 'CAO',
+        messageTs: '1796200000.000002',
+        downrange: false,
+      },
+    }),
+    { status: 'review', reason: 'SOURCE_MISMATCH' },
+  );
+  assert.equal(
+    (
+      await reader.read({
+        ...input,
+        channelId: 'CDR',
+        eventInstanceId: 30,
+        source: {
+          teamId: 'THOME',
+          channelId: 'CDR',
+          messageTs: '1796200001.000001',
+          downrange: true,
+        },
+      })
+    ).status,
+    'candidate',
+  );
+  assert.deepEqual(
+    await reader.read({
+      ...input,
+      channelId: 'CDR',
+      eventInstanceId: 30,
+      source: {
+        teamId: 'TFOREIGN',
+        channelId: 'CDR',
+        messageTs: '1796200001.000001',
+        downrange: true,
+      },
+    }),
+    { status: 'review', reason: 'SOURCE_MISMATCH' },
+  );
+});

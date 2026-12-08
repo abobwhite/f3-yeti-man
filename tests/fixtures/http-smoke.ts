@@ -21,17 +21,22 @@ async function close(server: Server) {
     );
 }
 export async function httpSmoke(
-  options: { seedProfile?: unknown; downrangeChannelId?: string } = {},
+  options: {
+    seedProfile?: unknown;
+    downrangeChannelId?: string;
+    nationMessage?: Record<string, unknown>;
+    nationRead?: (url: URL) => unknown;
+  } = {},
 ) {
   const harness = await openIntegrationDatabase();
   const views = new Map<string, Record<string, unknown>>();
   const messages = new Map<
     string,
-    { channel: string; ts: string; text: string; blocks: unknown[] }
+    { channel: string; ts: string; text: string; blocks: unknown[]; thread_ts?: string }
   >();
   const privateMessages = new Map<
     string,
-    { channel: string; ts: string; text: string; blocks: unknown[] }
+    { channel: string; ts: string; text: string; blocks: unknown[]; thread_ts?: string }
   >();
   const methods: string[] = [];
   const responses: Record<string, unknown>[] = [];
@@ -77,11 +82,25 @@ export async function httpSmoke(
           id: args.user,
           team_id: 'TLOCAL',
           deleted: false,
-          is_bot: args.user === 'UBOT',
+          is_bot: args.user === 'UBOT' || (options.nationMessage && args.user === 'UF3') === true,
+          ...(args.user === 'UF3' ? { bot_id: 'BF3' } : {}),
           is_app_user: false,
           is_admin: args.user === 'UADMIN',
         },
       };
+    if (method === 'users.list')
+      result = {
+        ok: true,
+        members: ['UPAX', 'UOTHER', 'UADMIN'].map((id) => ({
+          id,
+          team_id: 'TLOCAL',
+          deleted: false,
+          is_bot: false,
+        })),
+        response_metadata: { next_cursor: '' },
+      };
+    if (method === 'conversations.history')
+      result = { ok: true, messages: options.nationMessage ? [options.nationMessage] : [] };
     if (method === 'conversations.list')
       result = {
         ok: true,
@@ -118,6 +137,7 @@ export async function httpSmoke(
       const message = {
         channel: args.channel.startsWith('U') ? `D${args.channel}` : args.channel,
         ts,
+        ...(args.thread_ts ? { thread_ts: args.thread_ts } : {}),
         text: args.text,
         blocks: typeof args.blocks === 'string' ? JSON.parse(args.blocks) : args.blocks,
       };
@@ -132,6 +152,7 @@ export async function httpSmoke(
       if (message) {
         Object.assign(message, {
           text: args.text,
+          ...(args.thread_ts ? { thread_ts: args.thread_ts } : {}),
           blocks: typeof args.blocks === 'string' ? JSON.parse(args.blocks) : args.blocks,
         });
         result = { ok: true, channel: args.channel, ts: args.ts };
@@ -159,6 +180,8 @@ export async function httpSmoke(
     if (authorization && authorization !== 'Bearer synthetic-http-fixture-key')
       throw new Error('UNEXPECTED_HTTP_SMOKE_CREDENTIAL');
     f3Requests.push(url);
+    const nation = options.nationRead?.(url);
+    if (nation !== undefined) return Response.json(nation);
     const org = {
       id: 10,
       parentId: null,
@@ -348,6 +371,19 @@ export async function httpSmoke(
     runtime,
     base,
     send,
+    async event(body: unknown, timestamp = String(Math.floor(Date.now() / 1000))) {
+      const raw = JSON.stringify(body);
+      const signature = `v0=${createHmac('sha256', settings.SLACK_SIGNING_SECRET).update(`v0:${timestamp}:${raw}`).digest('hex')}`;
+      return fetch(`${base}/slack/events`, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          'x-slack-request-timestamp': timestamp,
+          'x-slack-signature': signature,
+        },
+        body: raw,
+      });
+    },
     payload,
     async command(actor: string, channel: string, text = 'log') {
       return send(
