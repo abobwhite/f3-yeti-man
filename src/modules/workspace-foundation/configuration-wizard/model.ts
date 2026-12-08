@@ -75,6 +75,7 @@ export const wizardSchema = z.object({
     bands: z.array(z.object({ id: z.uuid(), minF: text, maxF: text, points: text })),
     replies: z.boolean(),
     sourceUserId: text,
+    downrangeChannelId: text.optional(),
   }),
 });
 export type Wizard = z.infer<typeof wizardSchema>;
@@ -143,6 +144,9 @@ export function initialWizard(
       })),
       replies: value.automaticBackblastRepliesEnabled,
       sourceUserId: value.trustedF3BotUserId ?? '',
+      ...(value.downrangeChannelId !== undefined
+        ? { downrangeChannelId: value.downrangeChannelId ?? '' }
+        : {}),
     },
   });
 }
@@ -200,7 +204,10 @@ export function mergeWizardValues(before: Wizard, raw: unknown): Wizard {
     for (const b of s.content.bands) {
       for (const k of ['minF', 'maxF', 'points'] as const) set(b, k, read(`band:${b.id}:${k}`));
     }
-  if (s.route.step === 'integrations') set(s.content, 'sourceUserId', read('source_user'));
+  if (s.route.step === 'integrations') {
+    set(s.content, 'sourceUserId', read('source_user'));
+    set(s.content, 'downrangeChannelId', read('downrange_channel'));
+  }
   if (s.route.step === 'administrators' && s.admins) {
     const selected = values.admins?.value?.selected_users;
     if (selected) s.admins.adminUserIds = selected;
@@ -248,6 +255,9 @@ export function wizardProposal(s: Wizard): AdminProposal {
         points: number(b.points),
       })),
       automaticBackblastRepliesEnabled: s.content.replies,
+      ...(s.content.downrangeChannelId !== undefined
+        ? { downrangeChannelId: s.content.downrangeChannelId || null }
+        : {}),
       ...(s.content.sourceUserId ? { trustedF3BotUserId: s.content.sourceUserId } : {}),
     },
     seasons: s.content.seasons.map((season) => ({

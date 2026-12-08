@@ -2,7 +2,10 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { ClientSession } from 'mongodb';
 import { defaultScoringBands } from '../../../src/modules/entry-ledger/scoring.ts';
-import type { SetupInput } from '../../../src/modules/workspace-foundation/configuration.ts';
+import type {
+  ReadyConfiguration,
+  SetupInput,
+} from '../../../src/modules/workspace-foundation/configuration.ts';
 import { wizardError } from '../../../src/modules/workspace-foundation/configuration-wizard/errors.ts';
 import type { Wizard } from '../../../src/modules/workspace-foundation/configuration-wizard/model.ts';
 import {
@@ -12,6 +15,7 @@ import {
   timezones,
 } from '../../../src/modules/workspace-foundation/configuration-wizard/model.ts';
 import type { ConfigurationDraft } from '../../../src/modules/workspace-foundation/configuration-wizard/repository.ts';
+import { manualFixture } from '../../fixtures/manual-entry.ts';
 
 function present<T>(value: T | undefined): T {
   assert.ok(value !== undefined);
@@ -60,7 +64,12 @@ test('read-only scores, forged IDs/times and invalid scoring partitions cannot b
 
 import { createWizardService } from '../../../src/modules/workspace-foundation/configuration-wizard/service.ts';
 
-function serviceFixture() {
+function serviceFixture(
+  options: {
+    configuration?: ReadyConfiguration;
+    downrangeDefault?: () => Promise<string | null>;
+  } = {},
+) {
   let stored: ConfigurationDraft;
   let saving = false;
   let fail = '';
@@ -107,7 +116,11 @@ function serviceFixture() {
     },
   };
   const backend = {
-    load: async () => ({ configuration: undefined, seasons: [], scoringReadOnly: false }),
+    load: async () => ({
+      configuration: options.configuration,
+      seasons: [],
+      scoringReadOnly: false,
+    }),
     prepare: async (_c: unknown, input: SetupInput) => {
       assert.equal(saving, false);
       calls.push('prepare');
@@ -137,6 +150,7 @@ function serviceFixture() {
       return { _id: crypto.randomUUID(), operationKey: 'test', status: 'pending' as const };
     },
     now: () => clock,
+    ...(options.downrangeDefault ? { downrangeDefault: options.downrangeDefault } : {}),
   });
   return {
     service,
@@ -458,4 +472,62 @@ test('removed directory controls and forged manual fields cannot change API-owne
     },
   });
   assert.deepEqual(next.content.aos, s.content.aos);
+});
+
+test('new Integrations drafts propose a default only for undecided settings; saved clears and choices are never rediscovered', async () => {
+  let lookups = 0;
+  for (const choice of [undefined, null, 'CCHOSEN'] as const) {
+    const configuration = {
+      ...manualFixture().config,
+      ...(choice !== undefined ? { downrangeChannelId: choice } : {}),
+    };
+    const f = serviceFixture({
+      configuration,
+      downrangeDefault: async () => {
+        lookups++;
+        return 'CDOWN';
+      },
+    });
+    const before = lookups;
+    const d = await f.service.open({} as never, 'integrations');
+    assert.equal(d.content.downrangeChannelId, choice === undefined ? 'CDOWN' : (choice ?? ''));
+    assert.equal(lookups - before, choice === undefined ? 1 : 0);
+    assert.equal(configuration.downrangeChannelId, choice);
+    await f.service.cancel({} as never, d._id, d.version, 'VONE');
+    assert.equal(f.stored.status, 'cancelled');
+    assert.deepEqual(f.calls, []);
+  }
+  const f = serviceFixture({
+    configuration: manualFixture().config,
+    downrangeDefault: async () => {
+      throw new Error('Must not discover for another group');
+    },
+  });
+  await f.service.open({} as never, 'region');
+});
+
+test('initial setup discovers downrange before opening the editor; submissions retain explicit emptiness without Slack lookups', async () => {
+  let lookups = 0;
+  const f = serviceFixture({
+    downrangeDefault: async () => {
+      lookups++;
+      return 'CDOWN';
+    },
+  });
+  let d = await f.service.open({} as never);
+  assert.equal(lookups, 1);
+  f.stored.route = { step: 'scoring', page: 0 };
+  d = await f.service.change({} as never, d._id, d.version, {}, 'next');
+  assert.equal(d.route.step, 'integrations');
+  assert.equal(d.content.downrangeChannelId, 'CDOWN');
+  assert.equal(lookups, 1);
+  d = await f.service.change(
+    {} as never,
+    d._id,
+    d.version,
+    { downrange_channel: { value: { selected_channel: null } } },
+    'toggle_replies',
+  );
+  assert.equal(d.content.downrangeChannelId, '');
+  assert.equal(lookups, 1);
 });

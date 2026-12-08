@@ -23,6 +23,7 @@ export function createTenantSlackClients(
       return {
         users: { info: (args) => web.users.info({ ...args, token: botToken }) },
         conversations: {
+          list: (args) => web.conversations.list({ ...args, token: botToken }),
           info: (args) => web.conversations.info({ ...args, token: botToken }),
           members: (args) => web.conversations.members({ ...args, token: botToken }),
         },
