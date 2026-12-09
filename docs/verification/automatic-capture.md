@@ -36,7 +36,9 @@ The response-shape follow-up passed the complete `npm run check` gate: typecheck
 
 Read-only verification confirmed `f3slackapptesters.slack.com`, sampled at most ten messages from each of two configured AO channels, and found no recent trusted supported Backblast (0 of 12 messages). No messages were posted and no weather/configuration/competition records were changed by the check. The 10 entries and 14 revisions matched the prior baseline; season values matched. The saved configuration/downrange choice differs from the older settings-task snapshot, so that old snapshot is not treated as a current configuration baseline. Preserve the current choice.
 
-Live captured-weather acceptance is still pending a suitable real staging fixture. Synthetic contracts are not live-source evidence. Keep #109 open for that acceptance; never create test posts or reset populated staging data implicitly.
+On December 9, the user confirmed that Nation's new weather-capture logic has not yet been deployed to its staging environment. Live weather-backed creation/synchronization is therefore blocked upstream and deferred; it does not block finalizing PR #114. Synthetic tests verify those paths but are not live-source evidence. Keep #109 open to retain the deferred live acceptance. Do not fabricate weather, post test messages or reset populated staging data to bypass this blocker.
+
+PR #114 is ready for review based on the passing full gate and verified live trusted intake, shared-channel matching and missing-weather reply. The intended **Add temperature** action in that reply, confirmed Nation-first write-back, read-back and scoring snapshot acceptance belong to #107. The current `/yeti log` suggestion creates an unlinked manual entry and does not implement that intended write-back flow.
 
 When an authorized staging Backblast is available, verify:
 
@@ -48,7 +50,7 @@ When an authorized staging Backblast is available, verify:
 6. Missing weather or ambiguous facts produce review with no fabricated credit. Updating Nation allows recovery; a retained manual entry is preserved for explicit adoption in #107.
 7. In Nation, use a specified Backblast destination with Yeti already invited. Post Backblasts for two configured AOs there: each should receive its own entry and thread summary with the correct official AO, without adding another Yeti channel mapping. Confirm a weather update edits the existing summary. A missing invitation or an unrelated/foreign source must not produce credit.
 
-A separate December 9 read-only staging probe sampled two configured local instances and two recent messages. Both instances used AO-channel routing; no region-setting route or supported trusted Backblast was available in that sample. Configuration, seasons, entries and revisions were unchanged during the read, and no posts or mutation calls were made. Shared-destination live acceptance therefore remains pending; the signed synthetic flow supplies the current regression evidence.
+A separate December 9 read-only staging probe sampled two configured local instances and two recent messages. Both instances used AO-channel routing; no region-setting route or supported trusted Backblast was available in that sample. Configuration, seasons, entries and revisions were unchanged during the read, and no posts or mutation calls were made. This earlier probe was superseded by the reported-message acceptance above, which verified the shared destination and review reply live. Weather-backed credit remains deferred until Nation deploys its capture logic.
 
 ## Sources and operational notes
 
