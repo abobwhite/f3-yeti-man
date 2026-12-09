@@ -11,6 +11,16 @@ export const sourceEventSchema = z.object({
   order: z.string().regex(/^\d{20}$/),
   deleted: z.boolean(),
 });
+export const trustedBotSchema = z.object({
+  ok: z.literal(true),
+  user: z.object({
+    id,
+    team_id: id,
+    is_bot: z.literal(true),
+    deleted: z.literal(false),
+    profile: z.object({ bot_id: id }),
+  }),
+});
 export type SourceEvent = z.infer<typeof sourceEventSchema>;
 export function sourceOrder(value: string): string {
   ts.parse(value);
@@ -104,7 +114,9 @@ export function parseBackblast(raw: unknown): ParsedBackblast | null {
       .object({
         text: z.string().optional(),
         blocks: z.array(z.unknown()).max(100).optional(),
-        metadata: z.object({ event_type: z.string(), event_payload: z.unknown() }).optional(),
+        metadata: z
+          .object({ event_type: z.string(), event_payload: z.unknown().optional() })
+          .optional(),
       })
       .parse(raw);
     let payload: unknown =
@@ -125,9 +137,12 @@ export function parseBackblast(raw: unknown): ParsedBackblast | null {
         if (a.action_id === 'edit-backblast' && a.value) payload = JSON.parse(a.value);
     }
     const p = z
-      .object({ event_instance_id: z.number().int().positive().safe(), date: z.iso.date() })
+      .object({
+        event_instance_id: z.number().int().positive().safe(),
+        date: z.iso.date().optional(),
+      })
       .safeParse(payload);
-    if (p.success) return { eventInstanceId: p.data.event_instance_id, localDate: p.data.date };
+    if (payload !== undefined && !p.success) return null;
     // Downrange posts have no edit button or metadata. Labeled fields select candidates only;
     // original-event meta.downrange_posts must subsequently prove the exact source tuple.
     const text =
@@ -137,7 +152,7 @@ export function parseBackblast(raw: unknown): ParsedBackblast | null {
         .join('\n') ||
       m.text ||
       '';
-    if (!/\b(?:Downrange|Backblast)\b/i.test(text)) return null;
+    if (!p.success && !/\b(?:Downrange|Backblast)\b/i.test(text)) return null;
     const labels = new Map<string, string>();
     for (const line of text.split('\n')) {
       const match = /^\s*\*?(DATE|REGION|AO)\*?\s*:\*?\s*(.*?)\s*$/i.exec(line);
@@ -146,9 +161,16 @@ export function parseBackblast(raw: unknown): ParsedBackblast | null {
         labels.set(match[1].toUpperCase(), match[2].replaceAll('*', '').trim());
       }
     }
-    const date = z.iso.date().safeParse(labels.get('DATE'));
+    const payloadDate = p.success ? p.data.date : undefined;
+    if (payloadDate && labels.has('DATE') && labels.get('DATE') !== payloadDate) return null;
+    const date = z.iso.date().safeParse(payloadDate ?? labels.get('DATE'));
     if (!date.success) return null;
-    return { localDate: date.data, regionLabel: labels.get('REGION'), aoLabel: labels.get('AO') };
+    return {
+      ...(p.success ? { eventInstanceId: p.data.event_instance_id } : {}),
+      localDate: date.data,
+      regionLabel: labels.get('REGION'),
+      aoLabel: labels.get('AO'),
+    };
   } catch {
     return null;
   }

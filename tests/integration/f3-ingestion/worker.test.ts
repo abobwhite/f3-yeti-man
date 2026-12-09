@@ -96,7 +96,13 @@ test('worker authenticates canonical bot/channel before parsing, reviews missing
             return user === 'UF3'
               ? {
                   ok: true,
-                  user: { id: user, team_id: 'TONE', is_bot: true, deleted: false, bot_id: 'BF3' },
+                  user: {
+                    id: user,
+                    team_id: 'TONE',
+                    is_bot: true,
+                    deleted: false,
+                    profile: { bot_id: 'BF3' },
+                  },
                 }
               : f.slack.users.info({ user });
           },

@@ -4,6 +4,7 @@ import {
   normalizeMessageEvent,
   parseBackblast,
   sourceOrder,
+  trustedBotSchema,
 } from '../../../src/modules/f3-ingestion/source.ts';
 
 const envelope = {
@@ -126,6 +127,60 @@ test('official metadata or edit button supplies stable id; labeled blocks supply
         event_payload: { event_instance_id: 123, date: '2026-02-30' },
       },
     }),
+    null,
+  );
+});
+
+test('real Slack bot profiles require an active bot with a profile bot identity', () => {
+  const user = {
+    id: 'UF3',
+    team_id: 'TONE',
+    is_bot: true,
+    deleted: false,
+    profile: { bot_id: 'BF3' },
+  };
+  assert.equal(trustedBotSchema.safeParse({ ok: true, user }).success, true);
+  for (const change of [
+    { is_bot: false },
+    { deleted: true },
+    { profile: {} },
+    { profile: undefined },
+    { team_id: undefined },
+  ])
+    assert.equal(
+      trustedBotSchema.safeParse({ ok: true, user: { ...user, ...change } }).success,
+      false,
+    );
+  assert.equal(trustedBotSchema.safeParse({ ok: false, user }).success, false);
+});
+
+test('Nation edit payload without a date retains exact event identity and reads the labeled header date', () => {
+  const message = (date = '2026-12-02', payload: unknown = { event_instance_id: 123 }) => ({
+    metadata: { event_type: 'backblast' },
+    blocks: [
+      {
+        type: 'section',
+        text: { type: 'mrkdwn', text: `*Backblast! Title*\n*DATE*: ${date}\n*AO*: AO name` },
+      },
+      {
+        type: 'actions',
+        elements: [{ type: 'button', action_id: 'edit-backblast', value: JSON.stringify(payload) }],
+      },
+    ],
+  });
+  assert.deepEqual(parseBackblast(message()), {
+    eventInstanceId: 123,
+    localDate: '2026-12-02',
+    regionLabel: undefined,
+    aoLabel: 'AO name',
+  });
+  assert.equal(parseBackblast(message('2026-02-30')), null);
+  assert.equal(
+    parseBackblast(message('2026-12-02', { event_instance_id: 123, date: 'invalid' })),
+    null,
+  );
+  assert.equal(
+    parseBackblast(message('2026-12-02', { event_instance_id: 123, date: '2026-12-03' })),
     null,
   );
 });

@@ -17,14 +17,19 @@ test('signed centralized Backblast intake identifies two official AOs, threads s
     ts,
     user: 'UF3',
     bot_id: 'BF3',
+    metadata: { event_type: 'backblast' },
     blocks: [
+      {
+        type: 'section',
+        text: { type: 'mrkdwn', text: `*Backblast! Title*\n*DATE*: ${day}\n*AO*: Official AO` },
+      },
       {
         type: 'actions',
         elements: [
           {
             type: 'button',
             action_id: 'edit-backblast',
-            value: JSON.stringify({ event_instance_id: 30, date: day }),
+            value: JSON.stringify({ event_instance_id: 30 }),
           },
         ],
       },
@@ -127,7 +132,7 @@ test('signed centralized Backblast intake identifies two official AOs, threads s
               team_id: 'TLOCAL',
               deleted: false,
               is_bot: user === 'UF3',
-              bot_id: 'BF3',
+              profile: { bot_id: 'BF3' },
             },
           };
         },
@@ -218,7 +223,7 @@ test('signed centralized Backblast intake identifies two official AOs, threads s
     temperature = 30.5;
     pax = [2];
     message.ts = ts.replace('.000001', '.000002');
-    message.blocks[0].elements[0].value = JSON.stringify({ event_instance_id: 31, date: day });
+    message.blocks[1].elements[0].value = JSON.stringify({ event_instance_id: 31, date: day });
     assert.equal(
       (
         await s.event({

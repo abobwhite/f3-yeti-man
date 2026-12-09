@@ -12,7 +12,7 @@ import type { F3Directory } from '../workspace-foundation/f3-nation/directory.ts
 import { createNationIdentities, type IdentitySlack } from './identities.ts';
 import type { createSourceInbox, SourceRow } from './inbox.ts';
 import { createOfficialSource } from './official-source.ts';
-import { normalizeMessageEvent, parseBackblast } from './source.ts';
+import { normalizeMessageEvent, parseBackblast, trustedBotSchema } from './source.ts';
 export type IngestionSlack = ChannelClient &
   IdentitySlack & { message(channelId: string, messageTs: string): Promise<unknown> };
 export function createAutomaticIngestion(options: {
@@ -99,18 +99,7 @@ export function createAutomaticIngestion(options: {
         const trustedUserId = config.trustedF3BotUserId;
         if (!trustedUserId) throw new Error('AUTOMATIC_CAPTURE_DISABLED');
         const trusted = await slack.users.info({ user: trustedUserId });
-        const identity = z
-          .object({
-            ok: z.literal(true),
-            user: z.object({
-              id: z.string(),
-              team_id: z.string(),
-              is_bot: z.literal(true),
-              deleted: z.literal(false),
-              bot_id: z.string(),
-            }),
-          })
-          .safeParse(trusted);
+        const identity = trustedBotSchema.safeParse(trusted);
         if (!identity.success) throw new Error('TRUSTED_BOT_UNAVAILABLE');
         const rawMessage = await slack.message(row.channelId, row.messageTs);
         const message = z
@@ -126,7 +115,7 @@ export function createAutomaticIngestion(options: {
           identity.data.user.id !== config.trustedF3BotUserId ||
           identity.data.user.team_id !== context.teamId ||
           identity.data.user.id === context.actorUserId ||
-          message.data.bot_id !== identity.data.user.bot_id ||
+          message.data.bot_id !== identity.data.user.profile.bot_id ||
           (message.data.user && message.data.user !== identity.data.user.id) ||
           (message.data.thread_ts && message.data.thread_ts !== row.messageTs)
         ) {

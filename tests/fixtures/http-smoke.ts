@@ -83,7 +83,7 @@ export async function httpSmoke(
           team_id: 'TLOCAL',
           deleted: false,
           is_bot: args.user === 'UBOT' || (options.nationMessage && args.user === 'UF3') === true,
-          ...(args.user === 'UF3' ? { bot_id: 'BF3' } : {}),
+          ...(args.user === 'UF3' ? { profile: { bot_id: 'BF3' } } : {}),
           is_app_user: false,
           is_admin: args.user === 'UADMIN',
         },
