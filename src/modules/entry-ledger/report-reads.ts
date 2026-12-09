@@ -6,6 +6,7 @@ import { assertWorkspaceContext, type WorkspaceContext } from '../workspace-foun
 import { type Entry, entrySchema } from './entry-repository.ts';
 import { createPublishedReads } from './published-reads.ts';
 import { publishedEntries } from './published-scores.ts';
+import { type ReportFact, reportFact } from './report-facts.ts';
 import { type Season, seasonSchema } from './season-repository.ts';
 
 export const reportPaxMetricSchema = z.object({
@@ -107,6 +108,7 @@ export function createLedgerReportReads({
               { scoringPolicyId: string; scoringPolicyRevision: number }
             >();
             let count = 0;
+            const facts: ReportFact[] = [];
             async function add(batch: Entry[]) {
               for (const entry of await publishedEntries(db, batch, session)) {
                 policies.set(entry.scoringPolicyId, {
@@ -114,6 +116,7 @@ export function createLedgerReportReads({
                   scoringPolicyRevision: entry.scoringPolicyRevision,
                 });
                 metrics.add(entry);
+                facts.push(reportFact(entry));
               }
             }
             const cursor = db
@@ -195,6 +198,13 @@ export function createLedgerReportReads({
                 pending: !!season.pendingScoringOperationId,
               },
               rows: metrics.rows(),
+              facts,
+              aos: config.aos.map(({ aoId, name, channelId, active }) => ({
+                aoId,
+                name,
+                channelId,
+                active,
+              })),
               entryCount: count,
             };
           },

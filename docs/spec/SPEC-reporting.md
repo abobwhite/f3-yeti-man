@@ -1,6 +1,6 @@
 # Spec: Reporting — V1
 
-Module id: `reporting`. Status: proposed. Depends on: `entry-ledger`.
+Module id: `reporting`. Manual report batch #26 is implemented; scheduled delivery remains #53. Depends on: `entry-ledger`.
 Inherits [the common contract](SPEC-common.md).
 
 ## Objective
@@ -49,7 +49,7 @@ REPORT-07: Aggregate through the ledger's tenant-scoped read provider using one 
 
 REPORT-08: For manual slash-command reports, respond ephemerally to the requester by default. Include “Share to channel” only when the current conversation is a supported local channel and the actor/bot have appropriate access. The action publishes a **new** message to the invoking channel; an ephemeral message cannot be converted to a public one. Revalidate current membership, tenant and Slack Connect restrictions when clicked. Never accept an arbitrary channel ID from a manipulated button. [Slack response visibility](https://docs.slack.dev/interactivity/handling-user-interaction/)
 
-REPORT-09: Share the exact private report snapshot/page the user reviewed, including generated-at time and pagination/summary context, rather than quietly regenerating a different leaderboard under the same button. Store a short-lived server-side snapshot keyed to tenant, requester, allowed channel and opaque report ID. Proposed lifetime: 30 minutes, after which refresh is required. If refreshed data is desired, the user explicitly refreshes before sharing. Sharing from an app DM requires an explicit local-channel selection and confirmation, or is unavailable in V1; do not choose an AO destination automatically.
+REPORT-09: Share the exact private report snapshot/page the user reviewed, including generated-at time and pagination/summary context, rather than quietly regenerating a different leaderboard under the same button. Store a short-lived server-side snapshot keyed to tenant, requester, allowed channel and opaque report ID. Implemented lifetime: 15 minutes (matching ledger read receipts), after which refresh is required. If refreshed data is desired, the user explicitly refreshes before sharing. Sharing from an app DM requires an explicit local-channel selection and confirmation, or is unavailable in V1; do not choose an AO destination automatically.
 
 REPORT-10: Paginate large lists with a proposed page size of 20, within current Slack block/text limits. Show row range/total, and maintain tied rank numbering across pages. Signed/opaque cursors bind to tenant, actor, season, query and report snapshot. Private pagination must not replace a shared snapshot. Shared pages are labeled as a page, not presented as the complete standings; personal history sharing summarizes only the reviewed page. Avoid notifications to every PAX when displaying a large leaderboard; labels may be plain text while maintaining stable identity internally.
 
@@ -69,7 +69,7 @@ REPORT-16: Register the automation management Home panel and due-run handlers th
 
 REPORT-17: Register `ao-results` as a supported report, selectable in automations and invokable through `/yeti ao <configured-AO>`. Existing AO-scoped PAX/AO leaderboard requests resolve to this same AO-results contract instead of producing a report missing the total or comparison column. An admin may choose additional details/row limits, but cannot remove the mandatory AO total or either point column from AO-specific output. Region-wide PAX/AO leaderboards retain their existing definitions. Validate local AO identity and reject ambiguous/foreign selectors; channel destination never silently changes scope.
 
-REPORT-18: Add `cold-entry-leaderboard`, manually invokable with proposed spelling `/yeti cold` and selectable for scheduled delivery when priority 6 is implemented. For each identified PAX, count distinct active season entry IDs that contain his Slack ID and whose actual `temperatureF <= 32`. The inclusive threshold is **32°F**, independent of configurable scoring bands or awarded points: an eligible 32°F entry counts even if the admin assigns it zero points, and a 33°F entry never counts even if it awards points. Count entries, not distinct dates: two separate eligible entries on one day count twice. Duplicate attendance IDs/save retries count once per entry; drafts, archived entries and unresolved attendees contribute nothing. PAX with active attendance but no cold entries can appear with a zero count under the existing participant-list convention.
+REPORT-18: Add `cold-entry-leaderboard`, manually invokable with proposed spelling `/yeti cold` and selectable for scheduled delivery when priority 6 is implemented. For each identified PAX, count distinct active season entry IDs that contain his Slack ID and whose accepted actual temperature is ≤32°F (`temperatureSnapshot.temperatureF` when present, otherwise legacy `temperatureF`; never the rounded scoring temperature). The inclusive threshold is **32°F**, independent of configurable scoring bands or awarded points: an eligible 32°F entry counts even if the admin assigns it zero points, and a 33°F entry never counts even if it awards points. Count entries, not distinct dates: two separate eligible entries on one day count twice. Duplicate attendance IDs/save retries count once per entry; drafts, archived entries and unresolved attendees contribute nothing. PAX with active attendance but no cold entries can appear with a zero count under the existing participant-list convention.
 
 REPORT-19: Sort the cold-entry leaderboard by that count descending. Equal counts share rank; use label then Slack ID for deterministic display within a tie, not points/days as an unrequested tiebreaker. Show rank, PAX and “Entries at ≤32°F” as required fields, with optional season points/days/patch context. Support the same season selection, private-by-default response, deliberate sharing and region isolation as other reports. Region scope counts all regional AOs. Optional `ao:<configured-AO>` scope counts only entries at that AO; retain the AO's total points and mandatory AO/region point columns, add the cold-entry count and rank by that AO's cold-entry count rather than silently returning a points-sorted table. This distinct count metric does not change the total-points leaderboard's ranking, positive-point qualifying-day definition or patch eligibility.
 
@@ -96,7 +96,7 @@ dispatchDueReports(trustedRuntimeContext, now) → DispatchSummary
 
 ## Testing strategy and success criteria
 
-Future check: `npm run test:module -- reporting`, then `npm run check`.
+Verification: `npm run test:module -- reporting`; final batch gate `npm run check`. See [manual report acceptance](../verification/manual-reports.md).
 
 - REPORT-A1: Known data yields exact points, distinct positive-point days, attendance totals and patch eligibility at 39/40/41.
 - REPORT-A2: A two-AO same-date fixture distinguishes accumulated points from qualifying days and aggregate AO attendance points.

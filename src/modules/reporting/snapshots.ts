@@ -11,7 +11,7 @@ const rowSchema = reportPaxMetricSchema.extend({
   inactive: z.boolean(),
   rank: z.number().int().positive(),
 });
-const contextSchema = z.object({
+export const contextSchema = z.object({
   regionName: z.string(),
   timezone: z.string(),
   season: z.object({

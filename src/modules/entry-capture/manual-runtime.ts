@@ -31,6 +31,15 @@ export function registerManualCapture(options: {
   configuration: ReturnType<typeof createConfigurationProvider>;
   tenantSlack: ReturnType<typeof createTenantSlackClients>;
   summaries: ReturnType<typeof createSummaryRuntime>;
+  reportCommand?(
+    context: WorkspaceContext,
+    text: string,
+    channelId: string,
+    respond: (message: {
+      text: string;
+      blocks?: import('@slack/types').KnownBlock[];
+    }) => Promise<unknown>,
+  ): Promise<boolean>;
   openNationResult?(
     context: WorkspaceContext,
     operationId: string | undefined,
@@ -123,6 +132,12 @@ export function registerManualCapture(options: {
       await respond({ response_type: 'ephemeral', text: setupRequiredMessage(status) });
       return;
     }
+    if (
+      await options.reportCommand?.(context, command.text, command.channel_id, (message) =>
+        respond({ response_type: 'ephemeral', ...message }),
+      )
+    )
+      return;
     try {
       if (
         command.text.trim().split(/\s+/)[0]?.toLowerCase() === 'nation' &&
