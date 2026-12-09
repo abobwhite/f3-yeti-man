@@ -156,11 +156,17 @@ export function createEntryProvider({
         if (!entry) throw new Error('NOT_FOUND_OR_FORBIDDEN');
         const season = await seasons.get(context.teamId, context.regionId, entry.seasonId, session);
         const ao = config.aos.find((item) => item.aoId === entry.workoutReference.aoId);
-        if (!season || !ao) throw new Error('SUMMARY_CONFIGURATION_UNAVAILABLE');
+        const destination = entry.nationReference
+          ? {
+              name: entry.nationReference.aoName,
+              channelId: entry.nationReference.source.channelId,
+            }
+          : ao;
+        if (!season || !destination) throw new Error('SUMMARY_CONFIGURATION_UNAVAILABLE');
         return {
           entry,
-          aoName: ao.name,
-          channelId: ao.channelId,
+          aoName: destination.name,
+          channelId: destination.channelId,
           locked: season.locked,
           warnings: season.pendingScoringOperationId
             ? [

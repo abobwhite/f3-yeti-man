@@ -7,6 +7,10 @@ December 2 integration update: [F3 Nation integration delta](f3-nation-integrati
 Module id: `f3-ingestion`. Status: proposed. Depends on: `entry-capture` (and its providers transitively).
 Inherits [the common contract](SPEC-common.md).
 
+## Current Nation-authoritative runtime
+
+The consolidated #109 implementation follows F3API-08–15 in [the integration contract](f3-nation-integration.md), superseding the older manual-confirmation and no-auto-sync rules below for verified weather-backed Nation entries. See [behavior, evidence and live acceptance](../verification/automatic-capture.md). Trusted Backblasts create/synchronize without thread Save; missing/ambiguous data uses explicit review and the manual path. Preblasts never supply attendance. Historical parser/fallback requirements below remain traceability and do not authorize guessed official facts or unsafe local overrides. Yeti-to-Nation writes/search/adoption remain #107.
+
 ## Objective
 
 Recognize authentic F3 Nation Preblasts and Backblasts in Slack as reference messages about external workouts, prefill entry candidates, and trigger entry capture in the correct thread without duplicate credit or dependence on posting order. Verified Slack events trigger capture; prefer official event-instance/actual-attendance reads under F3API-05–07. No webhook is documented and no upstream writes are permitted.

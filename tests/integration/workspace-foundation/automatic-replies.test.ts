@@ -131,6 +131,11 @@ test('automatic replies serialize request initiation with OFF, suppress queued t
       }),
       /AUTOMATIC_REPLY_OUTCOME_UNCERTAIN/,
     );
+    const rateLimit = Object.assign(new Error('RATE_LIMITED'), { retryAfter: 2 });
+    await assert.rejects(
+      dispatcher.dispatch(s.context, again.revision, () => Promise.reject(rateLimit)),
+      (error) => error === rateLimit,
+    );
     assert.equal(calls, 2);
     assert.equal((await s.configuration.rawConfiguration(s.context))?.revision, again.revision);
     await assert.rejects(

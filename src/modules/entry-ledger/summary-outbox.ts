@@ -5,7 +5,7 @@ import { assertWorkspaceContext, type WorkspaceContext } from '../workspace-foun
 import { entrySchema, outboxSchema } from './entry-repository.ts';
 
 const jobSchema = outboxSchema.extend({
-  status: z.enum(['pending', 'leased', 'succeeded', 'uncertain', 'failed']),
+  status: z.enum(['pending', 'leased', 'succeeded', 'uncertain', 'failed', 'suppressed']),
   leaseId: z.uuid().optional(),
   leaseUntil: z.date().optional(),
   availableAt: z.date().optional(),
@@ -47,6 +47,7 @@ export function createSummaryOutbox(db: Db) {
         regionId: job.regionId,
         operationKey: job.operationKey,
         actorUserId: entry.updatedBy,
+        automatic: !!entry.nationReference,
       };
     },
     async claim(context: WorkspaceContext, operationKey: string, now = new Date()) {

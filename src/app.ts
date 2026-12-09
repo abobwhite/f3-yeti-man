@@ -7,15 +7,21 @@ import { createDraftRepository, provisionDraftIndexes } from './modules/entry-ca
 import { createManualCapture } from './modules/entry-capture/manual-command.ts';
 import { registerManualCapture } from './modules/entry-capture/manual-runtime.ts';
 import { provisionMessageViewIndexes } from './modules/entry-capture/message-views.ts';
+import { createNationCapture } from './modules/entry-capture/nation-capture.ts';
 import {
   createPrivateReceiptDelivery,
   createPrivateReceiptRepository,
 } from './modules/entry-capture/private-receipts.ts';
+import {
+  createSourceResults,
+  provisionSourceResultIndexes,
+} from './modules/entry-capture/source-results.ts';
 import { startSummaryWorker } from './modules/entry-capture/summary-delivery.ts';
 import { createSummaryRuntime } from './modules/entry-capture/summary-runtime.ts';
 import { createAdminConfiguration } from './modules/entry-ledger/admin-configuration.ts';
 import { createEntryProvider } from './modules/entry-ledger/entries.ts';
 import { provisionEntryIndexes } from './modules/entry-ledger/indexes.ts';
+import { createNationEntryProvider } from './modules/entry-ledger/nation-entries.ts';
 import { createGenerationPublication } from './modules/entry-ledger/publish-generation.ts';
 import { createLedgerReportReads } from './modules/entry-ledger/report-reads.ts';
 import { provisionScoreGenerationIndexes } from './modules/entry-ledger/score-generations.ts';
@@ -46,6 +52,8 @@ import {
   registerSeasonAdminPanel,
   type SeasonAdminPanel,
 } from './modules/entry-ledger/seasons.ts';
+import { createAutomaticIngestion } from './modules/f3-ingestion/automatic-capture.ts';
+import { createSourceInbox, provisionIngestionIndexes } from './modules/f3-ingestion/inbox.ts';
 import { createSlackReportLabelLookup } from './modules/reporting/labels.ts';
 import { createReportSnapshots, provisionReportIndexes } from './modules/reporting/snapshots.ts';
 import {
@@ -56,6 +64,8 @@ import {
   createAdminSettingsProvider,
   provisionAdminSettingsIndexes,
 } from './modules/workspace-foundation/admin-settings.ts';
+import { createAutomaticReplyDispatcher } from './modules/workspace-foundation/automatic-replies.ts';
+import { requirePublicLocalChannel } from './modules/workspace-foundation/channels.ts';
 import {
   createConfigurationProvider,
   provisionConfigurationIndexes,
@@ -154,6 +164,8 @@ try {
   await provisionScoringActivationJobIndexes(database.db);
   await provisionReportIndexes(database.db);
   await provisionEntryIndexes(database.db);
+  await provisionIngestionIndexes(database.db);
+  await provisionSourceResultIndexes(database.db);
   await provisionScoreGenerationIndexes(database.db);
   await provisionMessageViewIndexes(database.db);
   await provisionDraftIndexes(database.db);
@@ -222,7 +234,11 @@ const dispatcher = createOperationDispatcher({
   handlers: operationHandlers,
   onError: () => app.logger.error('Operation dispatcher failed.'),
 });
-const router = createSlackIngressRouter(database.db, signingSecret);
+let receiveNationMessage: ((body: unknown) => Promise<void>) | undefined;
+const router = createSlackIngressRouter(database.db, signingSecret, async (body) => {
+  if (!receiveNationMessage) throw new Error('INGESTION_NOT_READY');
+  await receiveNationMessage(body);
+});
 
 const receiver = new ExpressReceiver({
   signingSecret,
@@ -578,6 +594,21 @@ export const entries = createEntryProvider({
   slack: tenantSlack.channels,
 });
 
+const automaticReplies = createAutomaticReplyDispatcher({
+  client: database.client,
+  configuration: {
+    async rawConfiguration(context, session) {
+      try {
+        return await configuration.readIngestionConfiguration(context, undefined, session);
+      } catch (error) {
+        if (error instanceof Error && error.message === 'AUTOMATIC_CAPTURE_DISABLED')
+          return undefined;
+        throw error;
+      }
+    },
+    assertConfigured: configuration.readIngestionConfiguration,
+  },
+});
 export const summaries = createSummaryRuntime({
   db: database.db,
   app,
@@ -586,9 +617,129 @@ export const summaries = createSummaryRuntime({
   installations: installationStore,
   operations,
   entries,
+  configuration,
+  automaticReplies,
+  deliveryClient: (token) =>
+    new WebClient(token, {
+      slackApiUrl,
+      timeout: 10000,
+      retryConfig: { retries: 0 },
+      rejectRateLimitedCalls: true,
+    }),
 });
 let stopSummaries: (() => void) | undefined;
 let stopPrivateReceipts: (() => void) | undefined;
+
+const sourceInbox = createSourceInbox(database.db, database.client);
+export const sourceResults = createSourceResults({
+  db: database.db,
+  configuration,
+  automaticReplies,
+  resolve: workspaceContexts.resolveAutomationContext.bind(workspaceContexts),
+  fenceSource: sourceInbox.fenceResult,
+  authorize: async (context, channel) => {
+    const web = new WebClient(await tenantSlack.token(context.teamId), {
+      slackApiUrl,
+      timeout: 10000,
+      retryConfig: { retries: 0 },
+      rejectRateLimitedCalls: true,
+    });
+    await requirePublicLocalChannel(
+      context,
+      channel,
+      {
+        users: { info: (a) => web.users.info(a) },
+        conversations: {
+          info: (a) => web.conversations.info(a),
+          members: (a) => web.conversations.members(a),
+        },
+      },
+      workspaceContexts.assertActive,
+    );
+  },
+  async entry(context, entryId) {
+    const state = await entries.getSummaryState(context, entryId);
+    return {
+      primary: state.entry.nationReference?.source,
+      link: await summaries.delivery.currentLink(context, entryId),
+    };
+  },
+  reserveSlot: (context, now) => operations.reserveDeliverySlot(context, now, 1100),
+  deferSlot: (context, until) => operations.deferDeliverySlot(context, until),
+  async slack(context) {
+    const web = new WebClient(await tenantSlack.token(context.teamId), {
+      slackApiUrl,
+      timeout: 10000,
+      retryConfig: { retries: 0 },
+      rejectRateLimitedCalls: true,
+    });
+    return {
+      async post(channel, thread_ts, message) {
+        const result = await web.chat.postMessage({
+          channel,
+          thread_ts,
+          ...message,
+          unfurl_links: false,
+          unfurl_media: false,
+        });
+        if (!result.ok || !result.ts || result.channel !== channel)
+          throw new Error('SLACK_OUTCOME_UNKNOWN');
+        return result.ts;
+      },
+      async update(channel, ts, message) {
+        const result = await web.chat.update({ channel, ts, ...message });
+        if (!result.ok) throw new Error('SLACK_OUTCOME_UNKNOWN');
+      },
+    };
+  },
+});
+export const automaticIngestion = createAutomaticIngestion({
+  appId,
+  contexts: workspaceContexts,
+  configuration,
+  inbox: sourceInbox,
+  result: sourceResults.queue,
+  capture: createNationCapture(
+    createNationEntryProvider({
+      db: database.db,
+      client: database.client,
+      foundation: { ...workspaceContexts, ...configuration },
+    }),
+  ),
+  api: createF3NationClient({ baseUrl: f3NationBaseUrl, apiKey: f3NationAppKey }),
+  directory: f3Directory,
+  async slack(context) {
+    const web = new WebClient(await tenantSlack.token(context.teamId), {
+      slackApiUrl,
+      timeout: 10000,
+      retryConfig: { retries: 0 },
+      rejectRateLimitedCalls: true,
+    });
+    return {
+      users: { info: (args) => web.users.info(args), list: (args) => web.users.list(args) },
+      conversations: {
+        info: (args) => web.conversations.info(args),
+        members: (args) => web.conversations.members(args),
+        list: (args) => web.conversations.list(args),
+      },
+      async message(channelId, messageTs) {
+        const result = await web.conversations.history({
+          channel: channelId,
+          oldest: messageTs,
+          latest: messageTs,
+          inclusive: true,
+          limit: 1,
+        });
+        if (!result.ok || result.messages?.length !== 1 || result.messages[0].ts !== messageTs)
+          throw new Error('SOURCE_MESSAGE_UNAVAILABLE');
+        return result.messages[0];
+      },
+    };
+  },
+});
+receiveNationMessage = automaticIngestion.receive;
+let stopIngestion: (() => void) | undefined;
+let stopSourceResults: (() => void) | undefined;
 
 const drafts = createDraftRepository(database.db, database.client);
 export const manualCapture = createManualCapture({
@@ -663,6 +814,8 @@ operationHandlers['manual-entry-save'] = registerManualCapture({
 export async function stopApp(): Promise<void> {
   await pendingDevelopmentSeed;
   stopSummaries?.();
+  stopIngestion?.();
+  stopSourceResults?.();
   stopPrivateReceipts?.();
   dispatcher.stop();
   try {
@@ -787,6 +940,12 @@ try {
   await app.start(port);
   dispatcher.start();
   stopSummaries = summaries.start();
+  stopSourceResults = startSummaryWorker(sourceResults.runOnce, () =>
+    app.logger.error('Capture source result pending.'),
+  );
+  stopIngestion = startSummaryWorker(automaticIngestion.runOnce, () =>
+    app.logger.error('Automatic capture retry pending.'),
+  );
   stopPrivateReceipts = startSummaryWorker(privateReceipts.runOnce, () =>
     app.logger.info('Private save receipt retained for recovery.'),
   );

@@ -11,6 +11,7 @@ import {
   summaryLink,
 } from '../../../src/modules/entry-capture/summary.ts';
 import {
+  AutomaticDeliverySuppressed,
   createSummaryDelivery,
   retryDelay,
 } from '../../../src/modules/entry-capture/summary-delivery.ts';
@@ -394,4 +395,48 @@ test('same fact version with a new scoring generation requires a summary refresh
   await h.delivery.deliver(h.context, 'old-save');
   assert.equal(h.view().generationId, 'new-generation');
   assert.equal(h.calls.filter((call) => call.startsWith('post')).length, 1);
+});
+
+test('Nation summaries show exact and rounded weather plus original AO-local time, and avoid unsafe local Modify', () => {
+  const state = summaryFixture();
+  state.entry = {
+    ...state.entry,
+    temperatureF: 21,
+    temperatureSnapshot: {
+      origin: 'f3-nation',
+      temperatureF: 20.5,
+      scoringTemperatureF: 21,
+      roundingRule: 'nearest-integer-half-away-from-zero-v1',
+      eventInstanceId: 30,
+      regionId: 10,
+      aoId: 20,
+      fetchedAt: now,
+    },
+    nationReference: {
+      trustedBotUserId: 'UF3',
+      eventInstanceId: 30,
+      regionId: 10,
+      aoId: 20,
+      aoName: 'Travel AO',
+      localDate: '2026-10-01',
+      localStartTime: '00:30',
+      timezone: 'America/New_York',
+      source: { channelId: 'CAO', messageTs: '1.1' },
+      identities: [],
+    },
+    paxUserIds: [],
+  };
+  const message = renderSummary(state);
+  assert.match(message.text, /20.5°F · scored as 21°F/);
+  assert.match(message.text, /AO local start.*2026-10-01 00:30 America\/New_York/);
+  assert.match(message.text, /No remaining local attendees/);
+  assert.doesNotMatch(JSON.stringify(message.blocks), /yeti_entry_modify/);
+});
+
+test('an automatic send suppressed before initiation releases the view without uncertain quarantine or a later replay', async () => {
+  const f = harness();
+  f.setError(new AutomaticDeliverySuppressed());
+  await f.delivery.deliver(f.context, 'job');
+  assert.deepEqual(f.outcomes, ['suppressed']);
+  assert.equal(f.view().status, 'idle');
 });

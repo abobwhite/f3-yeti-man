@@ -14,7 +14,11 @@ import {
   isChannelAccessFailure,
 } from './configuration-channel-errors.ts';
 import { configurationChange, establishesMapping } from './configuration-rules.ts';
-import { assertWorkspaceContext, type WorkspaceContext } from './context.ts';
+import {
+  assertAutomationContext,
+  assertWorkspaceContext,
+  type WorkspaceContext,
+} from './context.ts';
 import { createF3NationClient } from './f3-nation/client.ts';
 import { configurationStorage, validateLinkedSetup } from './f3-nation/configuration.ts';
 import { createF3Directory, type F3Directory, f3Id } from './f3-nation/directory.ts';
@@ -651,6 +655,54 @@ export function createConfigurationProvider(
           .findOne(filter, { session }));
       if (!raw) throw new Error('SCORING_POLICY_HISTORY_UNAVAILABLE');
       return validateScoringBands(raw.bands);
+    },
+    /** Persisted scope for durable intake/commit: no Nation/Slack HTTP inside transactions. */
+    async readIngestionConfiguration(
+      context: WorkspaceContext,
+      expectedRevision?: number,
+      session?: ClientSession,
+    ): Promise<ReadyConfiguration> {
+      assertAutomationContext(context);
+      await admin.assertActive(context, session);
+      const raw = await configs.findOne(
+        { _id: context.teamId, teamId: context.teamId, regionId: context.regionId },
+        { session },
+      );
+      if (!raw) throw new Error('AUTOMATIC_CAPTURE_DISABLED');
+      const stored = storedConfigurationSchema.parse(raw);
+      if (expectedRevision !== undefined && stored.revision !== expectedRevision)
+        throw new Error('CONFIGURATION_REVISION_CONFLICT');
+      if (
+        !stored.automaticBackblastRepliesEnabled ||
+        !stored.trustedF3BotUserId ||
+        !(await seasonCheck?.(context, session))
+      )
+        throw new Error('AUTOMATIC_CAPTURE_DISABLED');
+      if (session) {
+        const result = await configs.updateOne(
+          {
+            _id: context.teamId,
+            teamId: context.teamId,
+            regionId: context.regionId,
+            revision: stored.revision,
+            automaticBackblastRepliesEnabled: true,
+          },
+          { $inc: { fence: 1 } },
+          { session },
+        );
+        if (result.matchedCount !== 1) throw new Error('CONFIGURATION_REVISION_CONFLICT');
+      }
+      const value = configurationSchema.parse({
+        ...stored,
+        regionName: stored.regionName ?? `F3 region #${stored.f3NationRegionId}`,
+        aos: stored.aos.map((a) => ({
+          ...a,
+          name: a.name ?? `F3 AO #${a.f3NationAoId}`,
+          schedule: a.schedule ?? {},
+        })),
+      });
+      validateSetup(value);
+      return value;
     },
     rawConfiguration,
     getSetupStatus: status,

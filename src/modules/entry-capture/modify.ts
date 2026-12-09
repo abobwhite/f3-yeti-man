@@ -29,6 +29,7 @@ export function assertEditOrigin(draft: EntryDraft, config: ReadyConfiguration) 
 export function assertModifiable(entry: Entry, locked: boolean) {
   if (entry.status !== 'active') throw new Error('ENTRY_ARCHIVED');
   if (locked) throw new Error('SEASON_LOCKED');
+  if (entry.nationReference) throw new Error('NATION_ENTRY_READ_ONLY');
 }
 export function modifySeed(
   entry: Entry,

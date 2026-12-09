@@ -7,6 +7,11 @@ export async function provisionEntryIndexes(db: Db): Promise<void> {
   await db.collection('entries').createIndexes([
     { key: { teamId: 1, regionId: 1, entryId: 1 }, unique: true },
     {
+      key: { teamId: 1, regionId: 1, 'nationReference.eventInstanceId': 1 },
+      unique: true,
+      partialFilterExpression: { 'nationReference.eventInstanceId': { $type: 'number' } },
+    },
+    {
       key: {
         teamId: 1,
         regionId: 1,

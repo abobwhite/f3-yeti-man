@@ -11,6 +11,7 @@ const installationSchema = z.object({
   teamId: slackId,
   appId: slackId,
   installerUserId: slackId,
+  botUserId: slackId.optional(),
   active: z.literal(true),
   botToken: z.unknown().refine((value) => value !== undefined),
 });
@@ -21,6 +22,15 @@ const regionSchema = z.object({
   adminUserIds: z.array(slackId).min(1),
 });
 const trustedContexts = new WeakSet<object>();
+const automationContexts = new WeakSet<object>();
+
+export function isAutomationContext(context: WorkspaceContext): boolean {
+  return automationContexts.has(context);
+}
+export function assertAutomationContext(context: WorkspaceContext): void {
+  assertWorkspaceContext(context);
+  if (!isAutomationContext(context)) throw new Error('SYSTEM_CONTEXT_REQUIRED');
+}
 
 export interface WorkspaceContext {
   readonly teamId: string;
@@ -101,7 +111,9 @@ export function createWorkspaceContextProvider(
 
   async function mappedRegion(context: WorkspaceContext, session?: ClientSession) {
     assertWorkspaceContext(context);
-    await activeInstallation(context.teamId, session);
+    const installation = await activeInstallation(context.teamId, session);
+    if (isAutomationContext(context) && installation.botUserId !== context.actorUserId)
+      throw new Error('AUTOMATIC_INSTALLATION_UNAVAILABLE');
     const raw = await regions.findOne(
       { _id: context.teamId, teamId: context.teamId, regionId: context.regionId },
       { session },
@@ -114,6 +126,28 @@ export function createWorkspaceContextProvider(
   }
 
   return {
+    async resolveAutomationContext(teamId: string): Promise<WorkspaceContext> {
+      slackId.parse(teamId);
+      try {
+        await activeInstallation(teamId);
+      } catch (error) {
+        if (
+          error instanceof Error &&
+          error.message === 'No active installation exists for this workspace.'
+        )
+          throw new Error('AUTOMATIC_INSTALLATION_UNAVAILABLE');
+        throw error;
+      }
+      const raw = await installations.findOne({ _id: teamId, teamId, appId, active: true });
+      const bot = z.object({ botUserId: slackId }).parse(raw);
+      const context = await this.resolveWorkspaceContext({
+        teamId,
+        actorUserId: bot.botUserId,
+        appId,
+      });
+      automationContexts.add(context);
+      return context;
+    },
     async resolveWorkspaceContext(envelope: VerifiedSlackEnvelope): Promise<WorkspaceContext> {
       // The caller must pass a payload after transport signature verification.
       const teamId = slackId.parse(envelope.teamId);

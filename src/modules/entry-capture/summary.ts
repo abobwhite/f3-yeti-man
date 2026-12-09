@@ -21,8 +21,20 @@ export function renderSummary(
   const body = [
     '*Yeti Man Entry*',
     `*${escapeSlackText(aoName)}* · ${displayWorkoutDate(reference.localDate)} · ${reference.localStartTime}`,
-    `*Temperature*: ${entry.temperatureF}°F (${entry.pointsPerPax} points)`,
-    `*PAX*: ${entry.paxUserIds.map((id) => `*<@${id}>*`).join(', ')}`,
+    entry.temperatureSnapshot?.origin === 'f3-nation'
+      ? `*Temperature*: ${entry.temperatureSnapshot.temperatureF}°F · scored as ${entry.temperatureF}°F (${entry.pointsPerPax} points) · F3 Nation`
+      : `*Temperature*: ${entry.temperatureF}°F (${entry.pointsPerPax} points)`,
+    ...(entry.nationReference && entry.nationReference.timezone !== reference.timezone
+      ? [
+          `*AO local start*: ${entry.nationReference.localDate} ${entry.nationReference.localStartTime} ${escapeSlackText(entry.nationReference.timezone)}`,
+        ]
+      : []),
+    `*PAX*: ${entry.paxUserIds.length ? entry.paxUserIds.map((id) => `*<@${id}>*`).join(', ') : 'No remaining local attendees — no competition credit'}`,
+    ...(entry.nationReference
+      ? [
+          'Weather and actual attendance synchronize from F3 Nation while this season is unlocked. Make corrections in the Nation Backblast.',
+        ]
+      : []),
     ...warnings.map((warning) => `Warning: ${escapeSlackText(warning)}`),
     ...(entry.status === 'archived' ? ['Archived — excluded from competition credit.'] : []),
     ...(locked ? ['Season locked — modifications unavailable.'] : []),
@@ -69,7 +81,7 @@ export function renderSummary(
       ...content,
       actionBlock(disclosure),
       ...(expanded ? sections(audit.join('\n')) : []),
-      ...(entry.status === 'active' && !locked
+      ...(entry.status === 'active' && !locked && !entry.nationReference
         ? [actionBlock(button('Modify', 'yeti_entry_modify', entry.entryId))]
         : []),
     ],
