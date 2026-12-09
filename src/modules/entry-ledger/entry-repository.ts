@@ -1,7 +1,11 @@
 import type { ClientSession, Db } from 'mongodb';
 import { z } from 'zod';
 import { temperatureSnapshotSchema } from '../../shared/temperature-snapshot.ts';
-import { assertWorkspaceContext, type WorkspaceContext } from '../workspace-foundation/context.ts';
+import {
+  assertWorkspaceContext,
+  isAutomationContext,
+  type WorkspaceContext,
+} from '../workspace-foundation/context.ts';
 import { sourceSchema } from './entry-source.ts';
 import { nationReferenceSchema } from './nation-reference.ts';
 import { publishedEntry } from './published-scores.ts';
@@ -36,7 +40,7 @@ export const entrySchema = z
     updatedAt: z.date(),
   })
   .refine((entry) => entry.paxUserIds.length > 0 || !!entry.nationReference, {
-    message: 'Only Nation-backed entries may have no remaining local attendees.',
+    message: 'Only F3 Nation App-backed entries may have no remaining local attendees.',
   })
   .refine(
     (entry) =>
@@ -45,7 +49,7 @@ export const entrySchema = z
         entry.nationReference.eventInstanceId === entry.temperatureSnapshot.eventInstanceId &&
         entry.nationReference.regionId === entry.temperatureSnapshot.regionId &&
         entry.nationReference.aoId === entry.temperatureSnapshot.aoId),
-    { message: 'Nation reference and snapshot must agree.' },
+    { message: 'F3 Nation App reference and snapshot must agree.' },
   )
   .refine(
     (entry) =>
@@ -53,7 +57,7 @@ export const entrySchema = z
       (entry.nationReference.backblastRoute.regionId === entry.nationReference.regionId &&
         entry.nationReference.backblastRoute.aoId === entry.nationReference.aoId &&
         entry.nationReference.backblastRoute.channelId === entry.nationReference.source.channelId),
-    { message: 'Nation Backblast route must match the accepted source and official AO.' },
+    { message: 'F3 Nation App Backblast route must match the accepted source and official AO.' },
   )
   .refine(
     (entry) =>
@@ -99,6 +103,8 @@ export const scoreSchema = z.object({
   pointsPerPax: z.number().int().nonnegative().safe(),
 });
 export const outboxSchema = z.object({
+  automatic: z.boolean().optional(),
+  actorUserId: id.optional(),
   teamId: id,
   regionId: z.uuid(),
   operationKey: z.string().min(1),
@@ -253,6 +259,8 @@ export function createEntryRepository(db: Db) {
         outboxSchema.parse({
           ...tenant,
           operationKey: receipt.operationKey,
+          automatic: isAutomationContext(context),
+          actorUserId: context.actorUserId,
           entryId: after.entryId,
           desiredRevision: after.version,
           desiredGenerationId: after.generationId,

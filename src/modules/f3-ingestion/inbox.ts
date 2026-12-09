@@ -45,6 +45,60 @@ export function createSourceInbox(db: Db, client: MongoClient, now = () => new D
     status: 'leased' as const,
   });
   return {
+    async get(
+      context: WorkspaceContext,
+      source: { channelId: string; messageTs: string; version?: number },
+    ) {
+      const row = await sources.findOne({
+        ...scope(context),
+        channelId: source.channelId,
+        messageTs: source.messageTs,
+        ...(source.version === undefined ? {} : { version: source.version }),
+        deleted: false,
+      });
+      if (!row) throw new Error('SOURCE_CHANGED');
+      return rowSchema.parse(row);
+    },
+    async fenceManual(
+      context: WorkspaceContext,
+      source: { channelId: string; messageTs: string; version: number },
+      session: ClientSession,
+    ) {
+      const result = await sources.updateOne(
+        {
+          ...scope(context),
+          channelId: source.channelId,
+          messageTs: source.messageTs,
+          version: source.version,
+          deleted: false,
+        },
+        { $inc: { deliveryFence: 1 } },
+        { session },
+      );
+      if (result.matchedCount !== 1) throw new Error('SOURCE_CHANGED');
+    },
+    async confirmManual(
+      context: WorkspaceContext,
+      source: { channelId: string; messageTs: string; version: number },
+      entryId: string,
+      session: ClientSession,
+    ) {
+      const result = await sources.updateOne(
+        {
+          ...scope(context),
+          channelId: source.channelId,
+          messageTs: source.messageTs,
+          version: source.version,
+          deleted: false,
+        },
+        {
+          $set: { entryId, status: 'synced', nextAt: new Date(now().getTime() + 300000) },
+          $unset: { leaseId: '', leaseUntil: '' },
+        },
+        { session },
+      );
+      if (result.matchedCount !== 1) throw new Error('SOURCE_CHANGED');
+    },
     async receive(context: WorkspaceContext, raw: SourceEvent, configurationRevision: number) {
       const tenant = scope(context),
         event = sourceEventSchema.parse(raw);

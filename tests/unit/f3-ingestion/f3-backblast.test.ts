@@ -267,3 +267,24 @@ test('automatic reads prove exact original or downrange source and expose offici
     { status: 'review', reason: 'SOURCE_MISMATCH' },
   );
 });
+
+test('F3 Nation App manual weather retains honest entry provenance without an invented observation time', async () => {
+  const manual = {
+    status: 'captured',
+    source: 'manual',
+    temperature_f: 20.5,
+    entered_at: '2026-12-02T12:00:00Z',
+    entered_by: { nationUserId: 1, teamId: 'TONE', userId: 'UPAX' },
+    operation_id: '00000000-0000-4000-8000-000000000001',
+  };
+  const f = fixture({ detail: { ...detail, meta: { weather: manual } } });
+  const result = await f.reader.read(input);
+  assert.equal(result.status, 'candidate');
+  if (result.status !== 'candidate' || result.weather.status !== 'available')
+    assert.fail('manual weather must be usable');
+  assert.equal(result.weather.source, 'manual');
+  assert.equal(result.weather.temperatureF, 20.5);
+  assert.equal(result.weather.scoringTemperatureF, 21);
+  assert.deepEqual(result.weather.manualWeather, manual);
+  assert.equal(result.weather.observedAt, undefined);
+});

@@ -48,7 +48,7 @@ test('open acknowledges first, opens a loading modal before data work and refuse
   f.calls.length = 0;
   await f.run('yeti_setup_open');
   assert.deepEqual(f.calls, ['ack', 'open', 'draft-open', 'attach', 'update']);
-  assert.match(JSON.stringify(f.updates.at(-1)), /F3 Nation region/);
+  assert.match(JSON.stringify(f.updates.at(-1)), /F3 Nation App region/);
   const g = await setup();
   g.ineligible();
   await g.run('yeti_setup_open');
@@ -83,7 +83,7 @@ test('field events are acknowledged without a refresh; buttons preserve submitte
   assert.deepEqual(f.calls, ['ack']);
   await f.run('wizard-action');
   assert.ok(f.calls.includes('change'));
-  assert.match(JSON.stringify(f.updates), /F3 Nation region/);
+  assert.match(JSON.stringify(f.updates), /F3 Nation App region/);
   f.failure('Region name is required.');
   await f.run('wizard-action', {
     body: {

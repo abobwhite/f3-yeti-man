@@ -26,6 +26,7 @@ export async function httpSmoke(
     downrangeChannelId?: string;
     nationMessage?: Record<string, unknown>;
     nationRead?: (url: URL) => unknown;
+    nationWrite?: (body: unknown) => unknown;
   } = {},
 ) {
   const harness = await openIntegrationDatabase();
@@ -128,7 +129,16 @@ export async function httpSmoke(
       result = { ok: true, members: ['UADMIN', 'UOTHER', 'UPAX', 'UBOT'] };
     if (['views.open', 'views.update', 'views.publish'].includes(method)) {
       const view = typeof args.view === 'string' ? JSON.parse(args.view) : args.view;
-      const id = args.view_id ?? `V${++sequence}`;
+      const id =
+        args.view_id ??
+        (args.external_id
+          ? [...views.values()].find((v) => v.external_id === args.external_id)?.id
+          : `V${++sequence}`);
+      if (!id) {
+        response.writeHead(200, { 'content-type': 'application/json' });
+        response.end(JSON.stringify({ ok: false, error: 'not_found' }));
+        return;
+      }
       views.set(id, { ...view, id, hash: `hash-${++sequence}` });
       result = { ok: true, view: views.get(id) };
     }
@@ -180,8 +190,11 @@ export async function httpSmoke(
     if (authorization && authorization !== 'Bearer synthetic-http-fixture-key')
       throw new Error('UNEXPECTED_HTTP_SMOKE_CREDENTIAL');
     f3Requests.push(url);
-    const nation = options.nationRead?.(url);
-    if (nation !== undefined) return Response.json(nation);
+    const nation =
+      init?.method === 'POST' && url.pathname === '/v1/event-instance'
+        ? await options.nationWrite?.(JSON.parse(String(init.body)))
+        : await options.nationRead?.(url);
+    if (nation !== undefined) return nation instanceof Response ? nation : Response.json(nation);
     const org = {
       id: 10,
       parentId: null,

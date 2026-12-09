@@ -727,3 +727,99 @@ test('quarantine between checkpoint and finish retains pending details and unatt
     await s.harness.close();
   }
 });
+
+test('automatic runtime defers a pre-send Mongo conflict but quarantines an uncertain initiated send', async () => {
+  const s = await setup();
+  try {
+    const { MongoServerError } = await import('mongodb');
+    const { createSummaryRuntime } = await import(
+      '../../../src/modules/entry-capture/summary-runtime.ts'
+    );
+    const { createOperationRepository } = await import(
+      '../../../src/modules/workspace-foundation/operations.ts'
+    );
+    await s.db.collection('installations').updateOne({}, { $set: { botUserId: 'UBOT' } });
+    const context = await s.contexts.resolveAutomationContext('TONE');
+    let mode = 'before',
+      posts = 0;
+    const web = {
+      users: {
+        async info({ user }) {
+          return { ok: true, user: { id: user, team_id: 'TONE', deleted: false } };
+        },
+      },
+      conversations: {
+        async info({ channel }) {
+          return {
+            ok: true,
+            channel: {
+              id: channel,
+              name: 'ao-test',
+              context_team_id: 'TONE',
+              is_channel: true,
+              is_private: false,
+              is_ext_shared: false,
+              is_pending_ext_shared: false,
+              is_shared: false,
+              is_member: true,
+            },
+          };
+        },
+      },
+      chat: {
+        async postMessage() {
+          posts++;
+          return { ok: true, channel: 'CAO', ts: '123.456' };
+        },
+      },
+    };
+    const runtime = createSummaryRuntime({
+      db: s.db,
+      app: { action() {}, client: web, logger: { info() {}, error() {} } } as never,
+      appId: 'AAPP',
+      contexts: s.contexts,
+      installations: {
+        async fetchInstallation() {
+          return { bot: { token: 'synthetic-token' } };
+        },
+      } as never,
+      operations: {
+        ...createOperationRepository(s.db, s.contexts.assertActive),
+        async reserveDeliverySlot() {
+          return 0;
+        },
+      },
+      entries: s.entries,
+      configuration: {
+        async readIngestionConfiguration() {
+          if (mode === 'before')
+            throw new MongoServerError({ message: 'synthetic conflict before send', code: 112 });
+          return await s.db.collection('regionConfigurations').findOne({ teamId: 'TONE' });
+        },
+      } as never,
+      automaticReplies: {
+        async dispatch(_c, _revision, send) {
+          await send();
+          if (mode === 'after') throw new Error('AUTOMATIC_REPLY_OUTCOME_UNCERTAIN');
+          assert.fail('expected uncertain send');
+        },
+      } as never,
+    });
+    await runtime.delivery.deliver(context, 'save');
+    let job = await s.db.collection('messageOutbox').findOne({ operationKey: 'save' });
+    assert.equal(posts, 0);
+    assert.equal(job?.status, 'pending');
+    assert.equal(job?.attempts, 0);
+    assert.equal((await s.views.get(s.context, s.receipt.entryId))?.status, 'idle');
+    mode = 'after';
+    await runtime.delivery.deliver(context, 'save');
+    job = await s.db.collection('messageOutbox').findOne({ operationKey: 'save' });
+    assert.equal(posts, 1);
+    assert.equal(job?.status, 'uncertain');
+    assert.equal((await s.views.get(s.context, s.receipt.entryId))?.status, 'uncertain');
+    await runtime.delivery.deliver(context, 'save');
+    assert.equal(posts, 1);
+  } finally {
+    await s.harness.close();
+  }
+});

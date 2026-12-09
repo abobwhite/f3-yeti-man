@@ -154,7 +154,7 @@ test('real Slack bot profiles require an active bot with a profile bot identity'
   assert.equal(trustedBotSchema.safeParse({ ok: false, user }).success, false);
 });
 
-test('Nation edit payload without a date retains exact event identity and reads the labeled header date', () => {
+test('F3 Nation App edit payload without a date retains exact event identity and reads the labeled header date', () => {
   const message = (date = '2026-12-02', payload: unknown = { event_instance_id: 123 }) => ({
     metadata: { event_type: 'backblast' },
     blocks: [

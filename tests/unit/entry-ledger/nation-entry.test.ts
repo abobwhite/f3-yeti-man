@@ -21,7 +21,7 @@ const raw = {
   observedAt: '2026-12-02T07:30:00Z',
   fetchedAt: new Date('2026-12-02T08:00:00Z'),
 };
-test('Nation facts preserve original context and raw weather, but determine competition date in its timezone', () => {
+test('F3 Nation App facts preserve original context and raw weather, but determine competition date in its timezone', () => {
   const facts = nationFacts(
     raw,
     'nation:10:20',

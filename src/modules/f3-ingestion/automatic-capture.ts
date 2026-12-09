@@ -32,7 +32,7 @@ export function createAutomaticIngestion(options: {
   slack(context: WorkspaceContext): Promise<IngestionSlack>;
   result?(
     context: WorkspaceContext,
-    row: SourceRow & { backblastRoute?: NationBackblastRoute },
+    row: SourceRow & { backblastRoute?: NationBackblastRoute; weatherMissing?: boolean },
     code: string,
     entryId?: string,
   ): Promise<void>;
@@ -41,7 +41,7 @@ export function createAutomaticIngestion(options: {
   const official = createOfficialSource(options.api, options.directory, options.now),
     identities = createNationIdentities(options.api);
   return {
-    /** Signed HTTP ingress awaits only durable local writes, never Slack/Nation requests. */
+    /** Signed HTTP ingress awaits only durable local writes, never Slack/F3 Nation App requests. */
     async receive(raw: unknown) {
       const event = normalizeMessageEvent(raw, options.appId);
       if (!event) return;
@@ -137,7 +137,11 @@ export function createAutomaticIngestion(options: {
           ...(match.backblastRoute ? { backblastRoute: match.backblastRoute } : {}),
         };
         if (candidate.weather.status !== 'available') {
-          await options.result?.(context, routedSource, 'WEATHER_REVIEW');
+          await options.result?.(
+            context,
+            { ...routedSource, weatherMissing: candidate.weather.reason === 'MISSING' },
+            'WEATHER_REVIEW',
+          );
           await options.inbox.finish(
             context,
             row,
@@ -170,7 +174,10 @@ export function createAutomaticIngestion(options: {
             identities: local,
             temperatureF: candidate.weather.temperatureF,
             weatherSource: candidate.weather.source,
-            observedAt: candidate.weather.observedAt,
+            ...(candidate.weather.observedAt ? { observedAt: candidate.weather.observedAt } : {}),
+            ...(candidate.weather.manualWeather
+              ? { manualWeather: candidate.weather.manualWeather }
+              : {}),
             fetchedAt: candidate.fetchedAt,
           },
           read,

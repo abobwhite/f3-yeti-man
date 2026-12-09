@@ -3,6 +3,13 @@ import type { WorkspaceContext } from '../workspace-foundation/context.ts';
 import type { createMessageViews, MessageReference } from './message-views.ts';
 import { renderSummary, type SummaryState, savedConfirmation, summaryLink } from './summary.ts';
 
+export class AutomaticDeliveryDeferred extends Error {
+  readonly retryAfter = 1;
+  constructor() {
+    super('AUTOMATIC_DELIVERY_NOT_STARTED');
+  }
+}
+
 export class AutomaticDeliverySuppressed extends Error {
   constructor() {
     super('AUTOMATIC_DELIVERY_SUPPRESSED');
@@ -117,6 +124,11 @@ export function createSummaryDelivery(options: {
         );
         await options.views.finishDetails(context, view, view.detailsRequested);
       } catch (error) {
+        if (
+          error instanceof AutomaticDeliveryDeferred ||
+          error instanceof AutomaticDeliverySuppressed
+        )
+          remoteStarted = false;
         const delay = retryDelay(error);
         // No takeover while a remote update is ambiguous. A late confirmed response can
         // release its own quarantined lease so pending work reloads the latest state.
@@ -170,7 +182,9 @@ export function createSummaryDelivery(options: {
           canonical = await client.post(
             state.channelId,
             message,
-            state.entry.nationReference?.source.messageTs,
+            state.entry.nationReference?.source.channelId === state.channelId
+              ? state.entry.nationReference.source.messageTs
+              : undefined,
           );
           if (old) previous.push(old);
           // Persist the new canonical reference before refreshing any older locations.
@@ -221,6 +235,12 @@ export function createSummaryDelivery(options: {
         sending = false;
         await options.outbox.finish(context, job, 'succeeded', now());
       } catch (error) {
+        if (error instanceof AutomaticDeliveryDeferred) {
+          sending = false;
+          await options.views.release(context, view, 'idle');
+          await options.outbox.deferUnattempted(context, job, now(), 1000);
+          return;
+        }
         if (error instanceof AutomaticDeliverySuppressed) {
           sending = false;
           await options.views.release(context, view, 'idle');

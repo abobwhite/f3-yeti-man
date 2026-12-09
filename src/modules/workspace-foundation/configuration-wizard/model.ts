@@ -280,7 +280,7 @@ function validateStep(s: Wizard) {
   if (s.route.step === 'ao-editor') {
     const a = find(c.aos, s.route.id);
     if (!a.f3NationAoId || !a.channelId)
-      throw new Error('Choose a Slack channel for this F3 Nation AO.');
+      throw new Error('Choose a Slack channel for this F3 Nation App AO.');
     if (new Set(a.workouts.map((w) => `${w.day}:${w.time}`)).size !== a.workouts.length)
       throw new Error('Duplicate workout day and start time.');
   }
@@ -320,7 +320,7 @@ function validateStep(s: Wizard) {
   if (s.route.step === 'administrators' && s.admins && !s.admins.adminUserIds.length)
     throw new Error('FINAL_ADMIN_REQUIRED');
   if (s.route.step === 'integrations' && c.replies && !c.sourceUserId)
-    throw new Error('Choose the F3 Nation app user or turn automatic replies Off.');
+    throw new Error('Choose the F3 Nation App user or turn automatic replies Off.');
 }
 export function applyWizardAction(before: Wizard, action: string, value?: string): Wizard {
   const s = structuredClone(before),

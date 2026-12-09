@@ -195,7 +195,7 @@ test('setup includes only organizations with active public first-F workouts, not
   );
 });
 
-test('a failed Nation read exposes only a numeric HTTP status for exact missing identity handling', async () => {
+test('a failed F3 Nation App read exposes only a numeric HTTP status for exact missing identity handling', async () => {
   const client = createF3NationClient({
     fetch: async () => new Response('private upstream error body', { status: 404 }),
   });
@@ -207,5 +207,39 @@ test('a failed Nation read exposes only a numeric HTTP status for exact missing 
       'status' in error &&
       error.status === 404 &&
       !error.message.includes('private'),
+  );
+});
+
+test('event-instance writes stay on the authenticated configured origin without redirects or automatic retries', async () => {
+  let calls = 0;
+  const body = {
+    id: 30,
+    orgId: 20,
+    startDate: '2026-12-02',
+    meta: { custom: 'keep', weather: { temperature_f: 20.5 } },
+  };
+  const api = createF3NationClient({
+    baseUrl: 'https://f3-fixture.invalid',
+    apiKey: 'synthetic-key',
+    fetch: async (url, init) => {
+      calls++;
+      assert.equal(String(url), 'https://f3-fixture.invalid/v1/event-instance');
+      assert.equal(init?.method, 'POST');
+      assert.equal(init?.redirect, 'error');
+      assert.equal(new Headers(init?.headers).get('Authorization'), 'Bearer synthetic-key');
+      assert.equal(new Headers(init?.headers).get('Content-Type'), 'application/json');
+      assert.deepEqual(JSON.parse(String(init?.body)), body);
+      return Response.json(body);
+    },
+  });
+  assert.deepEqual(await api.updateEventInstance(body), body);
+  assert.equal(calls, 1);
+  await assert.rejects(
+    createF3NationClient({
+      fetch: async () => {
+        assert.fail('no anonymous write');
+      },
+    }).updateEventInstance(body),
+    /WRITE_UNAUTHORIZED/,
   );
 });

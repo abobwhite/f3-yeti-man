@@ -297,7 +297,7 @@ test('transaction retries stop at the attempt and time limits', () => {
   assert.throws(() => assertSaveRetryAllowed(1, 10_000, 10_001), /ENTRY_SAVE_RETRY_REQUIRED/);
 });
 
-test('new manual saves record local temperature snapshots and cannot spoof Nation provenance', () => {
+test('new manual saves record local temperature snapshots and cannot spoof F3 Nation App provenance', () => {
   const entry = initial();
   assert.deepEqual(entry.temperatureSnapshot, {
     origin: 'manual',
@@ -327,7 +327,7 @@ test('new manual saves record local temperature snapshots and cannot spoof Natio
   assert.equal(entrySchema.parse(legacy).temperatureSnapshot, undefined);
 });
 
-test('ordinary local edits preserve accepted Nation snapshots and cannot become local temperature overrides', () => {
+test('ordinary local edits preserve accepted F3 Nation App snapshots and cannot become local temperature overrides', () => {
   const before = entrySchema.parse({
     ...initial(),
     temperatureSnapshot: {

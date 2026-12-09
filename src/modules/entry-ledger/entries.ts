@@ -159,7 +159,9 @@ export function createEntryProvider({
         const destination = entry.nationReference
           ? {
               name: entry.nationReference.aoName,
-              channelId: entry.nationReference.source.channelId,
+              channelId:
+                entry.nationReference.destinationChannelId ??
+                entry.nationReference.source.channelId,
             }
           : ao;
         if (!season || !destination) throw new Error('SUMMARY_CONFIGURATION_UNAVAILABLE');

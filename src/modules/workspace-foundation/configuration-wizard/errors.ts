@@ -20,24 +20,24 @@ export function wizardError(error: unknown): string | undefined {
   if (error instanceof Error && error.name === 'ZodError')
     return 'Check all required fields, whole-number scoring ranges and season dates.';
   const messages: Record<string, string> = {
-    F3_REGION_REQUIRED: 'Search for and select your region from F3 Nation.',
+    F3_REGION_REQUIRED: 'Search for and select your region from F3 Nation App.',
     F3_API_UNAVAILABLE:
-      'F3 Nation is unavailable or access was denied. Your draft was kept; retry later or ask the operator to check API access.',
+      'F3 Nation App is unavailable or access was denied. Your draft was kept; retry later or ask the operator to check API access.',
     F3_API_RATE_LIMITED:
-      'F3 Nation is rate limited. Your draft was kept; wait at least a minute before retrying.',
+      'F3 Nation App is rate limited. Your draft was kept; wait at least a minute before retrying.',
     F3_API_INVALID_RESPONSE:
-      'F3 Nation returned unsupported data. Your draft was kept; ask the operator to check the integration.',
+      'F3 Nation App returned unsupported data. Your draft was kept; ask the operator to check the integration.',
     F3_API_INCOMPLETE:
-      'The complete F3 Nation directory could not be loaded. Your draft was kept; retry later.',
+      'The complete F3 Nation App directory could not be loaded. Your draft was kept; retry later.',
     F3_AO_MAPPING_REQUIRED:
-      'Map every active F3 Nation AO to its own verified public Slack channel.',
+      'Map every active F3 Nation App AO to its own verified public Slack channel.',
     F3_CATALOG_CHANGED:
-      'The F3 Nation catalog changed. Go back to Region and continue to refresh AOs and schedules, then review again.',
+      'The F3 Nation App catalog changed. Go back to Region and continue to refresh AOs and schedules, then review again.',
     F3_REGION_HISTORY_READ_ONLY:
       'This installation is already linked to a region. Relinking requires a separately reviewed migration.',
-    F3_AO_IDENTITY_CONFLICT: 'Keep the saved F3 Nation AO identity and channel.',
+    F3_AO_IDENTITY_CONFLICT: 'Keep the saved F3 Nation App AO identity and channel.',
     F3_CATALOG_LIMIT: 'The upstream AO catalog exceeds the supported setup size.',
-    F3_DIRECTORY_READ_ONLY: 'Manage AO names and workout schedules in F3 Nation.',
+    F3_DIRECTORY_READ_ONLY: 'Manage AO names and workout schedules in F3 Nation App.',
     SCORING_UPDATE_IN_PROGRESS:
       'A scoring update is in progress. Configuration changes must wait until publication. Your draft was kept.',
     DRAFT_EXPIRED:
@@ -68,11 +68,11 @@ export function wizardError(error: unknown): string | undefined {
       'Season dates overlap. Adjust the start and end dates so seasons do not overlap.',
     SEASON_REQUIRED: 'Add at least one season.',
     DUPLICATE_SEASON: 'Each season must have its own identity.',
-    TRUSTED_F3_BOT_REQUIRED: 'Choose the F3 Nation app user or turn automatic replies Off.',
+    TRUSTED_F3_BOT_REQUIRED: 'Choose the F3 Nation App user or turn automatic replies Off.',
     TRUSTED_F3_BOT_INVALID:
-      'Choose an active F3 Nation app/bot user from this workspace, not a human account.',
-    ACTIVE_AO_REQUIRED: 'Configure at least one active workout AO in F3 Nation.',
-    F3_NO_WORKOUT_AOS: 'This region has no active public first-F workout AOs in F3 Nation.',
+      'Choose an active F3 Nation App/bot user from this workspace, not a human account.',
+    ACTIVE_AO_REQUIRED: 'Configure at least one active workout AO in F3 Nation App.',
+    F3_NO_WORKOUT_AOS: 'This region has no active public first-F workout AOs in F3 Nation App.',
     DOWNRANGE_CHANNEL_IS_AO:
       'Choose a separate channel for downrange; it cannot also be an AO channel.',
     DUPLICATE_AO_OR_CHANNEL:

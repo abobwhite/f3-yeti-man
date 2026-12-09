@@ -122,7 +122,7 @@ test('signed initial setup stages Administrators last, then shared standalone ed
 
     // The ordinary designated member gets the same integration field blocks used in setup.
     const cancelled = await open('UOTHER', 'yeti_settings_integrations');
-    assert.match(JSON.stringify(cancelled), /F3 Nation app user/);
+    assert.match(JSON.stringify(cancelled), /F3 Nation App user/);
     await action('UOTHER', 'wizard_toggle_replies', undefined, cancelled);
     await eventually(() =>
       /Automatic Backblast replies: \*Off\*/.test(

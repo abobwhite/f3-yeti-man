@@ -48,7 +48,7 @@ test('wizard uses readable timezone defaults, real pickers and every requested l
   let d = initial();
   let view = wizardView(d);
   const body = JSON.stringify(view);
-  assert.match(body, /Search F3 Nation regions/);
+  assert.match(body, /Search F3 Nation App regions/);
   assert.match(body, /Central Time \(Chicago\)/);
   assert.match(body, /America\/Chicago/);
   assert.equal(body.includes('IANA timezone'), false);
@@ -69,7 +69,7 @@ test('wizard uses readable timezone defaults, real pickers and every requested l
   assert.equal(JSON.stringify(view).includes('selector |'), false);
   d.route = { step: 'integrations', page: 0 };
   view = wizardView(d);
-  assert.match(JSON.stringify(view), /F3 Nation app user/);
+  assert.match(JSON.stringify(view), /F3 Nation App user/);
   assert.match(JSON.stringify(view), /users_select/);
   assert.match(JSON.stringify(view), /Turn On/);
   d = { ...d, ...applyWizardAction(d, 'toggle_replies') };

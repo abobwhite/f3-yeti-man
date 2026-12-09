@@ -6,8 +6,17 @@ import { createDevConfigurationSeed, loadDevSeed } from './dev/configuration-see
 import { createDraftRepository, provisionDraftIndexes } from './modules/entry-capture/drafts.ts';
 import { createManualCapture } from './modules/entry-capture/manual-command.ts';
 import { registerManualCapture } from './modules/entry-capture/manual-runtime.ts';
-import { provisionMessageViewIndexes } from './modules/entry-capture/message-views.ts';
+import {
+  createMessageViews,
+  provisionMessageViewIndexes,
+} from './modules/entry-capture/message-views.ts';
 import { createNationCapture } from './modules/entry-capture/nation-capture.ts';
+import {
+  createNationEditRepository,
+  provisionNationEditIndexes,
+} from './modules/entry-capture/nation-edit-repository.ts';
+import { registerNationEditRuntime } from './modules/entry-capture/nation-edit-runtime.ts';
+import { createNationEdits } from './modules/entry-capture/nation-edits.ts';
 import {
   createPrivateReceiptDelivery,
   createPrivateReceiptRepository,
@@ -52,8 +61,13 @@ import {
   registerSeasonAdminPanel,
   type SeasonAdminPanel,
 } from './modules/entry-ledger/seasons.ts';
-import { createAutomaticIngestion } from './modules/f3-ingestion/automatic-capture.ts';
+import {
+  createAutomaticIngestion,
+  type IngestionSlack,
+} from './modules/f3-ingestion/automatic-capture.ts';
 import { createSourceInbox, provisionIngestionIndexes } from './modules/f3-ingestion/inbox.ts';
+import { createManualLinkRefresh } from './modules/f3-ingestion/manual-link-refresh.ts';
+import { createManualNationWorkouts } from './modules/f3-ingestion/manual-workouts.ts';
 import { createSlackReportLabelLookup } from './modules/reporting/labels.ts';
 import { createReportSnapshots, provisionReportIndexes } from './modules/reporting/snapshots.ts';
 import {
@@ -87,6 +101,8 @@ import {
 } from './modules/workspace-foundation/dispatcher.ts';
 import { createF3NationClient } from './modules/workspace-foundation/f3-nation/client.ts';
 import { createF3Directory } from './modules/workspace-foundation/f3-nation/directory.ts';
+import { resolveNationWeatherActor } from './modules/workspace-foundation/f3-nation/weather-permission.ts';
+import { createNationWeatherWriter } from './modules/workspace-foundation/f3-nation/weather-write.ts';
 import { createHomePublication } from './modules/workspace-foundation/home-publication.ts';
 import { createHomeResults } from './modules/workspace-foundation/home-results.ts';
 import {
@@ -168,6 +184,7 @@ try {
   await provisionSourceResultIndexes(database.db);
   await provisionScoreGenerationIndexes(database.db);
   await provisionMessageViewIndexes(database.db);
+  await provisionNationEditIndexes(database.db);
   await provisionDraftIndexes(database.db);
 } catch (error) {
   await database.close();
@@ -200,9 +217,8 @@ const workspaceContexts = createWorkspaceContextProvider(database.db, database.c
   },
 });
 const seasons = createSeasonProvider(database.db, workspaceContexts);
-const f3Directory = createF3Directory(
-  createF3NationClient({ baseUrl: f3NationBaseUrl, apiKey: f3NationAppKey }),
-);
+const nationApi = createF3NationClient({ baseUrl: f3NationBaseUrl, apiKey: f3NationAppKey });
+const f3Directory = createF3Directory(nationApi);
 const configuration = createConfigurationProvider(
   database.db,
   workspaceContexts,
@@ -631,7 +647,37 @@ let stopSummaries: (() => void) | undefined;
 let stopPrivateReceipts: (() => void) | undefined;
 
 const sourceInbox = createSourceInbox(database.db, database.client);
+async function nationSlack(context: WorkspaceContext): Promise<IngestionSlack> {
+  const web = new WebClient(await tenantSlack.token(context.teamId), {
+    slackApiUrl,
+    timeout: 10000,
+    retryConfig: { retries: 0 },
+    rejectRateLimitedCalls: true,
+  });
+  return {
+    users: { info: (args) => web.users.info(args), list: (args) => web.users.list(args) },
+    conversations: {
+      info: (args) => web.conversations.info(args),
+      members: (args) => web.conversations.members(args),
+      list: (args) => web.conversations.list(args),
+    },
+    async message(channelId, messageTs) {
+      const result = await web.conversations.history({
+        channel: channelId,
+        oldest: messageTs,
+        latest: messageTs,
+        inclusive: true,
+        limit: 1,
+      });
+      if (!result.ok || result.messages?.length !== 1 || result.messages[0].ts !== messageTs)
+        throw new Error('SOURCE_MESSAGE_UNAVAILABLE');
+      return result.messages[0];
+    },
+  };
+}
+
 export const sourceResults = createSourceResults({
+  nationEditing: true,
   db: database.db,
   configuration,
   automaticReplies,
@@ -693,53 +739,125 @@ export const sourceResults = createSourceResults({
     };
   },
 });
+const automaticNationLedger = createNationEntryProvider({
+  db: database.db,
+  client: database.client,
+  foundation: { ...workspaceContexts, ...configuration },
+});
 export const automaticIngestion = createAutomaticIngestion({
   appId,
   contexts: workspaceContexts,
   configuration,
   inbox: sourceInbox,
   result: sourceResults.queue,
-  capture: createNationCapture(
-    createNationEntryProvider({
-      db: database.db,
-      client: database.client,
-      foundation: { ...workspaceContexts, ...configuration },
-    }),
-  ),
-  api: createF3NationClient({ baseUrl: f3NationBaseUrl, apiKey: f3NationAppKey }),
+  capture: createNationCapture(automaticNationLedger),
+  api: nationApi,
   directory: f3Directory,
-  async slack(context) {
-    const web = new WebClient(await tenantSlack.token(context.teamId), {
-      slackApiUrl,
-      timeout: 10000,
-      retryConfig: { retries: 0 },
-      rejectRateLimitedCalls: true,
-    });
-    return {
-      users: { info: (args) => web.users.info(args), list: (args) => web.users.list(args) },
-      conversations: {
-        info: (args) => web.conversations.info(args),
-        members: (args) => web.conversations.members(args),
-        list: (args) => web.conversations.list(args),
-      },
-      async message(channelId, messageTs) {
-        const result = await web.conversations.history({
-          channel: channelId,
-          oldest: messageTs,
-          latest: messageTs,
-          inclusive: true,
-          limit: 1,
-        });
-        if (!result.ok || result.messages?.length !== 1 || result.messages[0].ts !== messageTs)
-          throw new Error('SOURCE_MESSAGE_UNAVAILABLE');
-        return result.messages[0];
-      },
-    };
-  },
+  slack: nationSlack,
 });
 receiveNationMessage = automaticIngestion.receive;
 let stopIngestion: (() => void) | undefined;
 let stopSourceResults: (() => void) | undefined;
+
+const nationViews = createMessageViews(database.db);
+const authorizeNationMember = async (context: WorkspaceContext) => {
+  await requireMember(
+    context,
+    context.actorUserId,
+    await nationSlack(context),
+    workspaceContexts.assertActive,
+  );
+};
+const resolveNationActor = (context: WorkspaceContext) => {
+  if (!f3NationAppKey) throw new Error('F3_API_WRITE_UNAUTHORIZED');
+  return resolveNationWeatherActor(nationApi, {
+    teamId: context.teamId,
+    userId: context.actorUserId,
+  });
+};
+const manualNationLedger = createNationEntryProvider({
+  db: database.db,
+  client: database.client,
+  manual: true,
+  foundation: {
+    ...workspaceContexts,
+    ...configuration,
+    readManualConfiguration: configuration.assertConfigured,
+    authorizeManual: authorizeNationMember,
+  },
+});
+const manualNationWorkouts = createManualNationWorkouts({
+  api: nationApi,
+  directory: f3Directory,
+  configuration,
+  entries,
+  views: nationViews,
+  inbox: sourceInbox,
+  assertActive: workspaceContexts.assertActive,
+  slack: nationSlack,
+  begin: manualNationLedger.begin,
+});
+const nationWeatherWriter = createNationWeatherWriter({
+  api: nationApi,
+  authorize: async (input) => {
+    const context = await workspaceContexts.resolveWorkspaceContext({
+      teamId: input.actor.teamId,
+      actorUserId: input.actor.userId,
+      appId,
+    });
+    await authorizeNationMember(context);
+    if ((await resolveNationActor(context)) !== input.actor.nationUserId)
+      throw new Error('NATION_ACTOR_CHANGED');
+  },
+});
+export const nationEdits = createNationEdits({
+  repository: createNationEditRepository(database.db),
+  workouts: manualNationWorkouts,
+  ledger: manualNationLedger,
+  writer: nationWeatherWriter,
+  resolve: (teamId, actorUserId) =>
+    workspaceContexts.resolveWorkspaceContext({ teamId, actorUserId, appId }),
+  authorizeLocal: authorizeNationMember,
+  assertActive: workspaceContexts.assertActive,
+  resolveNationActor,
+});
+const nationEditor = registerNationEditRuntime({
+  app,
+  edits: nationEdits,
+  workouts: manualNationWorkouts,
+  directory: f3Directory,
+  entries,
+  views: nationViews,
+  configuration,
+  resolve: (teamId, actorUserId) =>
+    workspaceContexts.resolveWorkspaceContext({ teamId, actorUserId, appId }),
+  entryLink: summaries.delivery.currentLink,
+  updateSaveResult: async (teamId, reference, view) => {
+    const web = new WebClient(await tenantSlack.token(teamId), {
+      slackApiUrl,
+      timeout: 2500,
+      retryConfig: { retries: 0 },
+      rejectRateLimitedCalls: true,
+    });
+    await web.views.update({
+      ...('viewId' in reference
+        ? { view_id: reference.viewId }
+        : { external_id: reference.externalId }),
+      view,
+    });
+  },
+});
+const manualLinkRefresh = createManualLinkRefresh({
+  ledger: automaticNationLedger,
+  entries,
+  contexts: workspaceContexts,
+  configuration,
+  api: nationApi,
+  directory: f3Directory,
+  slack: nationSlack,
+});
+let stopNationEdits: (() => void) | undefined;
+let stopManualLinkRefresh: (() => void) | undefined;
 
 const drafts = createDraftRepository(database.db, database.client);
 export const manualCapture = createManualCapture({
@@ -804,6 +922,8 @@ operationHandlers['manual-entry-save'] = registerManualCapture({
   app,
   appId,
   capture: manualCapture,
+  openNation: nationEditor.openEntry,
+  openNationResult: nationEditor.openResult,
   drafts,
   contexts: workspaceContexts,
   configuration,
@@ -815,6 +935,9 @@ export async function stopApp(): Promise<void> {
   await pendingDevelopmentSeed;
   stopSummaries?.();
   stopIngestion?.();
+  stopNationEdits?.();
+  nationEditor.stop();
+  stopManualLinkRefresh?.();
   stopSourceResults?.();
   stopPrivateReceipts?.();
   dispatcher.stop();
@@ -942,6 +1065,12 @@ try {
   stopSummaries = summaries.start();
   stopSourceResults = startSummaryWorker(sourceResults.runOnce, () =>
     app.logger.error('Capture source result pending.'),
+  );
+  stopManualLinkRefresh = startSummaryWorker(manualLinkRefresh.runOnce, () =>
+    app.logger.info('Linked F3 Nation App facts retained; refresh pending.'),
+  );
+  stopNationEdits = startSummaryWorker(nationEdits.runOnce, () =>
+    app.logger.info('F3 Nation App edit retained for recovery.'),
   );
   stopIngestion = startSummaryWorker(automaticIngestion.runOnce, () =>
     app.logger.error('Automatic capture retry pending.'),

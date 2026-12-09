@@ -16,6 +16,12 @@ export function registerModifyHandlers(options: {
   app: App;
   capture: ReturnType<typeof createManualCapture>;
   resolve(teamId: string, userId: string): Promise<WorkspaceContext>;
+  openNation?(
+    context: WorkspaceContext,
+    entryId: string,
+    client: Client,
+    viewId: string,
+  ): Promise<void>;
 }) {
   async function open(
     context: WorkspaceContext,
@@ -38,6 +44,14 @@ export function registerModifyHandlers(options: {
       );
       await client.views.update({ view_id: opened.view.id, view });
     } catch (error) {
+      if (
+        error instanceof Error &&
+        error.message === 'NATION_ENTRY_READ_ONLY' &&
+        options.openNation
+      ) {
+        await options.openNation(context, entryId, client, opened.view.id);
+        return;
+      }
       await client.views.update({
         view_id: opened.view.id,
         view: privateStatusView(

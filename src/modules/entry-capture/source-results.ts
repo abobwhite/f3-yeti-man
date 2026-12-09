@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { ClientSession, Db } from 'mongodb';
 import { z } from 'zod';
-import { sectionBlock } from '../../shared/slack-blocks.ts';
+import { actionBlock, button, sectionBlock } from '../../shared/slack-blocks.ts';
 import type { createAutomaticReplyDispatcher } from '../workspace-foundation/automatic-replies.ts';
 import type { createConfigurationProvider } from '../workspace-foundation/configuration.ts';
 import { assertAutomationContext, type WorkspaceContext } from '../workspace-foundation/context.ts';
@@ -22,16 +22,22 @@ const resultCode = z.enum([
   'unchanged',
   'archived',
 ]);
-export function renderSourceResult(raw: string, link?: string) {
+export function renderSourceResult(
+  raw: string,
+  link?: string,
+  source?: { channelId: string; messageTs: string; version: number },
+  temperatureActionLabel = 'Add temperature',
+) {
   const code = resultCode.parse(raw);
   const text =
     {
       SOURCE_REVIEW:
-        'Yeti could not safely verify this official workout, its timezone or local attendance. No new facts were accepted. Review the Nation Backblast; Yeti will retry automatically, or use /yeti log for an unlinked manual entry.',
-      WEATHER_REVIEW:
-        'Yeti needs usable actual-air weather in the Nation Backblast. Update weather there; Yeti retries automatically. For an unlinked manual entry, use /yeti log.',
+        'Yeti could not safely verify this official workout, its timezone or local attendance. No new facts were accepted. Review the F3 Nation App Backblast; Yeti will retry automatically, or use /yeti log for an unlinked manual entry.',
+      WEATHER_REVIEW: source
+        ? 'Yeti needs usable actual-air weather in the F3 Nation App Backblast. Add or correct the temperature here. Yeti preserves sibling metadata and saves to F3 Nation App before accepting competition credit; changes require your explicit Save.'
+        : 'Yeti needs usable actual-air weather in the F3 Nation App Backblast. Review the existing F3 Nation App weather record; it is preserved, and no new competition credit is accepted until the temperature can be verified.',
       'manual-review':
-        'An existing manual entry was preserved. Nation facts need explicit attachment before replacing it.',
+        'An existing manual entry was preserved. F3 Nation App facts need explicit attachment before replacing it.',
       'reference-review':
         'The official workout date, time or AO changed. Existing entry facts were preserved; explicit review is required.',
       'no-local-attendees':
@@ -40,7 +46,23 @@ export function renderSourceResult(raw: string, link?: string) {
       unchanged: 'This Backblast is linked to the existing Yeti entry.',
       archived: 'Archived Yeti entry — no competition credit and no automatic restoration.',
     }[code] + (link ? ` <${link}|View entry>` : '');
-  return { text, blocks: [sectionBlock(text)] };
+  return {
+    text,
+    blocks: [
+      sectionBlock(text),
+      ...(code === 'WEATHER_REVIEW' && source
+        ? [
+            actionBlock(
+              button(
+                temperatureActionLabel,
+                'yeti_nation_temperature',
+                JSON.stringify({ kind: 'source', ...source }),
+              ),
+            ),
+          ]
+        : []),
+    ],
+  };
 }
 const resultSchema = z.object({
   _id: z.string(),
@@ -50,6 +72,8 @@ const resultSchema = z.object({
   messageTs: z.string(),
   sourceVersion: z.number().int().positive(),
   backblastRoute: nationBackblastRouteSchema.optional(),
+  weatherMissing: z.boolean().optional(),
+  addTemperatureAction: z.boolean().optional(),
   code: resultCode,
   entryId: z.uuid().optional(),
   revision: z.number().int().positive(),
@@ -69,6 +93,7 @@ export async function provisionSourceResultIndexes(db: Db) {
     ]);
 }
 export function createSourceResults(options: {
+  nationEditing?: boolean;
   db: Db;
   configuration: Pick<ReturnType<typeof createConfigurationProvider>, 'readIngestionConfiguration'>;
   automaticReplies: ReturnType<typeof createAutomaticReplyDispatcher>;
@@ -113,6 +138,7 @@ export function createSourceResults(options: {
         messageTs: string;
         version: number;
         backblastRoute?: NationBackblastRoute;
+        weatherMissing?: boolean;
       },
       rawCode: string,
       entryId?: string,
@@ -121,6 +147,10 @@ export function createSourceResults(options: {
         tenant = scoped(context),
         key = { ...tenant, channelId: source.channelId, messageTs: source.messageTs };
       const prior = await rows.findOne(key);
+      const addTemperatureAction =
+        options.nationEditing === true &&
+        source.weatherMissing !== undefined &&
+        code === 'WEATHER_REVIEW';
       if (['saved', 'unchanged'].includes(code) && entryId) {
         const state = await options.entry(context, entryId);
         if (
@@ -135,7 +165,9 @@ export function createSourceResults(options: {
         (prior.sourceVersion > source.version ||
           (prior.sourceVersion === source.version &&
             prior.code === code &&
-            prior.entryId === entryId))
+            prior.entryId === entryId &&
+            prior.weatherMissing === source.weatherMissing &&
+            prior.addTemperatureAction === addTemperatureAction))
       )
         return;
       const _id = prior?._id ?? createHash('sha256').update(JSON.stringify(key)).digest('hex');
@@ -144,6 +176,8 @@ export function createSourceResults(options: {
         ...key,
         _id,
         sourceVersion: source.version,
+        addTemperatureAction,
+        ...(source.weatherMissing !== undefined ? { weatherMissing: source.weatherMissing } : {}),
         ...(source.backblastRoute ? { backblastRoute: source.backblastRoute } : {}),
         code,
         ...(entryId ? { entryId } : {}),
@@ -233,7 +267,14 @@ export function createSourceResults(options: {
           });
           return;
         }
-        const message = renderSourceResult(row.code, state.link);
+        const message = renderSourceResult(
+          row.code,
+          state.link,
+          row.addTemperatureAction && options.nationEditing
+            ? { channelId: row.channelId, messageTs: row.messageTs, version: row.sourceVersion }
+            : undefined,
+          row.weatherMissing ? 'Add temperature' : 'Set temperature',
+        );
         const slack = await options.slack(context);
         const marked = await rows.updateOne(
           { ...owned, status: 'leased' },

@@ -11,6 +11,7 @@ import {
   summaryLink,
 } from '../../../src/modules/entry-capture/summary.ts';
 import {
+  AutomaticDeliveryDeferred,
   AutomaticDeliverySuppressed,
   createSummaryDelivery,
   retryDelay,
@@ -66,7 +67,7 @@ test('compact summary starts collapsed and expands audit details without hiding 
   if (body.type === 'section') {
     assert.equal(
       body.text.text,
-      '*Yeti Man Entry*\n*AO &lt;test&gt;* · 10-01-2026 · 05:30\n*Temperature*: 20°F (2 points)\n*PAX*: *<@UPAX>*\nWarning: Unresolved &lt;name&gt;',
+      '*Yeti Man Entry*\n*AO &lt;test&gt;* · 10-01-2026 · 05:30\n*Temperature*: 20°F (2 points) · Not linked to F3 Nation App\n*PAX*: *<@UPAX>*\nWarning: Unresolved &lt;name&gt;',
     );
   }
   assert.doesNotMatch(JSON.stringify(summary.blocks), /Created by/);
@@ -397,7 +398,7 @@ test('same fact version with a new scoring generation requires a summary refresh
   assert.equal(h.calls.filter((call) => call.startsWith('post')).length, 1);
 });
 
-test('Nation summaries show exact and rounded weather plus original AO-local time, and avoid unsafe local Modify', () => {
+test('F3 Nation App summaries show exact and rounded weather plus original AO-local time, and avoid unsafe local Modify', () => {
   const state = summaryFixture();
   state.entry = {
     ...state.entry,
@@ -439,4 +440,30 @@ test('an automatic send suppressed before initiation releases the view without u
   await f.delivery.deliver(f.context, 'job');
   assert.deepEqual(f.outcomes, ['suppressed']);
   assert.equal(f.view().status, 'idle');
+});
+
+test('a deferred pre-send transaction conflict retries without consuming an attempt or quarantining the view', async () => {
+  const f = harness();
+  f.setError(new AutomaticDeliveryDeferred());
+  await f.delivery.deliver(f.context, 'deferred');
+  assert.equal(f.view().status, 'idle');
+  assert.deepEqual(f.outcomes, ['pending']);
+  f.setError(undefined);
+  await f.delivery.deliver(f.context, 'retry');
+  assert.equal(f.view().status, 'idle');
+  assert.deepEqual(f.outcomes, ['pending', 'succeeded']);
+});
+
+test('entry summaries only explain scoring rounding for fractional temperatures and offer Modify temperature', () => {
+  for (const value of [25, -40, 120, 25.5, -0.5]) {
+    const state = summaryFixture();
+    state.entry.temperatureSnapshot = { origin: 'f3-nation', temperatureF: value } as never;
+    state.entry.nationReference = { timezone: 'UTC' } as never;
+    const text = JSON.stringify(renderSummary(state));
+    if (Number.isInteger(value)) assert.doesNotMatch(text, /scored as/);
+    else assert.match(text, /scored as/);
+    assert.match(text, /Modify temperature/);
+    assert.match(text, /F3 Nation App/);
+    assert.doesNotMatch(text, /Review F3 Nation App/);
+  }
 });

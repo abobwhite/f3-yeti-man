@@ -1,6 +1,12 @@
 import type { Db } from 'mongodb';
 
 export async function provisionEntryIndexes(db: Db): Promise<void> {
+  await db.collection('nationEntryBindings').createIndexes([
+    {
+      key: { manual: 1, nextRefreshAt: 1, refreshLeaseUntil: 1 },
+      partialFilterExpression: { manual: true },
+    },
+  ]);
   await db
     .collection('messageOutbox')
     .createIndexes([{ key: { kind: 1, status: 1, availableAt: 1, leaseUntil: 1, createdAt: 1 } }]);

@@ -1,4 +1,6 @@
 import { z } from 'zod';
+import { jsonFingerprint } from '../../shared/json-fingerprint.ts';
+import { manualNationWeatherSchema } from '../../shared/nation-weather.ts';
 import { roundingRule, scoringTemperature } from '../../shared/temperature-snapshot.ts';
 import type { F3NationClient } from '../workspace-foundation/f3-nation/client.ts';
 import { f3Id, f3Pages, f3Time, parseF3 } from '../workspace-foundation/f3-nation/directory.ts';
@@ -48,19 +50,7 @@ export type BackblastLookup = {
   source?: { teamId: string; channelId: string; messageTs: string; downrange: boolean };
 };
 export type ExternalAttendee = { f3UserId: number; label: string | null; isQ: boolean };
-export type BackblastWeather =
-  | {
-      status: 'available';
-      temperatureF: number;
-      scoringTemperatureF: number;
-      roundingRule: typeof roundingRule;
-      source: 'nws' | 'open-meteo';
-      observedAt: string;
-    }
-  | {
-      status: 'review';
-      reason: 'MISSING' | 'UNAVAILABLE' | 'INVALID' | 'OUT_OF_RANGE';
-    };
+export type BackblastWeather = import('../../shared/nation-weather.ts').NationWeatherRead;
 
 const weatherEnvelope = z.object({ weather: z.unknown().optional() });
 const weatherStatus = z.object({ status: z.enum(['captured', 'unavailable']) });
@@ -77,6 +67,16 @@ function readWeather(meta: unknown): BackblastWeather {
   const envelope = weatherEnvelope.safeParse(meta);
   if (!envelope.success) return { status: 'review', reason: 'INVALID' };
   if (envelope.data.weather == null) return { status: 'review', reason: 'MISSING' };
+  const manual = manualNationWeatherSchema.safeParse(envelope.data.weather);
+  if (manual.success)
+    return {
+      status: 'available',
+      temperatureF: manual.data.temperature_f,
+      scoringTemperatureF: scoringTemperature(manual.data.temperature_f),
+      roundingRule,
+      source: 'manual',
+      manualWeather: manual.data,
+    };
   const status = weatherStatus.safeParse(envelope.data.weather);
   if (!status.success) return { status: 'review', reason: 'INVALID' };
   if (status.data.status === 'unavailable') return { status: 'review', reason: 'UNAVAILABLE' };
@@ -108,6 +108,7 @@ export type F3BackblastRead =
       fngCount: number;
       fetchedAt: Date;
       weather: BackblastWeather;
+      weatherFingerprint: string;
       warnings: string[];
     }
   | {
@@ -243,6 +244,9 @@ export function createF3BackblastReader(api: F3NationClient, now = () => new Dat
           fngCount: event.fngCount,
           fetchedAt: now(),
           weather: readWeather(event.meta),
+          weatherFingerprint: jsonFingerprint(
+            weatherEnvelope.safeParse(event.meta).data?.weather ?? null,
+          ),
           warnings: [
             'F3 identities require confirmed local Slack attendance; identity linking is deferred.',
             ...(attendees.size !== event.paxCount
