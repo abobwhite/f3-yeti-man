@@ -196,3 +196,67 @@ test('foreign references retain AO-local context, use competition dates and dedu
     await f.harness.close();
   }
 });
+
+test('centralized local capture requires a matching Nation route and retains the actual AO and canonical provenance', async () => {
+  const f = await setup();
+  try {
+    const source = { channelId: 'CCENTRAL', messageTs: '1795400000.000030' },
+      route = { regionId: 10, aoId: 20, channelId: 'CCENTRAL' };
+    for (const bad of [
+      undefined,
+      { ...route, regionId: 99 },
+      { ...route, aoId: 21 },
+      { ...route, channelId: 'COTHER' },
+    ]) {
+      const read = await f.provider.begin(f.system, 30);
+      await assert.rejects(
+        () =>
+          f.provider.accept(
+            f.system,
+            { ...f.input, source, ...(bad ? { backblastRoute: bad } : {}) },
+            read,
+            1,
+            async () => {},
+          ),
+        /SOURCE_CONFIGURATION_CHANGED/,
+      );
+    }
+    const read = await f.provider.begin(f.system, 30);
+    const created = await f.provider.accept(
+      f.system,
+      { ...f.input, source, backblastRoute: route },
+      read,
+      1,
+      async () => {},
+    );
+    assert.equal(created.status, 'saved');
+    assert.ok(created.entryId);
+    const state = await f.entries.getSummaryState(f.system, created.entryId);
+    assert.equal(state.channelId, 'CCENTRAL');
+    assert.equal(state.entry.workoutReference.aoId, f.aoId);
+    assert.deepEqual(state.entry.nationReference?.backblastRoute, route);
+    const alias = { channelId: 'CSECOND', messageTs: '1795400000.000031' };
+    const next = await f.provider.begin(f.system, 30);
+    assert.equal(
+      (
+        await f.provider.accept(
+          f.system,
+          { ...f.input, source: alias, backblastRoute: { ...route, channelId: 'CSECOND' } },
+          next,
+          1,
+          async () => {},
+        )
+      ).status,
+      'unchanged',
+    );
+    assert.equal(await f.db.collection('entries').countDocuments(), 1);
+    assert.equal(await f.db.collection('entryRevisions').countDocuments(), 1);
+    assert.equal(await f.db.collection('entrySources').countDocuments(), 2);
+    assert.deepEqual(
+      (await f.db.collection('entries').findOne({}))?.nationReference.backblastRoute,
+      route,
+    );
+  } finally {
+    await f.harness.close();
+  }
+});

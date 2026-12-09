@@ -1,6 +1,8 @@
 import { z } from 'zod';
+import { nationBackblastRouteSchema } from '../workspace-foundation/f3-nation/backblast-route.ts';
 import { sourceSchema } from './entry-source.ts';
 export const nationReferenceSchema = z.object({
+  backblastRoute: nationBackblastRouteSchema.optional(),
   trustedBotUserId: z.string().regex(/^[A-Z][A-Z0-9]+$/),
   eventInstanceId: z.number().int().positive().safe(),
   regionId: z.number().int().positive().safe(),

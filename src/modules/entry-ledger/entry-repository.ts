@@ -49,6 +49,14 @@ export const entrySchema = z
   )
   .refine(
     (entry) =>
+      !entry.nationReference?.backblastRoute ||
+      (entry.nationReference.backblastRoute.regionId === entry.nationReference.regionId &&
+        entry.nationReference.backblastRoute.aoId === entry.nationReference.aoId &&
+        entry.nationReference.backblastRoute.channelId === entry.nationReference.source.channelId),
+    { message: 'Nation Backblast route must match the accepted source and official AO.' },
+  )
+  .refine(
+    (entry) =>
       !entry.temperatureSnapshot ||
       entry.temperatureF === entry.temperatureSnapshot.scoringTemperatureF,
     { message: 'Entry scoring temperature must match its accepted snapshot.' },

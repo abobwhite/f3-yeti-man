@@ -1,6 +1,7 @@
 import { find } from 'geo-tz';
 import { z } from 'zod';
 import type { ReadyConfiguration } from '../workspace-foundation/configuration.ts';
+import type { NationBackblastRoute } from '../workspace-foundation/f3-nation/backblast-route.ts';
 import type { F3NationClient } from '../workspace-foundation/f3-nation/client.ts';
 import { type F3Directory, f3Id, f3Pages } from '../workspace-foundation/f3-nation/directory.ts';
 import { createF3BackblastReader, type F3BackblastRead } from './f3-backblast.ts';
@@ -33,8 +34,42 @@ export function createOfficialSource(
       parsed: ParsedBackblast,
       beforeRead: (eventInstanceId: number) => Promise<T>,
     ) {
-      const mapped = config.aos.find((a) => a.active && a.channelId === row.channelId);
-      const downrange = !!config.downrangeChannelId && row.channelId === config.downrangeChannelId;
+      let mapped = config.aos.find((a) => a.active && a.channelId === row.channelId);
+      let downrange = !!config.downrangeChannelId && row.channelId === config.downrangeChannelId;
+      if (parsed.eventInstanceId) {
+        const event = z
+          .object({
+            id: f3Id,
+            orgId: f3Id,
+            startDate: z.iso.date(),
+            org: z.object({ id: f3Id, parentId: f3Id }),
+            slackChannels: z
+              .object({ backblast: z.object({ channelId: z.string().nullable() }).nullish() })
+              .optional(),
+          })
+          .parse(
+            await api.get(
+              `/v1/event-instance/id/${parsed.eventInstanceId}`,
+              { includeSlackChannelId: 'true' },
+              true,
+            ),
+          );
+        const officialAo = config.aos.find((a) => a.active && a.f3NationAoId === event.orgId);
+        if (
+          event.id !== parsed.eventInstanceId ||
+          event.org.id !== event.orgId ||
+          event.startDate !== parsed.localDate
+        )
+          throw new Error('SOURCE_CONFIGURATION_CHANGED');
+        if (
+          event.org.parentId === config.f3NationRegionId &&
+          officialAo &&
+          event.slackChannels?.backblast?.channelId === row.channelId
+        ) {
+          mapped = officialAo;
+          downrange = false;
+        } else if (!downrange) throw new Error('SOURCE_CONFIGURATION_CHANGED');
+      }
       if (!mapped && !downrange) throw new Error('SOURCE_CONFIGURATION_CHANGED');
       let regionId = config.f3NationRegionId,
         aoId = mapped?.f3NationAoId;
@@ -122,7 +157,12 @@ export function createOfficialSource(
       const candidate = latest;
       if (candidate.attendees.length < Math.max(0, candidate.reportedPaxCount - candidate.fngCount))
         throw new Error('ACTUAL_ATTENDANCE_INCOMPLETE');
+      const backblastRoute: NationBackblastRoute | undefined =
+        !downrange && candidate.backblastChannelId === row.channelId
+          ? { regionId, aoId, channelId: row.channelId }
+          : undefined;
       return {
+        ...(backblastRoute ? { backblastRoute } : {}),
         read,
         candidate,
         regionId,

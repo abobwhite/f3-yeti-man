@@ -148,3 +148,91 @@ test('foreign candidate names never authorize credit without an exact persisted 
     /SOURCE_CONFIGURATION_CHANGED/,
   );
 });
+
+test('a centralized destination identifies the AO from the official event, including a channel mapped to a different AO', async () => {
+  const f = manualFixture();
+  let channel = 'CCENTRAL',
+    regionId = 10,
+    aoId = 20;
+  const api = {
+    async get(path: string) {
+      if (path.includes('/attendance/'))
+        return {
+          attendance: [
+            {
+              userId: 1,
+              eventInstanceId: 30,
+              isPlanned: false,
+              user: { id: 1, f3Name: 'Pax' },
+              attendanceTypes: [{ type: 'PAX' }],
+            },
+          ],
+        };
+      return {
+        id: 30,
+        orgId: aoId,
+        startDate: '2026-12-01',
+        startTime: '0530',
+        isActive: true,
+        isPrivate: false,
+        backblastTs: 1796200000.000001,
+        org: { id: aoId, parentId: regionId, name: 'Real AO' },
+        paxCount: 1,
+        fngCount: 0,
+        slackChannels: { backblast: { channelId: channel, source: 'region_settings' } },
+      };
+    },
+  };
+  const directory = {
+    async searchRegions() {
+      throw new Error('local AO must not be inferred by name');
+    },
+    async region() {
+      throw new Error('unused');
+    },
+  };
+  const reader = createOfficialSource(api, directory);
+  const row = {
+    _id: 'source',
+    teamId: 'TONE',
+    regionId: f.config.regionId,
+    channelId: channel,
+    messageTs: '1796200000.000001',
+    order: '00001796200000000001',
+    deleted: false,
+    configurationRevision: 1,
+    version: 1,
+    status: 'leased' as const,
+    nextAt: new Date(),
+    attempts: 1,
+  };
+  const parsed = { localDate: '2026-12-01', eventInstanceId: 30 };
+  const central = await reader.resolve(f.config, row, parsed, async () => 1);
+  assert.equal(central.aoId, 20);
+  assert.deepEqual(central.backblastRoute, { regionId: 10, aoId: 20, channelId: 'CCENTRAL' });
+  channel = 'COTHER';
+  const shared = await reader.resolve(
+    f.config,
+    { ...row, channelId: channel },
+    parsed,
+    async () => 1,
+  );
+  assert.equal(shared.aoId, 20);
+  regionId = 99;
+  await assert.rejects(
+    () => reader.resolve(f.config, { ...row, channelId: channel }, parsed, async () => 1),
+    /SOURCE_CONFIGURATION_CHANGED/,
+  );
+  regionId = 10;
+  aoId = 99;
+  await assert.rejects(
+    () => reader.resolve(f.config, { ...row, channelId: channel }, parsed, async () => 1),
+    /SOURCE_CONFIGURATION_CHANGED/,
+  );
+  aoId = 20;
+  channel = 'CUNRELATED';
+  await assert.rejects(
+    () => reader.resolve(f.config, row, parsed, async () => 1),
+    /SOURCE_CONFIGURATION_CHANGED/,
+  );
+});

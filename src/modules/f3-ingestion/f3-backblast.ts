@@ -98,6 +98,7 @@ export type F3BackblastRead =
   | {
       status: 'candidate';
       aoName?: string;
+      backblastChannelId?: string;
       coordinates?: { latitude: number; longitude: number };
       eventInstanceId: number;
       localDate: string;
@@ -222,6 +223,9 @@ export function createF3BackblastReader(api: F3NationClient, now = () => new Dat
         return {
           status: 'candidate',
           eventInstanceId: id,
+          ...(event.slackChannels?.backblast?.channelId
+            ? { backblastChannelId: event.slackChannels.backblast.channelId }
+            : {}),
           ...(event.org.name ? { aoName: event.org.name } : {}),
           ...(typeof event.location?.latitude === 'number' &&
           typeof event.location.longitude === 'number'

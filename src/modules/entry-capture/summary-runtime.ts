@@ -15,6 +15,10 @@ import {
   isAutomationContext,
   type WorkspaceContext,
 } from '../workspace-foundation/context.ts';
+import {
+  allowsAutomaticChannel,
+  type NationBackblastRoute,
+} from '../workspace-foundation/f3-nation/backblast-route.ts';
 import type { createInstallationStore } from '../workspace-foundation/installations.ts';
 import type { createOperationRepository } from '../workspace-foundation/operations.ts';
 import { createMessageViews } from './message-views.ts';
@@ -55,6 +59,7 @@ export function createSummaryRuntime(options: {
     channelId: string,
     send: () => Promise<T>,
     trustedBotUserId?: string,
+    backblastRoute?: NationBackblastRoute,
   ): Promise<T> {
     if (!isAutomationContext(context)) return send();
     try {
@@ -62,10 +67,7 @@ export function createSummaryRuntime(options: {
         throw new AutomaticDeliverySuppressed();
       const config = await options.configuration.readIngestionConfiguration(context);
       if (trustedBotUserId !== config.trustedF3BotUserId) throw new AutomaticDeliverySuppressed();
-      if (
-        config.downrangeChannelId !== channelId &&
-        !config.aos.some((a) => a.active && a.channelId === channelId)
-      )
+      if (!allowsAutomaticChannel(config, channelId, backblastRoute))
         throw new AutomaticDeliverySuppressed();
       const result = await options.automaticReplies.dispatch(context, config.revision, send);
       if (result.status === 'suppressed') throw new AutomaticDeliverySuppressed();
@@ -130,6 +132,7 @@ export function createSummaryRuntime(options: {
                 unfurl_media: false,
               }),
             state?.entry.nationReference?.trustedBotUserId,
+            state?.entry.nationReference?.backblastRoute,
           );
           if (!result.ok || result.channel !== channelId || !result.ts)
             throw new Error('SLACK_OUTCOME_UNKNOWN');
@@ -147,6 +150,7 @@ export function createSummaryRuntime(options: {
                 ...message,
               }),
             state?.entry.nationReference?.trustedBotUserId,
+            state?.entry.nationReference?.backblastRoute,
           );
           if (!result.ok) throw new Error('SLACK_OUTCOME_UNKNOWN');
         },

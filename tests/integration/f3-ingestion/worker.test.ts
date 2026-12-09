@@ -151,6 +151,18 @@ test('worker authenticates canonical bot/channel before parsing, reviews missing
     bot = 'BF3';
     await worker.receive({
       ...event,
+      event_id: 'EvUNRELATED',
+      event: { ...event.event, channel: 'CUNRELATED' },
+    });
+    await worker.runOnce();
+    assert.equal(
+      (await f.db.collection('f3Sources').findOne({ channelId: 'CUNRELATED' }))?.status,
+      'ignored',
+    );
+    assert.equal(await f.db.collection('entries').countDocuments(), 0);
+
+    await worker.receive({
+      ...event,
       event_id: 'Ev2',
       event: { ...event.event, event_ts: '1795400001.000001' },
     });
@@ -206,7 +218,7 @@ test('worker authenticates canonical bot/channel before parsing, reviews missing
     await worker.runOnce();
     assert.equal(await f.db.collection('entryRevisions').countDocuments(), 1);
     await worker.receive({ ...event, event_id: 'EvOFF' });
-    assert.equal(await f.db.collection('eventInbox').countDocuments(), 3);
+    assert.equal(await f.db.collection('eventInbox').countDocuments(), 4);
     await f.db
       .collection('regionConfigurations')
       .updateOne({}, { $set: { automaticBackblastRepliesEnabled: true } });

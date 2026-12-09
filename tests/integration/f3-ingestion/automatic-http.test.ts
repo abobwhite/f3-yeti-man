@@ -7,9 +7,12 @@ import { fixtureDirectory } from '../../fixtures/f3-directory.ts';
 import { eventually, httpSmoke } from '../../fixtures/http-smoke.ts';
 import { manualFixture } from '../../fixtures/manual-entry.ts';
 
-test('signed durable Slack intake automatically creates, threads and synchronizes exact official facts without a thread Save', async () => {
+test('signed centralized Backblast intake identifies two official AOs, threads summaries and synchronizes without a Save', async () => {
   const day = new Date(Date.now() - 86400000).toISOString().slice(0, 10);
   const ts = `${Math.floor(Date.now() / 1000) - 86400}.000001`;
+  const channel = 'CCENTRAL';
+  let instanceId = 30,
+    officialAoId = 20;
   const message = {
     ts,
     user: 'UF3',
@@ -32,20 +35,46 @@ test('signed durable Slack intake automatically creates, threads and synchronize
   const s = await httpSmoke({
     nationMessage: message,
     nationRead(url) {
+      if (url.pathname === '/v1/org' && url.searchParams.get('orgTypes[0]') === 'ao')
+        return {
+          orgs: [20, 21].map((id) => ({
+            id,
+            parentId: 10,
+            name: `AO ${id}`,
+            orgType: 'ao',
+            isActive: true,
+            meta: { slack_channel_id: id === 20 ? 'CAO' : 'COTHER' },
+          })),
+          total: 2,
+        };
+      if (url.pathname === '/v1/event')
+        return {
+          events: [20, 21].map((id) => ({
+            id: 100 + id,
+            isActive: true,
+            isPrivate: false,
+            dayOfWeek: 'monday',
+            startTime: '0530',
+            parents: [{ parentId: id }],
+            regions: [{ regionId: 10 }],
+            eventTypes: [{ eventCategory: 'first_f' }],
+          })),
+          totalCount: 2,
+        };
       if (url.pathname.startsWith('/v1/slack/user/'))
         return {
           userId: url.pathname.endsWith('/UPAX') ? 1 : url.pathname.endsWith('/UOTHER') ? 2 : null,
         };
-      if (url.pathname === '/v1/event-instance/id/30')
+      if (url.pathname === `/v1/event-instance/id/${instanceId}`)
         return {
-          id: 30,
-          orgId: 20,
+          id: instanceId,
+          orgId: officialAoId,
           startDate: day,
           startTime: '0530',
           isActive: true,
           isPrivate: false,
-          backblastTs: Number(ts),
-          org: { id: 20, parentId: 10, name: 'Smoke AO' },
+          backblastTs: Number(message.ts),
+          org: { id: officialAoId, parentId: 10, name: `AO ${officialAoId}` },
           paxCount: pax.length,
           fngCount: 0,
           meta: {
@@ -56,13 +85,13 @@ test('signed durable Slack intake automatically creates, threads and synchronize
               observed_at: `${day}T05:30:00Z`,
             },
           },
-          slackChannels: { backblast: { channelId: 'CAO' } },
+          slackChannels: { backblast: { channelId: channel, source: 'region_settings' } },
         };
-      if (url.pathname === '/v1/attendance/event-instance/30')
+      if (url.pathname === `/v1/attendance/event-instance/${instanceId}`)
         return {
           attendance: pax.map((userId) => ({
             userId,
-            eventInstanceId: 30,
+            eventInstanceId: instanceId,
             isPlanned: false,
             user: { id: userId, f3Name: 'Name is not identity' },
             attendanceTypes: [{ type: userId === 1 ? 'Q' : 'PAX' }],
@@ -81,7 +110,7 @@ test('signed durable Slack intake automatically creates, threads and synchronize
     const f = manualFixture();
     const input = {
       ...f.config,
-      aos: [{ ...f.config.aos[0], name: 'Smoke AO' }],
+      aos: f.config.aos,
       automaticBackblastRepliesEnabled: true,
       trustedF3BotUserId: 'UF3',
     };
@@ -146,7 +175,7 @@ test('signed durable Slack intake automatically creates, threads and synchronize
       event_id: 'EvAUTO',
       event: {
         type: 'message',
-        channel: 'CAO',
+        channel,
         ts,
         event_ts: ts,
         user: 'UF3',
@@ -164,6 +193,8 @@ test('signed durable Slack intake automatically creates, threads and synchronize
     assert.equal(entry?.createdBy, 'UBOT');
     assert.deepEqual(entry?.paxUserIds, ['UOTHER', 'UPAX']);
     assert.equal([...s.messages.values()][0].thread_ts, ts);
+    assert.equal([...s.messages.values()][0].channel, channel);
+    assert.equal(entry?.workoutReference.aoId, f.aoId);
     assert.match([...s.messages.values()][0].text, /20.5°F · scored as 21°F/);
     assert.equal(await db.collection('entryDrafts').countDocuments(), 0);
     assert.equal(await db.collection('eventInbox').countDocuments(), 1);
@@ -182,6 +213,33 @@ test('signed durable Slack intake automatically creates, threads and synchronize
     await eventually(() => [...s.messages.values()][0].text.includes('-0.5°F'));
     assert.equal(s.messages.size, 1);
     assert.equal(await db.collection('entrySources').countDocuments(), 1);
+    instanceId = 31;
+    officialAoId = 21;
+    temperature = 30.5;
+    pax = [2];
+    message.ts = ts.replace('.000001', '.000002');
+    message.blocks[0].elements[0].value = JSON.stringify({ event_instance_id: 31, date: day });
+    assert.equal(
+      (
+        await s.event({
+          ...body,
+          event_id: 'EvSECOND',
+          event: { ...body.event, ts: message.ts, event_ts: message.ts },
+        })
+      ).status,
+      200,
+    );
+    await eventually(async () => (await db.collection('entries').countDocuments()) === 2);
+    await eventually(() => s.messages.size === 2);
+    const second = await db
+      .collection('entries')
+      .findOne({ 'nationReference.eventInstanceId': 31 });
+    assert.equal(second?.workoutReference.aoId, f.otherAoId);
+    assert.equal(second?.nationReference.backblastRoute.channelId, channel);
+    assert.equal(
+      [...s.messages.values()].find((m) => m.thread_ts === message.ts)?.channel,
+      channel,
+    );
   } finally {
     await s.close();
   }

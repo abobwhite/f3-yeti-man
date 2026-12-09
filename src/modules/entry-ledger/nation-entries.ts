@@ -3,6 +3,7 @@ import type { ClientSession, Db, MongoClient } from 'mongodb';
 import { z } from 'zod';
 import type { ReadyConfiguration } from '../workspace-foundation/configuration.ts';
 import { assertAutomationContext, type WorkspaceContext } from '../workspace-foundation/context.ts';
+import { matchesNationBackblastRoute } from '../workspace-foundation/f3-nation/backblast-route.ts';
 import { createEntryRepository, type Entry, entrySchema } from './entry-repository.ts';
 import { assertSaveRetryAllowed } from './entry-rules.ts';
 import { nationFacts, nationInputSchema, sameNationFacts } from './nation-entry-rules.ts';
@@ -113,7 +114,15 @@ export function createNationEntryProvider({
             );
             if (
               input.source.channelId !== config.downrangeChannelId &&
-              (!ao || ao.channelId !== input.source.channelId)
+              (!ao ||
+                (ao.channelId !== input.source.channelId &&
+                  !(
+                    matchesNationBackblastRoute(
+                      config,
+                      input.source.channelId,
+                      input.backblastRoute,
+                    ) && input.backblastRoute?.aoId === input.aoId
+                  )))
             )
               throw new Error('SOURCE_CONFIGURATION_CHANGED');
             const lockedRead = await bindings.updateOne(
@@ -127,11 +136,15 @@ export function createNationEntryProvider({
             if ((before?.version ?? 0) !== read.version) throw new Error('VERSION_CONFLICT');
             if (before?.status === 'archived')
               return { status: 'archived' as const, entryId: before.entryId };
+            const canonicalInput = { ...input };
+            if (before?.nationReference) {
+              canonicalInput.source = before.nationReference.source;
+              delete canonicalInput.backblastRoute;
+              if (before.nationReference.backblastRoute)
+                canonicalInput.backblastRoute = before.nationReference.backblastRoute;
+            }
             const facts = nationFacts(
-              {
-                ...input,
-                ...(before?.nationReference ? { source: before.nationReference.source } : {}),
-              },
+              canonicalInput,
               ao?.aoId ?? `nation:${input.regionId}:${input.aoId}`,
               config.timezone,
               now(),

@@ -6,6 +6,7 @@ import type {
   createWorkspaceContextProvider,
   WorkspaceContext,
 } from '../workspace-foundation/context.ts';
+import type { NationBackblastRoute } from '../workspace-foundation/f3-nation/backblast-route.ts';
 import type { F3NationClient } from '../workspace-foundation/f3-nation/client.ts';
 import type { F3Directory } from '../workspace-foundation/f3-nation/directory.ts';
 import { createNationIdentities, type IdentitySlack } from './identities.ts';
@@ -29,17 +30,16 @@ export function createAutomaticIngestion(options: {
   api: F3NationClient;
   directory: F3Directory;
   slack(context: WorkspaceContext): Promise<IngestionSlack>;
-  result?(context: WorkspaceContext, row: SourceRow, code: string, entryId?: string): Promise<void>;
+  result?(
+    context: WorkspaceContext,
+    row: SourceRow & { backblastRoute?: NationBackblastRoute },
+    code: string,
+    entryId?: string,
+  ): Promise<void>;
   now?: () => Date;
 }) {
   const official = createOfficialSource(options.api, options.directory, options.now),
     identities = createNationIdentities(options.api);
-  const scoped = (
-    config: Awaited<ReturnType<typeof options.configuration.readIngestionConfiguration>>,
-    channelId: string,
-  ) =>
-    config.aos.some((a) => a.active && a.channelId === channelId) ||
-    config.downrangeChannelId === channelId;
   return {
     /** Signed HTTP ingress awaits only durable local writes, never Slack/Nation requests. */
     async receive(raw: unknown) {
@@ -60,11 +60,7 @@ export function createAutomaticIngestion(options: {
           return;
         throw error;
       }
-      if (
-        !scoped(config, event.channelId) ||
-        (event.claimedUserId && event.claimedUserId !== config.trustedF3BotUserId)
-      )
-        return;
+      if (event.claimedUserId && event.claimedUserId !== config.trustedF3BotUserId) return;
       await options.inbox.receive(context, event, config.revision);
     },
     async runOnce() {
@@ -92,10 +88,6 @@ export function createAutomaticIngestion(options: {
       try {
         const persisted = await options.configuration.readIngestionConfiguration(context);
         const config = await options.configuration.assertConfigured(context, persisted.revision);
-        if (!scoped(config, row.channelId)) {
-          await options.inbox.finish(context, row, 'ignored', 'SOURCE_DISABLED', 0);
-          return;
-        }
         // Check current official catalog/readiness outside the transaction. Commit rechecks the exact persisted revision.
         const slack = await options.slack(context);
         await requirePublicLocalChannel(
@@ -151,8 +143,12 @@ export function createAutomaticIngestion(options: {
           options.capture.beginNationRead(context, id),
         );
         const { candidate, read } = match;
+        const routedSource = {
+          ...row,
+          ...(match.backblastRoute ? { backblastRoute: match.backblastRoute } : {}),
+        };
         if (candidate.weather.status !== 'available') {
-          await options.result?.(context, row, 'WEATHER_REVIEW');
+          await options.result?.(context, routedSource, 'WEATHER_REVIEW');
           await options.inbox.finish(
             context,
             row,
@@ -173,6 +169,7 @@ export function createAutomaticIngestion(options: {
           context,
           {
             trustedBotUserId: config.trustedF3BotUserId,
+            ...(match.backblastRoute ? { backblastRoute: match.backblastRoute } : {}),
             eventInstanceId: candidate.eventInstanceId,
             regionId: match.regionId,
             aoId: match.aoId,
@@ -191,7 +188,7 @@ export function createAutomaticIngestion(options: {
           config.revision,
           (session) => options.inbox.fence(context, row, session),
         );
-        await options.result?.(context, row, result.status, result.entryId);
+        await options.result?.(context, routedSource, result.status, result.entryId);
         await options.inbox.finish(
           context,
           row,
@@ -210,6 +207,10 @@ export function createAutomaticIngestion(options: {
           error instanceof Error && /^[A-Z_]{1,80}$/.test(error.message)
             ? error.message
             : 'SOURCE_RETRY_REQUIRED';
+        if (code === 'SOURCE_CONFIGURATION_CHANGED') {
+          await options.inbox.finish(context, row, 'ignored', code, 0);
+          return;
+        }
         if (code === 'AUTOMATIC_CAPTURE_DISABLED') {
           await options.inbox.finish(
             context,

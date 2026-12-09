@@ -227,3 +227,84 @@ test('a known late send checkpoints its reference across a newer notice, and uni
     await f.harness.close();
   }
 });
+
+test('review notices can use a verified Nation destination outside AO mappings but reject a foreign AO proof', async () => {
+  const f = await manualDatabase();
+  try {
+    await provisionSourceResultIndexes(f.db);
+    await provisionIngestionIndexes(f.db);
+    await f.db
+      .collection('installations')
+      .updateOne({ _id: 'TONE' }, { $set: { botUserId: 'UYETI' } });
+    await f.db
+      .collection('regionConfigurations')
+      .updateOne(
+        {},
+        { $set: { automaticBackblastRepliesEnabled: true, trustedF3BotUserId: 'UF3' } },
+      );
+    const context = await f.contexts.resolveAutomationContext('TONE'),
+      inbox = createSourceInbox(f.db, f.client, () => f.now),
+      source = {
+        channelId: 'CCENTRAL',
+        messageTs: '1795400000.000040',
+        version: 1,
+        backblastRoute: { regionId: 10, aoId: 20, channelId: 'CCENTRAL' },
+      };
+    await inbox.receive(
+      context,
+      {
+        ...source,
+        teamId: 'TONE',
+        eventId: 'EvCENTRAL',
+        order: '00001795400000000001',
+        deleted: false,
+      },
+      1,
+    );
+    const dispatcher = createAutomaticReplyDispatcher({
+      client: f.client,
+      configuration: {
+        rawConfiguration: (c, s) => f.configuration.readIngestionConfiguration(c, undefined, s),
+        assertConfigured: f.configuration.readIngestionConfiguration,
+      },
+    });
+    let sent = 0;
+    const results = createSourceResults({
+      db: f.db,
+      configuration: f.configuration,
+      automaticReplies: dispatcher,
+      resolve: () => Promise.resolve(context),
+      fenceSource: inbox.fenceResult,
+      authorize: async (_c, channel) => {
+        assert.equal(channel, 'CCENTRAL');
+      },
+      entry: async () => ({}),
+      reserveSlot: async () => 0,
+      deferSlot: async () => {},
+      slack: async () => ({
+        async post(channel) {
+          assert.equal(channel, 'CCENTRAL');
+          sent++;
+          return '2.1';
+        },
+        async update() {
+          sent++;
+        },
+      }),
+      now: () => f.now,
+    });
+    await results.queue(context, source, 'WEATHER_REVIEW');
+    await results.runOnce();
+    assert.equal(sent, 1);
+    await results.queue(
+      context,
+      { ...source, backblastRoute: { ...source.backblastRoute, aoId: 999 } },
+      'SOURCE_REVIEW',
+    );
+    await results.runOnce();
+    assert.equal(sent, 1);
+    assert.equal((await f.db.collection('captureSourceResults').findOne({}))?.status, 'suppressed');
+  } finally {
+    await f.harness.close();
+  }
+});

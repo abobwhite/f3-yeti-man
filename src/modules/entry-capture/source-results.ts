@@ -5,6 +5,11 @@ import { sectionBlock } from '../../shared/slack-blocks.ts';
 import type { createAutomaticReplyDispatcher } from '../workspace-foundation/automatic-replies.ts';
 import type { createConfigurationProvider } from '../workspace-foundation/configuration.ts';
 import { assertAutomationContext, type WorkspaceContext } from '../workspace-foundation/context.ts';
+import {
+  allowsAutomaticChannel,
+  type NationBackblastRoute,
+  nationBackblastRouteSchema,
+} from '../workspace-foundation/f3-nation/backblast-route.ts';
 import { retryDelay } from './summary-delivery.ts';
 
 const resultCode = z.enum([
@@ -44,6 +49,7 @@ const resultSchema = z.object({
   channelId: z.string(),
   messageTs: z.string(),
   sourceVersion: z.number().int().positive(),
+  backblastRoute: nationBackblastRouteSchema.optional(),
   code: resultCode,
   entryId: z.uuid().optional(),
   revision: z.number().int().positive(),
@@ -102,7 +108,12 @@ export function createSourceResults(options: {
   return {
     async queue(
       context: WorkspaceContext,
-      source: { channelId: string; messageTs: string; version: number },
+      source: {
+        channelId: string;
+        messageTs: string;
+        version: number;
+        backblastRoute?: NationBackblastRoute;
+      },
       rawCode: string,
       entryId?: string,
     ) {
@@ -133,6 +144,7 @@ export function createSourceResults(options: {
         ...key,
         _id,
         sourceVersion: source.version,
+        ...(source.backblastRoute ? { backblastRoute: source.backblastRoute } : {}),
         code,
         ...(entryId ? { entryId } : {}),
         revision: (prior?.revision ?? 0) + 1,
@@ -202,10 +214,7 @@ export function createSourceResults(options: {
       try {
         if (context.regionId !== row.regionId) throw new Error('SOURCE_CHANGED');
         const config = await options.configuration.readIngestionConfiguration(context);
-        if (
-          config.downrangeChannelId !== row.channelId &&
-          !config.aos.some((a) => a.active && a.channelId === row.channelId)
-        )
+        if (!allowsAutomaticChannel(config, row.channelId, row.backblastRoute))
           throw new Error('SOURCE_CHANGED');
         await options.authorize(context, row.channelId);
         const state = row.entryId ? await options.entry(context, row.entryId) : {};
