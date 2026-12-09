@@ -32,12 +32,12 @@ export function renderSourceResult(
   const text =
     {
       SOURCE_REVIEW:
-        'Yeti could not safely verify this official workout, its timezone or local attendance. No new facts were accepted. Review the Nation Backblast; Yeti will retry automatically, or use /yeti log for an unlinked manual entry.',
+        'Yeti could not safely verify this official workout, its timezone or local attendance. No new facts were accepted. Review the F3 Nation App Backblast; Yeti will retry automatically, or use /yeti log for an unlinked manual entry.',
       WEATHER_REVIEW: source
-        ? 'Yeti needs usable actual-air weather in the Nation Backblast. Add or correct the temperature here. Yeti preserves sibling metadata and saves to Nation before accepting competition credit; changes require your explicit Save.'
-        : 'Yeti needs usable actual-air weather in the Nation Backblast. Review the existing Nation weather record; it is preserved, and no new competition credit is accepted until the temperature can be verified.',
+        ? 'Yeti needs usable actual-air weather in the F3 Nation App Backblast. Add or correct the temperature here. Yeti preserves sibling metadata and saves to F3 Nation App before accepting competition credit; changes require your explicit Save.'
+        : 'Yeti needs usable actual-air weather in the F3 Nation App Backblast. Review the existing F3 Nation App weather record; it is preserved, and no new competition credit is accepted until the temperature can be verified.',
       'manual-review':
-        'An existing manual entry was preserved. Nation facts need explicit attachment before replacing it.',
+        'An existing manual entry was preserved. F3 Nation App facts need explicit attachment before replacing it.',
       'reference-review':
         'The official workout date, time or AO changed. Existing entry facts were preserved; explicit review is required.',
       'no-local-attendees':

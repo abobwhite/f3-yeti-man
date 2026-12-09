@@ -41,7 +41,7 @@ export function createAutomaticIngestion(options: {
   const official = createOfficialSource(options.api, options.directory, options.now),
     identities = createNationIdentities(options.api);
   return {
-    /** Signed HTTP ingress awaits only durable local writes, never Slack/Nation requests. */
+    /** Signed HTTP ingress awaits only durable local writes, never Slack/F3 Nation App requests. */
     async receive(raw: unknown) {
       const event = normalizeMessageEvent(raw, options.appId);
       if (!event) return;

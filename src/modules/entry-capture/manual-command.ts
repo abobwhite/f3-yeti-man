@@ -38,7 +38,7 @@ export function manualCommandKind(text: string): 'capture' | 'configure' | 'help
       : 'help';
 }
 export const captureHelp =
-  'Use /yeti or /yeti log to enter a workout privately. Use /yeti edit <entry ID> to open a saved entry; run it outside an AO channel to correct the AO. Review the AO, workout date/time, whole actual temperature (-40 to 120°F), and local PAX. Only open configured seasons count; workouts cannot start in the future. Patch threshold: 40 points. /yeti resume checks your latest save or recovers its private inputs; /yeti resume <draft ID> selects a specific proposal. /yeti nation checks your latest Nation save, including a closed or uncertain result. /yeti configure opens admin setup. Reporting commands will be added separately.';
+  'Use /yeti or /yeti log to enter a workout privately. Use /yeti edit <entry ID> to open a saved entry; run it outside an AO channel to correct the AO. Review the AO, workout date/time, whole actual temperature (-40 to 120°F), and local PAX. Only open configured seasons count; workouts cannot start in the future. Patch threshold: 40 points. /yeti resume checks your latest save or recovers its private inputs; /yeti resume <draft ID> selects a specific proposal. /yeti nation checks your latest F3 Nation App save, including a closed or uncertain result. /yeti configure opens admin setup. Reporting commands will be added separately.';
 
 export function createManualCapture(options: {
   drafts: ReturnType<typeof createDraftRepository>;

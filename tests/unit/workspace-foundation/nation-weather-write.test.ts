@@ -21,7 +21,7 @@ const event = () => ({
   meta: { custom: { nested: ['preserve', 2] }, downrange_posts: [{ channel: 'CDOWN', ts: '1.1' }] },
 });
 
-test('explicit temperature addition reads fresh metadata, preserves all siblings and confirms Nation before returning', async () => {
+test('explicit temperature addition reads fresh metadata, preserves all siblings and confirms F3 Nation App before returning', async () => {
   let state: Record<string, unknown> = event(),
     writes = 0,
     authorized = 0;
@@ -115,10 +115,10 @@ test('invalid temperatures, changed event scope and denied permission cannot wri
       },
     },
     authorize: async () => {
-      throw new Error('NATION_PERMISSION_DENIED');
+      throw new Error('NATION_ACTOR_CHANGED');
     },
   });
-  await assert.rejects(writer.add(input), /NATION_PERMISSION_DENIED/);
+  await assert.rejects(writer.add(input), /NATION_ACTOR_CHANGED/);
   for (const temperatureF of [-40.1, 120.1, NaN, Infinity])
     await assert.rejects(writer.add({ ...input, temperatureF }));
 });
@@ -201,4 +201,36 @@ test('explicit corrections preserve all sibling fields and captured provider con
   };
   await assert.rejects(writer.add(stale), /NATION_WEATHER_CHANGED/);
   assert.equal(writes, 1);
+});
+
+test('actual F3 Nation App write authorization denials identify the API key, while validation rejection remains distinct', async () => {
+  for (const status of [401, 403, 422]) {
+    const writer = createNationWeatherWriter({
+      api: {
+        async get() {
+          return event();
+        },
+        async updateEventInstance() {
+          throw Object.assign(new Error('F3_API_UNAVAILABLE'), { status });
+        },
+      },
+      authorize: async () => {},
+    });
+    await assert.rejects(
+      writer.add(input),
+      status === 422 ? /NATION_WRITE_REJECTED/ : /NATION_WRITE_AUTHORIZATION_DENIED/,
+    );
+  }
+  const missingKey = createNationWeatherWriter({
+    api: {
+      async get() {
+        return event();
+      },
+      async updateEventInstance() {
+        throw new Error('F3_API_WRITE_UNAUTHORIZED');
+      },
+    },
+    authorize: async () => {},
+  });
+  await assert.rejects(missingKey.add(input), /F3_API_WRITE_UNAUTHORIZED/);
 });

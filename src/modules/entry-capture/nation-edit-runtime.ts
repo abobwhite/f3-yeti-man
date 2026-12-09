@@ -13,6 +13,7 @@ import {
   type NationViewMetadata,
   nationConfirmationView,
   nationEditError,
+  nationInlineErrorView,
   nationOperationView,
   nationOption,
   nationSearchView,
@@ -20,6 +21,7 @@ import {
   readNationViewMetadata,
 } from './nation-edit-views.ts';
 import type { createNationEdits } from './nation-edits.ts';
+import { createNationSaveController, type SaveViewReference } from './nation-save-controller.ts';
 import type { NationWorkouts } from './nation-target.ts';
 import { type NationTarget, nationTargetSchema } from './nation-target.ts';
 
@@ -35,12 +37,20 @@ export function registerNationEditRuntime(options: {
   configuration: Pick<ReturnType<typeof createConfigurationProvider>, 'assertConfigured'>;
   resolve(teamId: string, userId: string): Promise<WorkspaceContext>;
   entryLink(context: WorkspaceContext, entryId: string): Promise<string | undefined>;
+  updateSaveResult(teamId: string, reference: SaveViewReference, view: ModalView): Promise<void>;
 }) {
   const { app, edits } = options;
+  const saves = createNationSaveController({
+    edits,
+    resolve: options.resolve,
+    update: options.updateSaveResult,
+    onError: () =>
+      app.logger.info('F3 Nation App save result remains available through /yeti nation.'),
+  });
   const later = (work: () => Promise<void>) => {
     setImmediate(() => {
       void work().catch(() =>
-        app.logger.info('Nation editor read requires a current view and access.'),
+        app.logger.info('F3 Nation App editor read requires a current view and access.'),
       );
     });
   };
@@ -48,7 +58,7 @@ export function registerNationEditRuntime(options: {
     try {
       await client.views.update({ view_id: id, ...(hash ? { hash } : {}), view });
     } catch {
-      app.logger.info('Nation editor update requires its current private view.');
+      app.logger.info('F3 Nation App editor update requires its current private view.');
     }
   }
   async function targetView(context: WorkspaceContext, target: NationTarget) {
@@ -165,7 +175,10 @@ export function registerNationEditRuntime(options: {
         await update(
           client,
           opened.view.id,
-          privateStatusView('Reopen the current saved entry to manage its Nation link.', 'error'),
+          privateStatusView(
+            'Reopen the current saved entry to manage its F3 Nation App link.',
+            'error',
+          ),
         );
       }
     });
@@ -254,7 +267,7 @@ export function registerNationEditRuntime(options: {
         metadata.generation++;
         await update(client, v.id, nationSearchView(metadata), v.hash);
       } catch {
-        app.logger.info('Nation search change requires a current actor-owned view.');
+        app.logger.info('F3 Nation App search change requires a current actor-owned view.');
       }
     });
   });
@@ -262,147 +275,149 @@ export function registerNationEditRuntime(options: {
   app.action('yeti_nation_event', async ({ ack }) => {
     await ack();
   });
-  app.view({ callback_id: 'yeti_nation_editor', type: 'view_closed' }, async ({ ack }) => {
+  app.view({ callback_id: 'yeti_nation_editor', type: 'view_closed' }, async ({ ack, body }) => {
+    saves.close(body.view.id);
     await ack();
   });
-  app.view('yeti_nation_editor', async ({ ack, body, view, client }) => {
-    let metadata: NationViewMetadata;
-    try {
-      metadata = readNationViewMetadata(view.private_metadata, body.user.id);
-    } catch {
-      await ack({
-        response_action: 'update',
-        view: privateStatusView(nationEditError('NATION_EDITOR_EXPIRED'), 'error'),
-      });
-      return;
-    }
-    if (!body.team?.id) {
-      await ack();
-      return;
-    }
-    if (metadata.phase === 'confirm') {
+  app.view(
+    { callback_id: 'yeti_nation_editor', type: 'view_submission' },
+    async ({ ack, body, view, client }) => {
+      let metadata: NationViewMetadata;
       try {
-        const context = await options.resolve(body.team.id, body.user.id),
-          row = await edits.submit(context, metadata.request);
-        await ack({
-          response_action: 'update',
-          view: nationOperationView(context.actorUserId, row),
-        });
-      } catch (error) {
-        await ack({
-          response_action: 'update',
-          view: privateStatusView(
-            nationEditError(error instanceof Error ? error.message : 'SAVE_FAILED'),
-            'error',
-          ),
-        });
-      }
-      return;
-    }
-    if (metadata.phase === 'search' && (!metadata.regionId || !metadata.aoId)) {
-      const field = metadata.regionId
-        ? `nation_ao_${metadata.regionId}_${metadata.generation}`
-        : 'nation_region';
-      await ack({
-        response_action: 'errors',
-        errors: { [field]: 'Choose the official region and AO before selecting a Backblast.' },
-      });
-      return;
-    }
-    let temperature: number | undefined, target: NationTarget;
-    if (metadata.phase === 'temperature') {
-      try {
-        temperature = parseNationTemperature(
-          view.state.values.nation_temperature?.value &&
-            'value' in view.state.values.nation_temperature.value
-            ? view.state.values.nation_temperature.value.value
-            : undefined,
-        );
+        metadata = readNationViewMetadata(view.private_metadata, body.user.id);
       } catch {
         await ack({
-          response_action: 'errors',
-          errors: {
-            nation_temperature:
-              'Enter a finite temperature from −40 to 120°F. Decimals are supported.',
+          response_action: 'update',
+          view: privateStatusView(nationEditError('NATION_EDITOR_EXPIRED'), 'error'),
+        });
+        return;
+      }
+      if (!body.team?.id) {
+        await ack();
+        return;
+      }
+      if (metadata.phase === 'confirm' || metadata.phase === 'retry') {
+        await saves.submit({
+          teamId: body.team.id,
+          userId: body.user.id,
+          viewId: view.id,
+          view: view as unknown as ModalView,
+          intent:
+            metadata.phase === 'confirm'
+              ? { kind: 'save', request: metadata.request }
+              : { kind: 'retry', operationId: metadata.operationId },
+          ack: async (response) => {
+            await ack(response);
           },
         });
         return;
       }
-      target = metadata.target;
-    } else if (metadata.phase === 'search' && metadata.regionId && metadata.aoId) {
-      const submittedDate = view.state.values.nation_date?.yeti_nation_date;
-      if (
-        submittedDate &&
-        'selected_date' in submittedDate &&
-        submittedDate.selected_date &&
-        submittedDate.selected_date !== metadata.localDate
-      ) {
-        metadata.localDate = z.iso.date().parse(submittedDate.selected_date);
-        metadata.generation++;
-        await ack({ response_action: 'update', view: nationSearchView(metadata) });
-        return;
-      }
-      const blockId = `nation_event_${metadata.regionId}_${metadata.aoId}_${metadata.localDate}_${metadata.generation}`;
-      const value = view.state.values[blockId]?.yeti_nation_event;
-      const selected =
-        value && 'selected_option' in value ? value.selected_option?.value : undefined;
-      const eventInstanceId = z.coerce.number().int().positive().safeParse(selected);
-      if (!eventInstanceId.success) {
+      if (metadata.phase === 'search' && (!metadata.regionId || !metadata.aoId)) {
+        const field = metadata.regionId
+          ? `nation_ao_${metadata.regionId}_${metadata.generation}`
+          : 'nation_region';
         await ack({
           response_action: 'errors',
-          errors: { [blockId]: 'Choose one exact official Backblast.' },
+          errors: { [field]: 'Choose the official region and AO before selecting a Backblast.' },
         });
         return;
       }
-      target = {
-        kind: 'attachment',
-        channelId: metadata.channelId,
-        messageTs: metadata.messageTs,
-        entryId: metadata.entryId,
-        entryVersion: metadata.entryVersion,
-        regionId: metadata.regionId,
-        aoId: metadata.aoId,
-        localDate: metadata.localDate,
-        eventInstanceId: eventInstanceId.data,
-      };
-    } else {
-      await ack();
-      return;
-    }
-    const teamId = body.team.id;
-    await ack({
-      response_action: 'update',
-      view: privateStatusView('Reading the current Nation facts and scoring impact…'),
-    });
-    later(async () => {
-      try {
-        const context = await options.resolve(teamId, body.user.id),
-          workout = await edits.inspect(context, target);
-        const next =
-          temperature !== undefined || workout.weather.status === 'available'
-            ? nationConfirmationView(
-                context.actorUserId,
-                await edits.preview(context, target, temperature),
-              )
-            : nationTemperatureView(
-                context.actorUserId,
-                target,
-                workout.base.aoName,
-                workout.base.localDate,
-              );
-        await update(client, view.id, next);
-      } catch (error) {
-        await update(
-          client,
-          view.id,
-          privateStatusView(
-            nationEditError(error instanceof Error ? error.message : 'PREVIEW_FAILED'),
-            'error',
-          ),
-        );
+      let temperature: number | undefined, target: NationTarget;
+      if (metadata.phase === 'temperature') {
+        try {
+          temperature = parseNationTemperature(
+            view.state.values.nation_temperature?.value &&
+              'value' in view.state.values.nation_temperature.value
+              ? view.state.values.nation_temperature.value.value
+              : undefined,
+          );
+        } catch {
+          await ack({
+            response_action: 'errors',
+            errors: {
+              nation_temperature:
+                'Enter a finite temperature from −40 to 120°F. Decimals are supported.',
+            },
+          });
+          return;
+        }
+        target = metadata.target;
+      } else if (metadata.phase === 'search' && metadata.regionId && metadata.aoId) {
+        const submittedDate = view.state.values.nation_date?.yeti_nation_date;
+        if (
+          submittedDate &&
+          'selected_date' in submittedDate &&
+          submittedDate.selected_date &&
+          submittedDate.selected_date !== metadata.localDate
+        ) {
+          metadata.localDate = z.iso.date().parse(submittedDate.selected_date);
+          metadata.generation++;
+          await ack({ response_action: 'update', view: nationSearchView(metadata) });
+          return;
+        }
+        const blockId = `nation_event_${metadata.regionId}_${metadata.aoId}_${metadata.localDate}_${metadata.generation}`;
+        const value = view.state.values[blockId]?.yeti_nation_event;
+        const selected =
+          value && 'selected_option' in value ? value.selected_option?.value : undefined;
+        const eventInstanceId = z.coerce.number().int().positive().safeParse(selected);
+        if (!eventInstanceId.success) {
+          await ack({
+            response_action: 'errors',
+            errors: { [blockId]: 'Choose one exact official Backblast.' },
+          });
+          return;
+        }
+        target = {
+          kind: 'attachment',
+          channelId: metadata.channelId,
+          messageTs: metadata.messageTs,
+          entryId: metadata.entryId,
+          entryVersion: metadata.entryVersion,
+          regionId: metadata.regionId,
+          aoId: metadata.aoId,
+          localDate: metadata.localDate,
+          eventInstanceId: eventInstanceId.data,
+        };
+      } else {
+        await ack();
+        return;
       }
-    });
-  });
+      const teamId = body.team.id;
+      await ack({
+        response_action: 'update',
+        view: privateStatusView('Reading the current F3 Nation App facts and scoring impact…'),
+      });
+      later(async () => {
+        try {
+          const context = await options.resolve(teamId, body.user.id),
+            workout = await edits.inspect(context, target);
+          const next =
+            temperature !== undefined || workout.weather.status === 'available'
+              ? nationConfirmationView(
+                  context.actorUserId,
+                  await edits.preview(context, target, temperature),
+                )
+              : nationTemperatureView(
+                  context.actorUserId,
+                  target,
+                  workout.base.aoName,
+                  workout.base.localDate,
+                );
+          await update(client, view.id, next);
+        } catch (error) {
+          await update(
+            client,
+            view.id,
+            nationInlineErrorView(
+              view as unknown as ModalView,
+              error instanceof Error ? error.message : 'PREVIEW_FAILED',
+              temperature,
+            ),
+          );
+        }
+      });
+    },
+  );
   app.action(/yeti_nation_(result|review_again)/, async ({ ack, body, client }) => {
     await ack();
     if (body.type !== 'block_actions' || !body.team?.id || !body.view) return;
@@ -431,6 +446,7 @@ export function registerNationEditRuntime(options: {
                 row.entryId ? await options.entryLink(context, row.entryId) : undefined,
               );
         await update(client, v.id, next, v.hash);
+        if (action.action_id === 'yeti_nation_result') saves.follow(context, row, v.id);
       } catch (error) {
         await update(
           client,
@@ -452,7 +468,7 @@ export function registerNationEditRuntime(options: {
     later(async () => {
       const opened = await client.views.open({
         trigger_id: triggerId,
-        view: privateStatusView('Checking your Nation save…'),
+        view: privateStatusView('Checking your F3 Nation App save…'),
       });
       if (!opened.view?.id) return;
       try {
@@ -468,6 +484,7 @@ export function registerNationEditRuntime(options: {
             row.entryId ? await options.entryLink(context, row.entryId) : undefined,
           ),
         );
+        saves.follow(context, row, opened.view.id);
       } catch (error) {
         await update(
           client,
@@ -480,5 +497,5 @@ export function registerNationEditRuntime(options: {
       }
     });
   }
-  return { openEntry, openResult };
+  return { openEntry, openResult, stop: saves.stop };
 }

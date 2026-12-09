@@ -39,7 +39,7 @@ export function editorErrorMessage(code: string, entryId?: string): string {
       code,
     )
   )
-    return 'This entry synchronizes from F3 Nation. Correct its weather and actual attendance in the Nation Backblast; Yeti will update it while the season is unlocked.';
+    return 'This entry synchronizes from F3 Nation App. Correct its weather and actual attendance in the F3 Nation App Backblast; Yeti will update it while the season is unlocked.';
   if (code === 'DRAFT_REVIEW_REQUIRED')
     return 'Your retained inputs were recovered into a fresh private form. Choose Review below to confirm current settings and the latest saved entry. Save becomes available after review.';
   if (/SCORING_UPDATE_IN_PROGRESS/.test(code))

@@ -25,7 +25,7 @@ export const nationInputSchema = nationReferenceSchema
           input.manualWeather.temperature_f === input.temperatureF &&
           !input.observedAt
         : !!input.observedAt && !input.manualWeather,
-    { message: 'Nation weather provenance must match its source.' },
+    { message: 'F3 Nation App weather provenance must match its source.' },
   );
 export type NationInput = z.infer<typeof nationInputSchema>;
 export function nationFacts(

@@ -160,7 +160,10 @@ test('linked configuration persists references, queries current catalog, retains
     assert.equal(audit?.after.aos[0].name, 'AO 10');
     assert.deepEqual(audit?.after.aos[0].schedule, { mon: ['05:30'] });
     catalog.aos.push({ id: 102, name: 'New AO', schedule: {} });
-    assert.match((await config.getSetupStatus(one)).missingSettings.join(' '), /all F3 Nation AOs/);
+    assert.match(
+      (await config.getSetupStatus(one)).missingSettings.join(' '),
+      /all F3 Nation App AOs/,
+    );
     await assert.rejects(config.assertConfigured(one), /SETUP_REQUIRED/);
     assert.equal((await config.getSetupStatus(two)).ready, true);
     catalog.aos.splice(0, 1);

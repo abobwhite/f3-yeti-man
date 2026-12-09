@@ -143,7 +143,7 @@ test('channel mapping changes require reopening; historical review blocks remain
   }
 });
 
-test('Nation-backed entry modification explains the upstream correction path until safe write-back is available', () => {
+test('F3 Nation App-backed entry modification explains the upstream correction path until safe write-back is available', () => {
   const f = fixture();
   assert.throws(
     () =>

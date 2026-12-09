@@ -9,6 +9,7 @@ import {
   textInputBlock,
 } from '../../shared/slack-blocks.ts';
 import { type NationEditOperation, nationEditRequestSchema } from './nation-edit-repository.ts';
+import { nationEditFailureCode } from './nation-edit-rules.ts';
 import type { createNationEdits } from './nation-edits.ts';
 import { type NationTarget, nationTargetSchema } from './nation-target.ts';
 
@@ -17,6 +18,7 @@ export const nationViewMetadataSchema = z.discriminatedUnion('phase', [
   z.object({ ...common, phase: z.literal('temperature'), target: nationTargetSchema }),
   z.object({ ...common, phase: z.literal('confirm'), request: nationEditRequestSchema }),
   z.object({ ...common, phase: z.literal('result'), operationId: z.uuid() }),
+  z.object({ ...common, phase: z.literal('retry'), operationId: z.uuid() }),
   z.object({
     ...common,
     phase: z.literal('search'),
@@ -56,7 +58,7 @@ function modal(
     type: 'modal' as const,
     callback_id: 'yeti_nation_editor',
     notify_on_close: true,
-    title: plainText('F3 Nation workout'),
+    title: plainText('F3 Nation App workout'),
     close: plainText('Cancel'),
     ...(submit ? { submit: plainText(submit) } : {}),
     private_metadata: JSON.stringify(metadata),
@@ -81,7 +83,7 @@ export function nationTemperatureView(
     metadata,
     [
       sectionBlock(
-        `*${escapeSlack(aoName)}* · ${date}\nEnter the actual air temperature. A changed value requires your explicit Save to add or correct Nation weather before Yeti accepts a scoring snapshot. Unchanged values do not write weather.`,
+        `*${escapeSlack(aoName)}* · ${date}\nEnter the actual air temperature. Save updates the temperature in the F3 Nation App and updates Yeti Man points. Unchanged values leave the weather as it is.`,
       ),
       {
         ...textInputBlock(
@@ -103,7 +105,7 @@ export function nationConfirmationView(
   const { impact, workout, request } = preview;
   const body = [
     `*${escapeSlack(workout.base.aoName)}* · ${workout.base.localDate} ${workout.base.localStartTime} ${escapeSlack(workout.base.timezone)}`,
-    `*Temperature*: ${impact.temperatureF}°F · scored as ${impact.scoringTemperatureF}°F`,
+    `*Temperature*: ${impact.temperatureF}°F${Number.isInteger(impact.temperatureF) ? '' : ` · scored as ${impact.scoringTemperatureF}°F`}`,
     `*Points per PAX*: ${impact.pointsPerPax}`,
     `*Result channel*: <#${workout.base.destinationChannelId ?? workout.base.source.channelId}>`,
     `*Local PAX*: ${
@@ -122,8 +124,8 @@ export function nationConfirmationView(
     request.temperatureF !== undefined &&
     (workout.weather.status !== 'available' ||
       request.temperatureF !== workout.weather.temperatureF)
-      ? 'Save adds or corrects this temperature in Nation, preserving sibling metadata and original captured context, then confirms the stored result before accepting a new Yeti snapshot.'
-      : 'Save adopts the displayed Nation facts. Existing Nation weather is preserved; no weather write is needed.',
+      ? 'Save updates this temperature in the F3 Nation App, then updates Yeti Man points.'
+      : 'Save links the workout using the current temperature and attendance from the F3 Nation App. The temperature will stay unchanged.',
   ];
   return modal(
     { phase: 'confirm', actorUserId, expiresAt: now + 30 * 60000, request },
@@ -136,7 +138,7 @@ export function nationSearchView(metadata: NationSearchMetadata) {
     metadata,
     [
       sectionBlock(
-        'Choose the exact Nation workout to link. You can search any region, including regions outside this challenge. Review Nation temperature, local attendance and scoring before Save. Existing local temperatures are never uploaded automatically.',
+        'Choose the exact F3 Nation App workout to link. You can search any region, including regions outside this challenge. Review F3 Nation App temperature, local attendance and scoring before Save. Existing local temperatures are never uploaded automatically.',
       ),
       inputBlock(
         'nation_region',
@@ -145,7 +147,7 @@ export function nationSearchView(metadata: NationSearchMetadata) {
           type: 'external_select',
           action_id: 'yeti_nation_region',
           min_query_length: 0,
-          placeholder: plainText('Search Nation regions'),
+          placeholder: plainText('Search F3 Nation App regions'),
           ...(metadata.regionId && metadata.regionName
             ? { initial_option: option(metadata.regionName, String(metadata.regionId)) }
             : {}),
@@ -196,32 +198,54 @@ export function nationSearchView(metadata: NationSearchMetadata) {
 }
 export function nationEditError(code: string): string {
   if (code.startsWith('NATION_SAVED_LOCAL_PENDING:'))
-    return 'Nation has the saved data, but Yeti has not accepted a new scoring result. A season lock or changed facts may need review. Existing points remain intact; check the result or review again.';
+    return `F3 Nation App has the saved data, but Yeti has not accepted a new scoring result. Existing points remain intact. ${nationEditError(code.slice('NATION_SAVED_LOCAL_PENDING:'.length))}`;
+  code = nationEditFailureCode(new Error(code));
   if (/LOCKED/.test(code)) return 'This season is locked. No new Yeti scoring facts were accepted.';
-  if (/PERMISSION|UNAUTHORIZED|FORBIDDEN/.test(code))
-    return 'You need current F3 Nation editor permission for this workout and local workspace access. No new Yeti scoring result was accepted.';
   const known: Record<string, string> = {
+    NATION_LOCAL_MEMBER_REQUIRED:
+      'Your Slack account is not an eligible active member of this workspace. No new Yeti scoring result was accepted.',
+    NATION_ACTOR_NOT_LINKED:
+      'Your Slack account is not linked to a F3 Nation App user. Link the account in F3 Nation App, then reopen the editor. No new Yeti scoring result was accepted.',
+    NATION_ACTOR_CHANGED:
+      'Your Slack-to-F3 Nation App identity link changed during this save. Review the current account link and reopen the editor. No new Yeti scoring result was accepted.',
+    NATION_IDENTITY_LOOKUP_FAILED:
+      'Yeti could not look up your F3 Nation App identity. F3 Nation App may be temporarily unavailable; try again. No new Yeti scoring result was accepted.',
+    NATION_IDENTITY_LOOKUP_DENIED:
+      'F3 Nation App denied the app API key access to look up your Slack-to-F3 Nation App identity. Check the configured key and its identity-lookup access. No new Yeti scoring result was accepted.',
+    NATION_IDENTITY_INVALID_RESPONSE:
+      'F3 Nation App returned an unexpected identity lookup response. Yeti could not verify attribution; an integration fix may be needed. No new Yeti scoring result was accepted.',
+    NATION_WRITE_AUTHORIZATION_DENIED:
+      "F3 Nation App denied this update using the app's API key. Check that the configured key is valid and can edit backblasts in this AO. No new Yeti scoring result was accepted.",
+    F3_API_WRITE_UNAUTHORIZED:
+      'The F3 Nation App API key is not configured in Yeti. An app administrator must configure it before weather can be saved. No new Yeti scoring result was accepted.',
+    F3_API_RATE_LIMITED:
+      'F3 Nation App returned a rate limit. Wait briefly and try again. No new Yeti scoring result was accepted.',
+    F3_API_UNAVAILABLE:
+      'Yeti could not reach or complete a read from F3 Nation App. Please try again. No new Yeti scoring result was accepted.',
+    F3_API_INVALID_RESPONSE:
+      'Yeti received an unexpected F3 Nation App response. An integration fix may be needed. No new Yeti scoring result was accepted.',
     NATION_WEATHER_CHANGED:
-      'Nation weather changed after your preview. It was preserved. Review the current value before saving again.',
+      'F3 Nation App weather changed after your preview. It was preserved. Review the current value before saving again.',
     NATION_WEATHER_ALREADY_PRESENT:
-      'Nation already has a weather record. It was preserved. Review the current Nation weather before continuing.',
+      'F3 Nation App already has a weather record. It was preserved. Review the current F3 Nation App weather before continuing.',
     NATION_WEATHER_REQUIRED:
-      'This workout does not have usable Nation weather yet. Add a missing actual temperature to continue.',
+      'This workout does not have usable F3 Nation App weather yet. Add a missing actual temperature to continue.',
     NATION_WRITE_UNCERTAIN:
-      'Nation may have saved the temperature, but it could not be confirmed. Existing Yeti points remain intact. Check the Nation result; Yeti will not blindly resend this write.',
+      'F3 Nation App may have saved the temperature, but it could not be confirmed. Existing Yeti points remain intact. Check the F3 Nation App result; Yeti will not blindly resend this write.',
     NATION_WRITE_IN_PROGRESS:
-      'A temperature save for this Nation workout is already in progress or awaiting confirmation. Check the existing result before starting another save.',
+      'A temperature save for this F3 Nation App workout is already in progress or awaiting confirmation. Check the existing result before starting another save.',
     NATION_WRITE_REJECTED:
-      'Nation rejected the temperature update. Existing Yeti points remain intact.',
-    NATION_EDITOR_EXPIRED: 'This editor has expired. Reopen it to review current Nation facts.',
+      'F3 Nation App rejected the temperature update. Existing Yeti points remain intact.',
+    NATION_EDITOR_EXPIRED:
+      'This editor has expired. Reopen it to review current F3 Nation App facts.',
     NO_LOCAL_ATTENDEES:
       'There are no verified local attendees for this workout. No new competition credit was created.',
     NATION_INSTANCE_ALREADY_LINKED:
-      'This Nation workout is already linked to another Yeti entry. Open that entry instead.',
+      'This F3 Nation App workout is already linked to another Yeti entry. Open that entry instead.',
   };
   return (
     known[code] ??
-    'The workout or configuration changed, or Nation could not be verified. No new Yeti scoring result was accepted. Reopen the editor to review current facts.'
+    'The workout or configuration changed, or F3 Nation App could not be verified. No new Yeti scoring result was accepted. Reopen the editor to review current facts.'
   );
 }
 export function nationOperationView(
@@ -231,34 +255,66 @@ export function nationOperationView(
   now = Date.now(),
 ) {
   const pending = ['pending', 'processing'].includes(row.status);
+  const failed = !pending && row.status !== 'succeeded';
+  const uncertain = row.remoteStarted && !row.remoteComplete;
   const text =
     row.status === 'succeeded'
-      ? `${row.remoteStarted ? 'Saved to Nation and Yeti.' : 'Nation facts linked to Yeti.'}${link ? ` <${link}|View entry>` : ' The thread summary may still be updating.'}`
+      ? `Saved.${link ? ` <${link}|View entry>` : ' The entry summary is updating.'}`
       : pending
-        ? 'Saving and confirming Nation data before accepting Yeti scoring. Check the result in a moment, or reopen it with /yeti nation.'
+        ? 'Saving to the F3 Nation App and updating Yeti Man points…'
         : nationEditError(row.resultCode ?? 'NATION_EDIT_REVIEW_REQUIRED');
   return {
     ...modal(
-      { phase: 'result', actorUserId, operationId: row.operationId, expiresAt: now + 24 * 3600000 },
+      {
+        phase: failed ? 'retry' : 'result',
+        actorUserId,
+        operationId: row.operationId,
+        expiresAt: now + 24 * 3600000,
+      },
       [
         sectionBlock(text),
-        ...(!['succeeded'].includes(row.status)
-          ? [
-              actionBlock(
-                button(
-                  row.status === 'uncertain' ? 'Check Nation result' : 'Check result',
-                  'yeti_nation_result',
-                  row.operationId,
-                ),
-                ...(!pending && !(row.remoteStarted && !row.remoteComplete)
-                  ? [button('Review again', 'yeti_nation_review_again', row.operationId)]
-                  : []),
-              ),
-            ]
+        ...(failed && row.temperatureF !== undefined
+          ? [sectionBlock(`*Temperature*: ${row.temperatureF}°F`)]
+          : []),
+        ...(failed && !uncertain
+          ? [actionBlock(button('Edit temperature', 'yeti_nation_review_again', row.operationId))]
           : []),
       ],
+      failed ? (uncertain ? 'Retry confirmation' : 'Try save again') : undefined,
     ),
+    clear_on_close: true,
     close: plainText(row.status === 'succeeded' ? 'Done' : 'Close'),
+  };
+}
+
+/** Preserve the editor and its unsaved value when a save or preview fails. */
+export function nationInlineErrorView(
+  view: ModalView,
+  code: string,
+  temperatureF?: number,
+): ModalView {
+  return {
+    type: 'modal',
+    title: view.title,
+    callback_id: 'yeti_nation_editor',
+    notify_on_close: true,
+    close: view.close ?? plainText('Cancel'),
+    ...(view.submit ? { submit: view.submit } : {}),
+    private_metadata: view.private_metadata,
+    blocks: [
+      { ...sectionBlock(nationEditError(code)), block_id: 'nation_inline_error' },
+      ...view.blocks
+        .filter((b) => b.block_id !== 'nation_inline_error')
+        .map((b) =>
+          b.type === 'input' &&
+          'element' in b &&
+          b.block_id === 'nation_temperature' &&
+          b.element.type === 'plain_text_input' &&
+          temperatureF !== undefined
+            ? { ...b, element: { ...b.element, initial_value: String(temperatureF) } }
+            : b,
+        ),
+    ],
   };
 }
 export { option as nationOption };

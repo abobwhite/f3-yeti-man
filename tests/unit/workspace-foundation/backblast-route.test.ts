@@ -6,7 +6,7 @@ import {
 } from '../../../src/modules/workspace-foundation/f3-nation/backblast-route.ts';
 import { manualFixture } from '../../fixtures/manual-entry.ts';
 
-test('Nation channel proof is scoped to the configured region and active official AO, independently of the AO Slack mapping', () => {
+test('F3 Nation App channel proof is scoped to the configured region and active official AO, independently of the AO Slack mapping', () => {
   const { config } = manualFixture();
   const route = { regionId: 10, aoId: 20, channelId: 'CCENTRAL' };
   assert.equal(matchesNationBackblastRoute(config, 'CCENTRAL', route), true);

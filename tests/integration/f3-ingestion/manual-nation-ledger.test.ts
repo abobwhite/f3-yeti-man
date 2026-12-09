@@ -38,7 +38,7 @@ async function setup() {
   };
   return { ...f, provider, input };
 }
-test('explicit Nation adoption works with automation OFF, previews without changing facts and preserves the manual revision', async () => {
+test('explicit F3 Nation App adoption works with automation OFF, previews without changing facts and preserves the manual revision', async () => {
   const f = await setup();
   try {
     const saved = await f.entries.saveEntry(

@@ -2,47 +2,29 @@ import { z } from 'zod';
 import type { F3NationClient } from './client.ts';
 import { f3Id } from './directory.ts';
 
-/** A local Yeti role never grants upstream editor rights; the API key still enforces its own scope. */
-export async function requireNationWeatherEditor(
+/** Resolve attribution only. F3 Nation App authorizes the update using the configured API key. */
+export async function resolveNationWeatherActor(
   api: F3NationClient,
   actor: { teamId: string; userId: string },
-  event: { orgId: number; regionId: number },
 ): Promise<number> {
-  const link = z
-    .object({ userId: f3Id })
-    .parse(
-      await api.get(
-        `/v1/slack/user/${encodeURIComponent(actor.teamId)}/${encodeURIComponent(actor.userId)}`,
-        {},
-        true,
-      ),
+  let response: unknown;
+  try {
+    response = await api.get(
+      `/v1/slack/user/${encodeURIComponent(actor.teamId)}/${encodeURIComponent(actor.userId)}`,
+      {},
+      true,
     );
-  const result = z
-    .object({
-      user: z.object({
-        id: f3Id,
-        roles: z.array(z.object({ orgId: f3Id, roleName: z.string().nullable() })).max(1000),
-      }),
-    })
-    .parse(await api.get(`/v1/user/id/${link.userId}`, { includePii: 'false' }, true));
-  if (result.user.id !== link.userId) throw new Error('NATION_PERMISSION_DENIED');
-  const roleOrgs = new Set(
-    result.user.roles
-      .filter((r) => r.roleName === 'editor' || r.roleName === 'admin')
-      .map((r) => r.orgId),
-  );
-  if (roleOrgs.has(event.orgId) || roleOrgs.has(event.regionId)) return link.userId;
-  const seen = new Set<number>([event.orgId]);
-  let orgId: number | null = event.regionId;
-  for (let depth = 0; orgId !== null && depth < 32; depth++) {
-    if (seen.has(orgId)) throw new Error('NATION_PERMISSION_DENIED');
-    seen.add(orgId);
-    const { org } = z
-      .object({ org: z.object({ id: f3Id, parentId: f3Id.nullable() }) })
-      .parse(await api.get(`/v1/org/id/${orgId}`, {}, true));
-    if (org.id !== orgId) throw new Error('NATION_PERMISSION_DENIED');
-    if (org.parentId !== null && roleOrgs.has(org.parentId)) return link.userId;
-    orgId = org.parentId;
+  } catch (error) {
+    if (error instanceof Error && error.message === 'F3_API_RATE_LIMITED') throw error;
+    if (error instanceof Error && error.message === 'F3_API_INVALID_RESPONSE')
+      throw new Error('NATION_IDENTITY_INVALID_RESPONSE');
+    const status = error instanceof Error && 'status' in error ? error.status : undefined;
+    if (status === 404) throw new Error('NATION_ACTOR_NOT_LINKED');
+    if (status === 401 || status === 403) throw new Error('NATION_IDENTITY_LOOKUP_DENIED');
+    throw new Error('NATION_IDENTITY_LOOKUP_FAILED');
   }
-  throw new Error('NATION_PERMISSION_DENIED');
+  const link = z.object({ userId: f3Id.nullable() }).safeParse(response);
+  if (!link.success) throw new Error('NATION_IDENTITY_INVALID_RESPONSE');
+  if (link.data.userId === null) throw new Error('NATION_ACTOR_NOT_LINKED');
+  return link.data.userId;
 }

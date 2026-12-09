@@ -22,8 +22,8 @@ export function renderSummary(
     '*Yeti Man Entry*',
     `*${escapeSlackText(aoName)}* · ${displayWorkoutDate(reference.localDate)} · ${reference.localStartTime}`,
     entry.temperatureSnapshot?.origin === 'f3-nation'
-      ? `*Temperature*: ${entry.temperatureSnapshot.temperatureF}°F · scored as ${entry.temperatureF}°F (${entry.pointsPerPax} points) · F3 Nation`
-      : `*Temperature*: ${entry.temperatureF}°F (${entry.pointsPerPax} points) · Not linked to F3 Nation`,
+      ? `*Temperature*: ${entry.temperatureSnapshot.temperatureF}°F${Number.isInteger(entry.temperatureSnapshot.temperatureF) ? '' : ` · scored as ${entry.temperatureF}°F`} (${entry.pointsPerPax} points) · F3 Nation App`
+      : `*Temperature*: ${entry.temperatureF}°F (${entry.pointsPerPax} points) · Not linked to F3 Nation App`,
     ...(entry.nationReference && entry.nationReference.timezone !== reference.timezone
       ? [
           `*AO local start*: ${entry.nationReference.localDate} ${entry.nationReference.localStartTime} ${escapeSlackText(entry.nationReference.timezone)}`,
@@ -32,7 +32,7 @@ export function renderSummary(
     `*PAX*: ${entry.paxUserIds.length ? entry.paxUserIds.map((id) => `*<@${id}>*`).join(', ') : 'No remaining local attendees — no competition credit'}`,
     ...(entry.nationReference
       ? [
-          'Weather and actual attendance synchronize from F3 Nation while this season is unlocked. Use Review Nation to correct temperature, or edit attendance in the Nation Backblast.',
+          'Weather and actual attendance synchronize from F3 Nation App while this season is unlocked. Use Modify temperature to correct temperature, or edit attendance in the F3 Nation App Backblast.',
         ]
       : []),
     ...warnings.map((warning) => `Warning: ${escapeSlackText(warning)}`),
@@ -88,7 +88,7 @@ export function renderSummary(
                 ? [button('Modify', 'yeti_entry_modify', entry.entryId)]
                 : []),
               button(
-                entry.nationReference ? 'Review Nation' : 'Link F3 Nation',
+                entry.nationReference ? 'Modify temperature' : 'Link F3 Nation App',
                 'yeti_nation_link',
                 entry.entryId,
               ),

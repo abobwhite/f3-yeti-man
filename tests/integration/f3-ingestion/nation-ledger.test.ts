@@ -197,7 +197,7 @@ test('foreign references retain AO-local context, use competition dates and dedu
   }
 });
 
-test('centralized local capture requires a matching Nation route and retains the actual AO and canonical provenance', async () => {
+test('centralized local capture requires a matching F3 Nation App route and retains the actual AO and canonical provenance', async () => {
   const f = await setup();
   try {
     const source = { channelId: 'CCENTRAL', messageTs: '1795400000.000030' },

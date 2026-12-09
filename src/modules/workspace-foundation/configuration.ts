@@ -218,7 +218,7 @@ export function createConfigurationProvider(
       if (!(error instanceof Error) || !error.message.startsWith('F3_')) throw error;
       return {
         ready: false,
-        missingSettings: ['F3 Nation directory unavailable; retry configuration'],
+        missingSettings: ['F3 Nation App directory unavailable; retry configuration'],
         configurationRevision: undefined,
         warnings: [],
       };
@@ -226,20 +226,20 @@ export function createConfigurationProvider(
     const missingSettings: string[] = [];
     if (!config) {
       missingSettings.push(
-        'F3 Nation region and timezone',
-        'F3 Nation workout AOs and Slack channel mappings',
+        'F3 Nation App region and timezone',
+        'F3 Nation App workout AOs and Slack channel mappings',
         'Scoring bands',
         'Automatic Backblast replies review',
       );
     } else {
       if (!config.regionName.trim() || !validTimezone(config.timezone))
-        missingSettings.push('F3 Nation region and timezone');
+        missingSettings.push('F3 Nation App region and timezone');
       if (!config.aos.some((ao) => ao.active))
-        missingSettings.push('F3 Nation workout AOs and Slack channel mappings');
+        missingSettings.push('F3 Nation App workout AOs and Slack channel mappings');
       {
         const catalog = await directory.region(config.f3NationRegionId);
         if (catalog.aos.some((a) => !config.aos.some((m) => m.active && m.f3NationAoId === a.id)))
-          missingSettings.push('Slack channel mappings for all F3 Nation AOs');
+          missingSettings.push('Slack channel mappings for all F3 Nation App AOs');
       }
       try {
         validateScoringBands(config.scoringBands);
@@ -656,7 +656,7 @@ export function createConfigurationProvider(
       if (!raw) throw new Error('SCORING_POLICY_HISTORY_UNAVAILABLE');
       return validateScoringBands(raw.bands);
     },
-    /** Persisted scope for durable intake/commit: no Nation/Slack HTTP inside transactions. */
+    /** Persisted scope for durable intake/commit: no F3 Nation App/Slack HTTP inside transactions. */
     async readIngestionConfiguration(
       context: WorkspaceContext,
       expectedRevision?: number,

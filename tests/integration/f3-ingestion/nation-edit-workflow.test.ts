@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { nationEditFixture } from '../../fixtures/nation-edit.ts';
 
-test('missing-weather preview is discardable; explicit Save preserves Nation siblings and accepts one immutable exact/rounded snapshot', async () => {
+test('missing-weather preview is discardable; explicit Save preserves F3 Nation App siblings and accepts one immutable exact/rounded snapshot', async () => {
   const f = await nationEditFixture();
   try {
     const before = structuredClone(f.detail.meta);
@@ -46,7 +46,7 @@ test('missing-weather preview is discardable; explicit Save preserves Nation sib
     await f.harness.close();
   }
 });
-test('existing Nation temperature is adopted without an upstream write; a changed value demands a new review', async () => {
+test('existing F3 Nation App temperature is adopted without an upstream write; a changed value demands a new review', async () => {
   const f = await nationEditFixture();
   try {
     f.detail.meta.weather = {
@@ -108,7 +108,7 @@ test('uncertain remote writes recover through read-back without a second POST or
     await f.harness.close();
   }
 });
-test('a season lock after Nation success leaves scoring pending until explicit recovery, without rolling back or rewriting Nation', async () => {
+test('a season lock after F3 Nation App success leaves scoring pending until explicit recovery, without rolling back or rewriting F3 Nation App', async () => {
   const f = await nationEditFixture();
   try {
     const preview = await f.edits.preview(f.context, f.target, 20.5);
@@ -135,7 +135,7 @@ test('a season lock after Nation success leaves scoring pending until explicit r
   }
 });
 test('locks, changed configuration, source edits and revoked permissions stop before the upstream write', async () => {
-  for (const failure of ['lock', 'configuration', 'source', 'local', 'nation']) {
+  for (const failure of ['lock', 'configuration', 'source', 'local']) {
     const f = await nationEditFixture();
     try {
       const preview = await f.edits.preview(f.context, f.target, 20.5);
@@ -146,7 +146,6 @@ test('locks, changed configuration, source edits and revoked permissions stop be
       if (failure === 'source')
         await f.db.collection('f3Sources').updateOne({}, { $inc: { version: 1 } });
       if (failure === 'local') f.controls.localActive = false;
-      if (failure === 'nation') f.controls.nationEditor = false;
       await f.edits.submit(f.context, preview.request);
       await f.edits.runOnce();
       const row = await f.repository.get(f.context, preview.request.operationId);
@@ -159,7 +158,7 @@ test('locks, changed configuration, source edits and revoked permissions stop be
   }
 });
 
-test('an explicit correction retains captured context and old points until Nation confirms, including a lock after remote success', async () => {
+test('an explicit correction retains captured context and old points until F3 Nation App confirms, including a lock after remote success', async () => {
   const f = await nationEditFixture();
   try {
     const captured = {
@@ -392,6 +391,111 @@ test('weather-lock acquisition and release roll back with their operation state,
     await f.repository.confirmed(next);
     assert.equal((await f.repository.get(f.context, row.operationId)).remoteComplete, true);
     assert.equal(await f.db.collection('nationWeatherWrites').countDocuments(), 0);
+  } finally {
+    await f.harness.close();
+  }
+});
+
+test('API-key write denials and missing-key failures preserve specific results, old data and release their write locks', async () => {
+  for (const kind of ['denied', 'missing-key']) {
+    const f = await nationEditFixture();
+    try {
+      const previous = structuredClone(f.detail.meta);
+      const preview = await f.edits.preview(f.context, f.target, 20.5);
+      const update = f.api.updateEventInstance;
+      if (kind === 'denied') f.controls.writeDeniedStatus = 403;
+      else
+        f.api.updateEventInstance = async () => {
+          throw new Error('F3_API_WRITE_UNAUTHORIZED');
+        };
+      await f.edits.submit(f.context, preview.request);
+      await f.edits.runOnce();
+      const row = await f.edits.result(f.context, preview.request.operationId);
+      assert.equal(row.status, 'review');
+      assert.equal(
+        row.resultCode,
+        kind === 'denied' ? 'NATION_WRITE_AUTHORIZATION_DENIED' : 'F3_API_WRITE_UNAUTHORIZED',
+      );
+      assert.equal(row.remoteStarted, false);
+      assert.equal(await f.db.collection('nationWeatherWrites').countDocuments(), 0);
+      assert.equal(await f.db.collection('entries').countDocuments(), 0);
+      assert.deepEqual(f.detail.meta, previous);
+      const attempts = f.writes();
+      await f.edits.result(f.context, row.operationId, true);
+      await f.edits.runOnce();
+      assert.equal(f.writes(), attempts, 'checking a known rejected operation never resends it');
+      f.controls.writeDeniedStatus = undefined;
+      f.api.updateEventInstance = update;
+      const next = await f.edits.preview(f.context, f.target, 20.5);
+      await f.edits.submit(f.context, next.request);
+      await f.edits.runOnce();
+      assert.equal((await f.edits.result(f.context, next.request.operationId)).status, 'succeeded');
+      assert.equal(f.writes(), attempts + 1);
+    } finally {
+      await f.harness.close();
+    }
+  }
+});
+
+test('a known identity failure after write intent but before POST releases the lock for an explicit retry', async () => {
+  const f = await nationEditFixture();
+  try {
+    const get = f.api.get;
+    f.api.get = async (path) => {
+      if (
+        path.startsWith('/v1/slack/user/') &&
+        (await f.db.collection('nationEditOperations').findOne({ remoteStarted: true }))
+      )
+        throw new Error('F3_API_UNAVAILABLE');
+      return get(path);
+    };
+    const preview = await f.edits.preview(f.context, f.target, 20.5);
+    await f.edits.submit(f.context, preview.request);
+    await f.edits.runOnce();
+    const row = await f.edits.result(f.context, preview.request.operationId);
+    assert.equal(row.resultCode, 'NATION_IDENTITY_LOOKUP_FAILED');
+    assert.equal(row.remoteStarted, false);
+    assert.equal(await f.db.collection('nationWeatherWrites').countDocuments(), 0);
+    assert.equal(f.writes(), 0);
+    f.api.get = get;
+    const next = await f.edits.preview(f.context, f.target, 20.5);
+    await f.edits.submit(f.context, next.request);
+    await f.edits.runOnce();
+    assert.equal((await f.edits.result(f.context, next.request.operationId)).status, 'succeeded');
+    assert.equal(f.writes(), 1);
+  } finally {
+    await f.harness.close();
+  }
+});
+
+test('missing credentials during recovery cannot release an earlier unknown write for a blind second POST', async () => {
+  const { createNationEdits } = await import('../../../src/modules/entry-capture/nation-edits.ts');
+  const f = await nationEditFixture();
+  try {
+    f.controls.afterWrite = async () => {
+      f.controls.failReads = true;
+    };
+    const preview = await f.edits.preview(f.context, f.target, 20.5);
+    await f.edits.submit(f.context, preview.request);
+    await f.edits.runOnce();
+    f.controls.failReads = false;
+    await f.edits.result(f.context, preview.request.operationId, true);
+    const recovery = createNationEdits({
+      ...f.editOptions,
+      writer: {
+        ...f.writer,
+        async recover() {
+          throw new Error('F3_API_WRITE_UNAUTHORIZED');
+        },
+      },
+    });
+    await recovery.runOnce();
+    const row = await f.edits.result(f.context, preview.request.operationId);
+    assert.equal(row.resultCode, 'F3_API_WRITE_UNAUTHORIZED');
+    assert.equal(row.remoteStarted, true);
+    assert.equal(await f.db.collection('nationWeatherWrites').countDocuments(), 1);
+    assert.equal(f.writes(), 1);
+    assert.equal(await f.db.collection('entries').countDocuments(), 0);
   } finally {
     await f.harness.close();
   }

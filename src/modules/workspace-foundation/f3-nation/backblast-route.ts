@@ -2,7 +2,7 @@ import { z } from 'zod';
 import type { ReadyConfiguration } from '../configuration.ts';
 import { f3Id } from './directory.ts';
 
-/** Evidence returned by Nation's includeSlackChannelId event read, never inferred from names. */
+/** Evidence returned by F3 Nation App's includeSlackChannelId event read, never inferred from names. */
 export const nationBackblastRouteSchema = z.object({
   regionId: f3Id,
   aoId: f3Id,

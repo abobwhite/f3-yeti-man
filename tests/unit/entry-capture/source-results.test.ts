@@ -3,7 +3,7 @@ import test from 'node:test';
 import { renderSourceResult } from '../../../src/modules/entry-capture/source-results.ts';
 
 test('source notices explain review and recovery without claiming credit or exposing upstream content', () => {
-  assert.match(renderSourceResult('WEATHER_REVIEW').text, /weather.*Nation/i);
+  assert.match(renderSourceResult('WEATHER_REVIEW').text, /weather.*F3 Nation App/i);
   assert.match(
     renderSourceResult('manual-review', 'slack://channel?team=TONE&id=CAO&message=1.1').text,
     /preserved/,

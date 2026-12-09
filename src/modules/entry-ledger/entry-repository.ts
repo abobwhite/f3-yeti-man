@@ -40,7 +40,7 @@ export const entrySchema = z
     updatedAt: z.date(),
   })
   .refine((entry) => entry.paxUserIds.length > 0 || !!entry.nationReference, {
-    message: 'Only Nation-backed entries may have no remaining local attendees.',
+    message: 'Only F3 Nation App-backed entries may have no remaining local attendees.',
   })
   .refine(
     (entry) =>
@@ -49,7 +49,7 @@ export const entrySchema = z
         entry.nationReference.eventInstanceId === entry.temperatureSnapshot.eventInstanceId &&
         entry.nationReference.regionId === entry.temperatureSnapshot.regionId &&
         entry.nationReference.aoId === entry.temperatureSnapshot.aoId),
-    { message: 'Nation reference and snapshot must agree.' },
+    { message: 'F3 Nation App reference and snapshot must agree.' },
   )
   .refine(
     (entry) =>
@@ -57,7 +57,7 @@ export const entrySchema = z
       (entry.nationReference.backblastRoute.regionId === entry.nationReference.regionId &&
         entry.nationReference.backblastRoute.aoId === entry.nationReference.aoId &&
         entry.nationReference.backblastRoute.channelId === entry.nationReference.source.channelId),
-    { message: 'Nation Backblast route must match the accepted source and official AO.' },
+    { message: 'F3 Nation App Backblast route must match the accepted source and official AO.' },
   )
   .refine(
     (entry) =>

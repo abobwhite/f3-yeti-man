@@ -268,7 +268,7 @@ test('automatic reads prove exact original or downrange source and expose offici
   );
 });
 
-test('Nation manual weather retains honest entry provenance without an invented observation time', async () => {
+test('F3 Nation App manual weather retains honest entry provenance without an invented observation time', async () => {
   const manual = {
     status: 'captured',
     source: 'manual',

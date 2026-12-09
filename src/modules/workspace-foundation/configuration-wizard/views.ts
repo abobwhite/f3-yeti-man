@@ -51,11 +51,11 @@ export function settingsEditorBlocks(d: ConfigurationDraft): Block[] {
     if (!choices.some((t) => t.value === c.timezone))
       choices.push({ value: c.timezone, label: c.timezone });
     blocks.push(
-      inputBlock('f3_region', 'F3 Nation region', {
+      inputBlock('f3_region', 'F3 Nation App region', {
         type: 'external_select',
         action_id: 'wizard_field_region',
         min_query_length: 2,
-        placeholder: plainText('Search F3 Nation regions'),
+        placeholder: plainText('Search F3 Nation App regions'),
         ...(c.f3NationRegionId
           ? {
               initial_option: {
@@ -66,7 +66,7 @@ export function settingsEditorBlocks(d: ConfigurationDraft): Block[] {
           : {}),
       }),
       sectionBlock(
-        'AOs and workout schedules come from F3 Nation. Confirm the competition timezone below.',
+        'AOs and workout schedules come from F3 Nation App. Confirm the competition timezone below.',
       ),
       ...(d.scoringReadOnly
         ? [
@@ -80,7 +80,7 @@ export function settingsEditorBlocks(d: ConfigurationDraft): Block[] {
   if (r.step === 'aos') {
     blocks.push(
       sectionBlock(
-        'Map each F3 Nation workout AO to a public workspace channel. Names and schedules are read from F3 Nation.',
+        'Map each F3 Nation App workout AO to a public workspace channel. Names and schedules are read from F3 Nation App.',
       ),
     );
     const summaries = c.aos.map(
@@ -123,7 +123,7 @@ export function settingsEditorBlocks(d: ConfigurationDraft): Block[] {
     const a = find(c.aos, r.id);
     const rows = workoutRows(a.workouts);
     blocks.push(
-      sectionBlock(`*${text(a.name)}* · F3 Nation AO #${a.f3NationAoId}`),
+      sectionBlock(`*${text(a.name)}* · F3 Nation App AO #${a.f3NationAoId}`),
       ...(d.scoringReadOnly && a.persisted
         ? [
             sectionBlock(
@@ -146,7 +146,7 @@ export function settingsEditorBlocks(d: ConfigurationDraft): Block[] {
         ? plainTextSections(rows.map((row) => row.join(' · ')).join('\n'))
         : [
             sectionBlock(
-              'No recurring workout schedule in F3 Nation. Enter a time when collecting an entry.',
+              'No recurring workout schedule in F3 Nation App. Enter a time when collecting an entry.',
             ),
           ]),
     );
@@ -270,15 +270,15 @@ export function settingsEditorBlocks(d: ConfigurationDraft): Block[] {
       actionBlock(btn(`Turn ${c.replies ? 'Off' : 'On'}`, 'toggle_replies')),
     );
     const source: InputBlock = {
-      ...inputBlock('source_user', 'F3 Nation app user', {
+      ...inputBlock('source_user', 'F3 Nation App user', {
         type: 'users_select',
         action_id: 'value',
-        placeholder: plainText('Choose the F3 Nation app user'),
+        placeholder: plainText('Choose the F3 Nation App user'),
         ...(c.sourceUserId ? { initial_user: c.sourceUserId } : {}),
       }),
       optional: !c.replies,
       hint: plainText(
-        'Choose the F3 Nation app/bot account. Required when automatic replies are On.',
+        'Choose the F3 Nation App/bot account. Required when automatic replies are On.',
       ),
     };
     const downrange: InputBlock = {
@@ -298,7 +298,7 @@ export function settingsEditorBlocks(d: ConfigurationDraft): Block[] {
   if (r.step === 'review') {
     blocks.push(
       sectionBlock(
-        `*${text(c.regionName)}*\nTimezone: ${text(timezones.find((t) => t.value === c.timezone)?.label ?? c.timezone)}\n${c.aos.filter((a) => a.active).length} active AOs · ${c.seasons.length} seasons · ${c.bands.length} scoring bands\nAutomatic Backblast replies: ${c.replies ? 'On' : 'Off'}${c.sourceUserId ? `\nF3 Nation app user: <@${c.sourceUserId}>` : ''}\nDownrange channel: ${c.downrangeChannelId ? `<#${c.downrangeChannelId}>` : 'Disabled'}`,
+        `*${text(c.regionName)}*\nTimezone: ${text(timezones.find((t) => t.value === c.timezone)?.label ?? c.timezone)}\n${c.aos.filter((a) => a.active).length} active AOs · ${c.seasons.length} seasons · ${c.bands.length} scoring bands\nAutomatic Backblast replies: ${c.replies ? 'On' : 'Off'}${c.sourceUserId ? `\nF3 F3 Nation App user: <@${c.sourceUserId}>` : ''}\nDownrange channel: ${c.downrangeChannelId ? `<#${c.downrangeChannelId}>` : 'Disabled'}`,
       ),
     );
     const details = [

@@ -36,6 +36,13 @@ export type WeatherWriteBody = {
   meta: Record<string, unknown>;
 };
 
+/** A positive no-POST outcome, scoped to this add attempt (never to recovery of an older write). */
+export class NationWeatherWriteNotAttempted extends Error {
+  constructor(cause: unknown) {
+    super(cause instanceof Error ? cause.message : 'NATION_EDIT_REVIEW_REQUIRED', { cause });
+  }
+}
+
 /** User-approved read/merge/write: preserve fresh metadata; replace weather only for an explicit reviewed correction. */
 export function createNationWeatherWriter(options: {
   api: {
@@ -77,81 +84,95 @@ export function createNationWeatherWriter(options: {
       return { status: 'confirmed' as const, weather: weather.data };
     },
     async add(raw: WeatherAddition) {
-      const input = inputSchema.parse(raw);
-      scoringTemperature(input.temperatureF);
-      const before = await read(input);
-      await options.authorize(input, before);
-      const prior = before.meta?.weather;
-      if (prior != null) {
-        const ours = manualNationWeatherSchema.safeParse(prior);
-        if (
-          ours.success &&
-          ours.data.operation_id === input.operationId &&
-          ours.data.temperature_f === input.temperatureF &&
-          ours.data.entered_by.nationUserId === input.actor.nationUserId &&
-          ours.data.entered_by.teamId === input.actor.teamId &&
-          ours.data.entered_by.userId === input.actor.userId
-        )
-          return { status: 'confirmed' as const, weather: ours.data };
-        if (!input.replace) return { status: 'existing' as const, weather: prior };
-      }
-      if (
-        input.replace &&
-        (!input.expectedWeatherFingerprint ||
-          input.expectedWeatherFingerprint !== jsonFingerprint(prior ?? null))
-      )
-        throw new Error('NATION_WEATHER_CHANGED');
-      const entered = manualNationWeatherSchema.parse({
-        status: 'captured',
-        source: 'manual',
-        temperature_f: input.temperatureF,
-        operation_id: input.operationId,
-        entered_at: (options.now?.() ?? new Date()).toISOString(),
-        entered_by: input.actor,
-      });
-      const previous =
-        prior && typeof prior === 'object' && !Array.isArray(prior)
-          ? (prior as Record<string, unknown>)
-          : {};
-      const weather = {
-        ...previous,
-        ...(previous.status === 'captured' &&
-        (previous.source === 'nws' || previous.source === 'open-meteo') &&
-        !Object.hasOwn(previous, 'original_capture')
-          ? { original_capture: structuredClone(previous) }
-          : {}),
-        ...entered,
-      };
+      let attempted = false;
       try {
-        await options.api.updateEventInstance({
-          id: before.id,
-          orgId: before.orgId,
-          startDate: before.startDate,
-          meta: { ...before.meta, weather },
+        const input = inputSchema.parse(raw);
+        scoringTemperature(input.temperatureF);
+        const before = await read(input);
+        await options.authorize(input, before);
+        const prior = before.meta?.weather;
+        if (prior != null) {
+          const ours = manualNationWeatherSchema.safeParse(prior);
+          if (
+            ours.success &&
+            ours.data.operation_id === input.operationId &&
+            ours.data.temperature_f === input.temperatureF &&
+            ours.data.entered_by.nationUserId === input.actor.nationUserId &&
+            ours.data.entered_by.teamId === input.actor.teamId &&
+            ours.data.entered_by.userId === input.actor.userId
+          )
+            return { status: 'confirmed' as const, weather: ours.data };
+          if (!input.replace) return { status: 'existing' as const, weather: prior };
+        }
+        if (
+          input.replace &&
+          (!input.expectedWeatherFingerprint ||
+            input.expectedWeatherFingerprint !== jsonFingerprint(prior ?? null))
+        )
+          throw new Error('NATION_WEATHER_CHANGED');
+        const entered = manualNationWeatherSchema.parse({
+          status: 'captured',
+          source: 'manual',
+          temperature_f: input.temperatureF,
+          operation_id: input.operationId,
+          entered_at: (options.now?.() ?? new Date()).toISOString(),
+          entered_by: input.actor,
         });
+        const previous =
+          prior && typeof prior === 'object' && !Array.isArray(prior)
+            ? (prior as Record<string, unknown>)
+            : {};
+        const weather = {
+          ...previous,
+          ...(previous.status === 'captured' &&
+          (previous.source === 'nws' || previous.source === 'open-meteo') &&
+          !Object.hasOwn(previous, 'original_capture')
+            ? { original_capture: structuredClone(previous) }
+            : {}),
+          ...entered,
+        };
+        attempted = true;
+        try {
+          await options.api.updateEventInstance({
+            id: before.id,
+            orgId: before.orgId,
+            startDate: before.startDate,
+            meta: { ...before.meta, weather },
+          });
+        } catch (error) {
+          if (error instanceof Error && error.message === 'F3_API_WRITE_UNAUTHORIZED') throw error;
+          if (
+            error instanceof Error &&
+            'status' in error &&
+            (error.status === 401 || error.status === 403)
+          )
+            throw new Error('NATION_WRITE_AUTHORIZATION_DENIED');
+          if (
+            error instanceof Error &&
+            'status' in error &&
+            typeof error.status === 'number' &&
+            error.status >= 400 &&
+            error.status < 500 &&
+            error.status !== 408 &&
+            error.status !== 429
+          )
+            throw new Error('NATION_WRITE_REJECTED');
+          // A timeout may follow a committed write. Read its identity before declaring success.
+        }
+        let after: WeatherWriteEvent;
+        try {
+          after = await read(input);
+        } catch {
+          throw new Error('NATION_WRITE_UNCERTAIN');
+        }
+        const confirmed = manualNationWeatherSchema.safeParse(after.meta?.weather);
+        if (!confirmed.success || !isDeepStrictEqual(after.meta?.weather, weather))
+          throw new Error('NATION_WRITE_UNCERTAIN');
+        return { status: 'confirmed' as const, weather: confirmed.data };
       } catch (error) {
-        if (
-          error instanceof Error &&
-          'status' in error &&
-          typeof error.status === 'number' &&
-          error.status >= 400 &&
-          error.status < 500 &&
-          error.status !== 408 &&
-          error.status !== 429
-        )
-          throw new Error('NATION_WRITE_REJECTED');
-        // A timeout may follow a committed write. Read its identity before declaring success.
+        if (!attempted) throw new NationWeatherWriteNotAttempted(error);
+        throw error;
       }
-      let after: WeatherWriteEvent;
-      try {
-        after = await read(input);
-      } catch {
-        throw new Error('NATION_WRITE_UNCERTAIN');
-      }
-      const confirmed = manualNationWeatherSchema.safeParse(after.meta?.weather);
-      if (!confirmed.success || !isDeepStrictEqual(after.meta?.weather, weather))
-        throw new Error('NATION_WRITE_UNCERTAIN');
-      return { status: 'confirmed' as const, weather: confirmed.data };
     },
   };
 }

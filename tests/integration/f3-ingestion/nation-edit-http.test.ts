@@ -5,7 +5,7 @@ import { z } from 'zod';
 import { createWorkspaceContextProvider } from '../../../src/modules/workspace-foundation/context.ts';
 import { eventually, httpSmoke } from '../../fixtures/http-smoke.ts';
 
-test('signed missing-weather edit previews and cancels without saving, writes Nation first, confirms scoring and links a manual entry through official search', async () => {
+test('signed missing-weather edit previews and cancels without saving, writes F3 Nation App first, confirms scoring and links a manual entry through official search', async () => {
   const day = new Date(Date.now() - 86400000).toISOString().slice(0, 10),
     tomorrow = new Date(Date.now() + 86400000).toISOString().slice(0, 10);
   const ts = `${Math.floor(Date.now() / 1000) - 86400}.000001`,
@@ -29,8 +29,9 @@ test('signed missing-weather edit previews and cancels without saving, writes Na
   };
   let writes = 0,
     blockReads = false,
+    denyWrite = false,
     releaseReads: (() => void) | undefined;
-  const barrier = new Promise<void>((resolve) => {
+  let barrier = new Promise<void>((resolve) => {
     releaseReads = resolve;
   });
   let meta: Record<string, unknown> = { custom: { nested: ['preserve', 2] } };
@@ -74,8 +75,7 @@ test('signed missing-weather edit previews and cancels without saving, writes Na
         return {
           userId: url.pathname.endsWith('/UADMIN') ? 7 : url.pathname.endsWith('/UPAX') ? 1 : 2,
         };
-      if (url.pathname === '/v1/user/id/7')
-        return { user: { id: 7, roles: [{ orgId: 10, roleName: 'editor' }] } };
+      if (url.pathname === '/v1/user/id/7') return { user: { id: 7, roles: [] } };
       if (url.pathname.startsWith('/v1/event-instance/id/')) {
         if (blockReads) await barrier;
         return detail(Number(url.pathname.split('/').at(-1)));
@@ -96,6 +96,7 @@ test('signed missing-weather edit previews and cancels without saving, writes Na
         return { eventInstances: [detail(31)], totalCount: 1 };
     },
     nationWrite(raw) {
+      if (denyWrite) return Response.json({ error: 'not authorized' }, { status: 403 });
       const body = z
         .object({
           id: z.literal(30),
@@ -122,11 +123,6 @@ test('signed missing-weather edit previews and cancels without saving, writes Na
           })
           .safeParse(b).data?.elements ?? [],
     );
-  const act = (action_id: string, value: string | undefined, view?: Record<string, unknown>) =>
-    s.payload('block_actions', 'UADMIN', {
-      ...(view ? { view } : {}),
-      actions: [{ type: 'button', action_id, ...(value ? { value } : {}) }],
-    });
   try {
     await eventually(
       async () => (await db.collection('regionConfigurations').countDocuments()) === 1,
@@ -197,7 +193,10 @@ test('signed missing-weather edit previews and cancels without saving, writes Na
         },
       }),
       new Promise<never>((_resolve, reject) =>
-        setTimeout(() => reject(new Error('Preview acknowledgement waited for Nation')), 2000),
+        setTimeout(
+          () => reject(new Error('Preview acknowledgement waited for F3 Nation App')),
+          2000,
+        ),
       ),
     ]);
     const loading = await response.json();
@@ -232,19 +231,28 @@ test('signed missing-weather edit previews and cancels without saving, writes Na
     );
     editor = s.views.get(saveViewId);
     assert.ok(editor);
+    denyWrite = true;
     const submitted = await s.payload('view_submission', 'UADMIN', {
       view: { ...editor, state: { values: {} } },
     });
-    const resultAck = await submitted.json();
-    assert.equal(resultAck.response_action, 'update');
-    const resultView = { ...resultAck.view, id: saveViewId, hash: 'result-hash' };
-    s.views.set(saveViewId, resultView);
-    const operationId = JSON.parse(resultAck.view.private_metadata).operationId;
-    await eventually(
-      async () =>
-        (await db.collection('nationEditOperations').findOne({ _id: operationId }))?.status ===
-        'succeeded',
-    );
+    const denied = await submitted.json();
+    assert.equal(denied.response_action, 'update');
+    assert.equal(denied.view.submit.text, 'Try save again');
+    assert.match(JSON.stringify(denied.view), /F3 Nation App denied.*API key/);
+    assert.doesNotMatch(JSON.stringify(denied.view), /Check result|editor permission/);
+    assert.equal(writes, 0);
+    assert.equal(await db.collection('entries').countDocuments(), 0);
+    const retryView = { ...denied.view, id: saveViewId, hash: 'retry-hash' };
+    s.views.set(saveViewId, retryView);
+    denyWrite = false;
+    const retried = await s.payload('view_submission', 'UADMIN', {
+      view: { ...retryView, state: { values: {} } },
+    });
+    const retryAck = await retried.json();
+    assert.equal(retryAck.response_action, 'clear', 'fast successful retry closes the modal');
+    const accepted = await db.collection('nationEditOperations').findOne({ status: 'succeeded' });
+    assert.ok(accepted);
+    const operationId = accepted.operationId;
     await eventually(async () => (await db.collection('entries').countDocuments()) === 1);
     await eventually(() =>
       [...s.messages.values()].some((m) => m.text.includes('*Yeti Man Entry*')),
@@ -260,10 +268,6 @@ test('signed missing-weather edit previews and cancels without saving, writes Na
       [...s.messages.values()].find((m) => m.text.includes('*Yeti Man Entry*'))?.thread_ts,
       ts,
     );
-    await act('yeti_nation_result', operationId, resultView);
-    await eventually(() =>
-      /Saved to Nation and Yeti/.test(JSON.stringify(s.views.get(saveViewId))),
-    );
     const beforeResume = latestEditor()?.id;
     await s.command('UADMIN', channel, 'nation');
     await eventually(
@@ -278,7 +282,7 @@ test('signed missing-weather edit previews and cancels without saving, writes Na
     assert.ok(nativeSummary);
     const nativeEntry = await db.collection('entries').findOne({});
     assert.ok(nativeEntry);
-    async function editExisting(value: string) {
+    async function editExisting(value: string, slow = false) {
       const before = latestEditor()?.id;
       await s.payload('block_actions', 'UADMIN', {
         container: {
@@ -309,11 +313,25 @@ test('signed missing-weather edit previews and cancels without saving, writes Na
       );
       const preview = s.views.get(currentId);
       assert.ok(preview);
+      if (slow) {
+        blockReads = true;
+        barrier = new Promise<void>((resolve) => {
+          releaseReads = resolve;
+        });
+      }
       const response = await s.payload('view_submission', 'UADMIN', {
         view: { ...preview, state: { values: {} } },
       });
       const ack = await response.json();
-      const op = JSON.parse(ack.view.private_metadata).operationId;
+      const op = JSON.parse(String(preview.private_metadata)).request.operationId;
+      if (slow) {
+        assert.equal(ack.response_action, 'update');
+        assert.doesNotMatch(JSON.stringify(ack.view), /Check result/);
+        s.views.set(currentId, { ...ack.view, id: currentId, hash: 'saving-hash' });
+        blockReads = false;
+        releaseReads?.();
+        await eventually(() => s.views.get(currentId)?.close?.text === 'Done');
+      } else assert.equal(ack.response_action, 'clear');
       await eventually(
         async () =>
           (await db.collection('nationEditOperations').findOne({ _id: op }))?.status ===
@@ -323,7 +341,7 @@ test('signed missing-weather edit previews and cancels without saving, writes Na
     await editExisting('20.5');
     assert.equal(writes, 1);
     assert.equal(await db.collection('entryRevisions').countDocuments(), 1);
-    await editExisting('-0.5');
+    await editExisting('-0.5', true);
     assert.equal(writes, 2);
     await eventually(() =>
       [...s.messages.values()].some((m) => m.text.includes('-0.5°F · scored as -1°F')),
@@ -458,7 +476,8 @@ test('signed missing-weather edit previews and cancels without saving, writes Na
       view: { ...confirm, state: { values: {} } },
     });
     const linkedAck = await linked.json(),
-      linkedOperation = JSON.parse(linkedAck.view.private_metadata).operationId;
+      linkedOperation = JSON.parse(String(confirm.private_metadata)).request.operationId;
+    assert.equal(linkedAck.response_action, 'clear');
     await eventually(
       async () =>
         (await db.collection('nationEditOperations').findOne({ _id: linkedOperation }))?.status ===
@@ -477,6 +496,11 @@ test('signed missing-weather edit previews and cancels without saving, writes Na
     await s.command('UADMIN', 'CAO', `edit ${manual.entryId}`);
     await eventually(() => latestEditor()?.callback_id === 'yeti_nation_editor');
     assert.equal(writes, 2);
+    assert.equal(
+      s.f3Requests.some((url) => url.pathname.startsWith('/v1/user/')),
+      false,
+      'personal editor roles are not required for API-key writes',
+    );
   } finally {
     blockReads = false;
     releaseReads?.();

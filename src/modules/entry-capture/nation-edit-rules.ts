@@ -18,3 +18,13 @@ export function nationFactFingerprint(value: { fetchedAt?: Date; [key: string]: 
   const { fetchedAt: _time, ...facts } = value;
   return jsonFingerprint(facts);
 }
+
+/** Safe durable result codes; upstream error text never becomes a user-facing message. */
+export function nationEditFailureCode(error: unknown): string {
+  if (!(error instanceof Error)) return 'NATION_EDIT_REVIEW_REQUIRED';
+  if (error.message === 'User is not an eligible local workspace member.')
+    return 'NATION_LOCAL_MEMBER_REQUIRED';
+  return /^[A-Z][A-Z0-9_]{0,89}$/.test(error.message)
+    ? error.message
+    : 'NATION_EDIT_REVIEW_REQUIRED';
+}

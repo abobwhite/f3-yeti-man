@@ -439,7 +439,7 @@ export function createNationEntryProvider({
             const collision =
               sourceEntry ?? (await entries.byReference(context, facts.workoutReference, session));
             if (collision && collision.entryId !== before?.entryId) {
-              // Retain manual/archive identity; accepting a Nation snapshot requires explicit adoption.
+              // Retain manual/archive identity; accepting a F3 Nation App snapshot requires explicit adoption.
               return {
                 status:
                   collision.status === 'archived'
@@ -506,8 +506,8 @@ export function createNationEntryProvider({
               after,
               receipt,
               manual
-                ? 'Explicit F3 Nation fact adoption'
-                : 'Automatic F3 Nation weather/actual-attendance synchronization',
+                ? 'Explicit F3 Nation App fact adoption'
+                : 'Automatic F3 Nation App weather/actual-attendance synchronization',
               facts.nationReference.destinationChannelId ?? input.source.channelId,
               sourceEntry ? undefined : source,
               session,

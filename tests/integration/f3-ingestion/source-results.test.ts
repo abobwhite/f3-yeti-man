@@ -228,7 +228,7 @@ test('a known late send checkpoints its reference across a newer notice, and uni
   }
 });
 
-test('review notices can use a verified Nation destination outside AO mappings but reject a foreign AO proof', async () => {
+test('review notices can use a verified F3 Nation App destination outside AO mappings but reject a foreign AO proof', async () => {
   const f = await manualDatabase();
   try {
     await provisionSourceResultIndexes(f.db);

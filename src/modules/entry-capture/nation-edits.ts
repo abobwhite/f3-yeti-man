@@ -2,13 +2,14 @@ import { randomUUID } from 'node:crypto';
 import { manualNationWeatherSchema } from '../../shared/nation-weather.ts';
 import type { createNationEntryProvider } from '../entry-ledger/nation-entries.ts';
 import type { WorkspaceContext } from '../workspace-foundation/context.ts';
-import type {
-  createNationWeatherWriter,
-  WeatherAddition,
+import {
+  type createNationWeatherWriter,
+  NationWeatherWriteNotAttempted,
+  type WeatherAddition,
 } from '../workspace-foundation/f3-nation/weather-write.ts';
 import type { NationInput } from './nation-capture.ts';
 import type { createNationEditRepository, NationEditRequest } from './nation-edit-repository.ts';
-import { nationFactFingerprint } from './nation-edit-rules.ts';
+import { nationEditFailureCode, nationFactFingerprint } from './nation-edit-rules.ts';
 import type { NationTarget, NationWorkout, NationWorkouts } from './nation-target.ts';
 
 function acceptedInput(workout: NationWorkout): NationInput {
@@ -30,10 +31,7 @@ export function createNationEdits(options: {
   resolve(teamId: string, userId: string): Promise<WorkspaceContext>;
   authorizeLocal(context: WorkspaceContext): Promise<void>;
   assertActive(context: WorkspaceContext): Promise<unknown>;
-  authorizeNation(
-    context: WorkspaceContext,
-    event: { orgId: number; regionId: number },
-  ): Promise<number>;
+  resolveNationActor(context: WorkspaceContext): Promise<number>;
   now?: () => Date;
 }) {
   const now = options.now ?? (() => new Date());
@@ -43,10 +41,7 @@ export function createNationEdits(options: {
     temperatureF: number,
     operationId: string,
   ): Promise<WeatherAddition> {
-    const nationUserId = await options.authorizeNation(context, {
-      orgId: workout.base.aoId,
-      regionId: workout.base.regionId,
-    });
+    const nationUserId = await options.resolveNationActor(context);
     return {
       eventInstanceId: workout.base.eventInstanceId,
       regionId: workout.base.regionId,
@@ -130,6 +125,10 @@ export function createNationEdits(options: {
       await options.assertActive(context);
       return options.repository.submit(context, request);
     },
+    async observeResult(context: WorkspaceContext, id: string) {
+      await options.assertActive(context);
+      return options.repository.get(context, id);
+    },
     async latestResult(context: WorkspaceContext) {
       await options.authorizeLocal(context);
       return options.repository.latest(context);
@@ -176,7 +175,20 @@ export function createNationEdits(options: {
           );
           if (planned.writeInput) {
             await options.repository.writing(row, planned.writeInput);
-            const written = await options.writer.add(planned.writeInput);
+            const written = await options.writer
+              .add(planned.writeInput)
+              .catch(async (error: unknown) => {
+                if (
+                  error instanceof NationWeatherWriteNotAttempted ||
+                  [
+                    'NATION_WRITE_REJECTED',
+                    'NATION_WRITE_AUTHORIZATION_DENIED',
+                    'F3_API_WRITE_UNAUTHORIZED',
+                  ].includes(nationEditFailureCode(error))
+                )
+                  await options.repository.noWrite(row);
+                throw error;
+              });
             if (written.status !== 'confirmed') {
               await options.repository.noWrite(row);
               throw new Error('NATION_WEATHER_ALREADY_PRESENT');
@@ -218,12 +230,7 @@ export function createNationEdits(options: {
           result.entryId,
         );
       } catch (error) {
-        const code =
-          error instanceof Error && /^[A-Z_]{1,90}$/.test(error.message)
-            ? error.message
-            : 'NATION_EDIT_REVIEW_REQUIRED';
-        if (['NATION_WRITE_REJECTED', 'NATION_WEATHER_CHANGED'].includes(code))
-          await options.repository.noWrite(row);
+        const code = nationEditFailureCode(error);
         await options.repository.finish(
           row,
           code === 'NATION_WRITE_UNCERTAIN' ? 'uncertain' : 'review',

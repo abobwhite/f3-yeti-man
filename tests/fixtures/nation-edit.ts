@@ -12,7 +12,7 @@ import {
   provisionIngestionIndexes,
 } from '../../src/modules/f3-ingestion/inbox.ts';
 import { createManualNationWorkouts } from '../../src/modules/f3-ingestion/manual-workouts.ts';
-import { requireNationWeatherEditor } from '../../src/modules/workspace-foundation/f3-nation/weather-permission.ts';
+import { resolveNationWeatherActor } from '../../src/modules/workspace-foundation/f3-nation/weather-permission.ts';
 import {
   createNationWeatherWriter,
   type WeatherWriteBody,
@@ -34,7 +34,7 @@ export async function nationEditFixture() {
     failReads: false,
     loseResponse: false,
     localActive: true,
-    nationEditor: true,
+    writeDeniedStatus: undefined as number | undefined,
     afterWrite: undefined as (() => Promise<void>) | undefined,
   };
   const ts = '1795400000.000001';
@@ -62,7 +62,7 @@ export async function nationEditFixture() {
         return { userId: path.endsWith('/UPAX') ? 1 : path.endsWith('/UOTHER') ? 2 : 7 };
       if (path.startsWith('/v1/user/'))
         return {
-          user: { id: 7, roles: controls.nationEditor ? [{ orgId: 10, roleName: 'editor' }] : [] },
+          user: { id: 7, roles: [] },
         };
       if (path.startsWith('/v1/org/id/')) return { org: { id: 10, parentId: null } };
       if (path.includes('/attendance/'))
@@ -83,6 +83,10 @@ export async function nationEditFixture() {
     },
     async updateEventInstance(body: WeatherWriteBody) {
       writes++;
+      if (controls.writeDeniedStatus)
+        throw Object.assign(new Error('F3_API_UNAVAILABLE'), {
+          status: controls.writeDeniedStatus,
+        });
       detail.meta = structuredClone(body.meta);
       await controls.afterWrite?.();
       if (controls.loseResponse) throw new Error('F3_API_UNAVAILABLE');
@@ -186,17 +190,14 @@ export async function nationEditFixture() {
     begin: ledger.begin,
     now,
   });
-  const authorizeNation = (c: typeof f.context, event: { orgId: number; regionId: number }) =>
-    requireNationWeatherEditor(api, { teamId: c.teamId, userId: c.actorUserId }, event);
+  const resolveNationActor = (c: typeof f.context) =>
+    resolveNationWeatherActor(api, { teamId: c.teamId, userId: c.actorUserId });
   const writer = createNationWeatherWriter({
     api,
     now,
-    authorize: async (input, event) => {
-      if (
-        (await authorizeNation(f.context, { orgId: event.orgId, regionId: event.org.parentId })) !==
-        input.actor.nationUserId
-      )
-        throw new Error('NATION_PERMISSION_DENIED');
+    authorize: async (input) => {
+      if ((await resolveNationActor(f.context)) !== input.actor.nationUserId)
+        throw new Error('NATION_ACTOR_CHANGED');
     },
   });
   const editOptions = {
@@ -208,7 +209,7 @@ export async function nationEditFixture() {
       f.contexts.resolveWorkspaceContext({ teamId, actorUserId, appId: 'AAPP' }),
     authorizeLocal,
     assertActive: f.contexts.assertActive,
-    authorizeNation,
+    resolveNationActor,
     now,
   };
   const edits = createNationEdits(editOptions);

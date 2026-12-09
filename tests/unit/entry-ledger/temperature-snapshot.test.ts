@@ -45,7 +45,7 @@ test('manual snapshots label local provenance and retain strict existing manual 
     assert.throws(() => manualTemperatureSnapshot(value));
 });
 
-test('Nation snapshots retain exact reading, source identity and fetch provenance with a consistent scoring value', () => {
+test('F3 Nation App snapshots retain exact reading, source identity and fetch provenance with a consistent scoring value', () => {
   const input = {
     origin: 'f3-nation',
     temperatureF: 20.6,

@@ -22,7 +22,7 @@ const request = {
   temperatureF: -0.5,
 };
 
-test('Nation input is prefilled for explicit corrections and private metadata is actor-bound, bounded and expiring', () => {
+test('F3 Nation App input is prefilled for explicit corrections and private metadata is actor-bound, bounded and expiring', () => {
   const view = nationTemperatureView('UONE', target, 'AO <example>', '2026-12-02', 1000, 20.5);
   assert.match(JSON.stringify(view), /initial_value.*20.5/);
   assert.match(JSON.stringify(view), /AO &lt;example&gt;/);
@@ -107,7 +107,7 @@ test('impact preview shows exact/rounded values, current channel and retained pr
   assert.match(text, /1000 total/);
   assert.match(text, /2026-12-01 06:30/);
   assert.match(text, /<#CDR>/);
-  assert.match(text, /adds or corrects/);
+  assert.match(text, /updates this temperature/);
   for (const block of view.blocks)
     if (block.type === 'section' && 'text' in block)
       assert.ok(String((block.text as { text: string }).text).length <= 3000);
@@ -120,7 +120,7 @@ test('impact preview shows exact/rounded values, current channel and retained pr
     } as never,
     1000,
   );
-  assert.match(JSON.stringify(noChange), /no weather write is needed/);
+  assert.match(JSON.stringify(noChange), /temperature will stay unchanged/);
   assert.match(JSON.stringify(noChange), /no new competition credit/);
 });
 test('result views distinguish confirmed, pending and unknown writes and never offer a blind second write', () => {
@@ -141,15 +141,15 @@ test('result views distinguish confirmed, pending and unknown writes and never o
       ),
       text = JSON.stringify(view);
     if (status === 'succeeded') {
-      assert.match(text, /Saved to Nation and Yeti/);
+      assert.match(text, /Saved/);
       assert.equal(view.close?.text, 'Done');
     }
     if (status === 'uncertain') {
-      assert.match(text, /Check Nation result/);
+      assert.match(text, /Retry confirmation/);
       assert.doesNotMatch(text, /Review again/);
     }
     if (status === 'review') assert.match(text, /Existing points remain intact/);
-    if (status === 'pending') assert.match(text, /\/yeti nation/);
+    if (status === 'pending') assert.match(text, /Saving to the F3 Nation App/);
   }
   for (const code of [
     'NATION_WRITE_REJECTED',
@@ -158,11 +158,75 @@ test('result views distinguish confirmed, pending and unknown writes and never o
     'NATION_WEATHER_ALREADY_PRESENT',
     'NATION_WEATHER_REQUIRED',
     'NATION_EDITOR_EXPIRED',
-    'NATION_PERMISSION_DENIED',
+    'NATION_LOCAL_MEMBER_REQUIRED',
     'SEASON_LOCKED',
     'NO_LOCAL_ATTENDEES',
     'NATION_INSTANCE_ALREADY_LINKED',
   ])
     assert.ok(nationEditError(code).length > 20);
   assert.doesNotMatch(nationEditError('private token xoxb-secret'), /secret|xoxb/);
+});
+
+test('F3 Nation App weather errors identify the failed step without mislabeling API or identity failures as personal permission denials', () => {
+  const cases = [
+    ['NATION_ACTOR_NOT_LINKED', /Slack account.*not linked.*F3 Nation App/i],
+    ['NATION_IDENTITY_LOOKUP_FAILED', /look up.*F3 Nation App identity.*try again/i],
+    ['NATION_IDENTITY_LOOKUP_DENIED', /API key.*identity/i],
+    ['NATION_ACTOR_CHANGED', /identity link changed/i],
+    ['NATION_IDENTITY_INVALID_RESPONSE', /unexpected.*identity.*response/i],
+    ['NATION_WRITE_AUTHORIZATION_DENIED', /F3 Nation App.*denied.*API key.*AO/i],
+    ['F3_API_WRITE_UNAUTHORIZED', /API key.*not configured/i],
+    ['F3_API_RATE_LIMITED', /rate limit.*try again/i],
+    ['F3_API_UNAVAILABLE', /could not reach.*F3 Nation App.*try again/i],
+    ['F3_API_INVALID_RESPONSE', /unexpected.*F3 Nation App.*response/i],
+  ] as const;
+  for (const [code, pattern] of cases) assert.match(nationEditError(code), pattern, code);
+  for (const code of [
+    'NATION_IDENTITY_LOOKUP_FAILED',
+    'F3_API_UNAVAILABLE',
+    'F3_API_RATE_LIMITED',
+    'NATION_WRITE_AUTHORIZATION_DENIED',
+  ])
+    assert.doesNotMatch(nationEditError(code), /you need.*editor/i);
+  assert.match(
+    nationEditError('NATION_SAVED_LOCAL_PENDING:NATION_IDENTITY_LOOKUP_FAILED'),
+    /F3 Nation App has the saved data.*look up.*F3 Nation App identity/s,
+  );
+});
+
+test('whole-degree previews omit redundant scoring labels and user-facing terminology names the F3 Nation App', () => {
+  const view = nationConfirmationView('UONE', {
+    request,
+    workout: {
+      base: {
+        aoName: 'AO',
+        localDate: '2026-12-02',
+        localStartTime: '05:30',
+        timezone: 'UTC',
+        source: { channelId: 'CAO' },
+      },
+      weather: { status: 'available', temperatureF: 25 },
+    },
+    impact: { temperatureF: 25, scoringTemperatureF: 25, pointsPerPax: 1, paxUserIds: [] },
+  } as never);
+  const text = JSON.stringify(view);
+  assert.doesNotMatch(text, /scored as/);
+  assert.match(text, /F3 Nation App/);
+});
+
+test('save result modals have no Check result step and keep safe retry controls inside failures', () => {
+  for (const status of ['pending', 'processing', 'succeeded', 'review', 'uncertain'] as const) {
+    const view = nationOperationView('UONE', {
+      ...request,
+      status,
+      remoteStarted: status === 'uncertain',
+      remoteComplete: false,
+      resultCode: 'NATION_WRITE_UNCERTAIN',
+    } as never);
+    assert.doesNotMatch(JSON.stringify(view), /Check result|Check F3 Nation App result/);
+    if (status === 'pending' || status === 'processing') assert.equal(view.submit, undefined);
+    if (status === 'succeeded') assert.equal(view.close?.text, 'Done');
+    if (status === 'review') assert.equal(view.submit?.text, 'Try save again');
+    if (status === 'uncertain') assert.equal(view.submit?.text, 'Retry confirmation');
+  }
 });

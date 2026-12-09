@@ -195,7 +195,7 @@ test('setup includes only organizations with active public first-F workouts, not
   );
 });
 
-test('a failed Nation read exposes only a numeric HTTP status for exact missing identity handling', async () => {
+test('a failed F3 Nation App read exposes only a numeric HTTP status for exact missing identity handling', async () => {
   const client = createF3NationClient({
     fetch: async () => new Response('private upstream error body', { status: 404 }),
   });

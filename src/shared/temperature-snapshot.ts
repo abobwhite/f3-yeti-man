@@ -43,7 +43,7 @@ export const temperatureSnapshotSchema = z
         : !snapshot.manualWeather),
     {
       message:
-        'Manual Nation weather requires matching entry provenance, not provider observations.',
+        'Manual F3 Nation App weather requires matching entry provenance, not provider observations.',
     },
   )
   .refine(

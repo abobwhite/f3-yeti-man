@@ -101,7 +101,7 @@ import {
 } from './modules/workspace-foundation/dispatcher.ts';
 import { createF3NationClient } from './modules/workspace-foundation/f3-nation/client.ts';
 import { createF3Directory } from './modules/workspace-foundation/f3-nation/directory.ts';
-import { requireNationWeatherEditor } from './modules/workspace-foundation/f3-nation/weather-permission.ts';
+import { resolveNationWeatherActor } from './modules/workspace-foundation/f3-nation/weather-permission.ts';
 import { createNationWeatherWriter } from './modules/workspace-foundation/f3-nation/weather-write.ts';
 import { createHomePublication } from './modules/workspace-foundation/home-publication.ts';
 import { createHomeResults } from './modules/workspace-foundation/home-results.ts';
@@ -768,19 +768,12 @@ const authorizeNationMember = async (context: WorkspaceContext) => {
     workspaceContexts.assertActive,
   );
 };
-const authorizeNationActor = async (
-  context: WorkspaceContext,
-  event: { orgId: number; regionId: number },
-) => {
-  try {
-    return await requireNationWeatherEditor(
-      nationApi,
-      { teamId: context.teamId, userId: context.actorUserId },
-      event,
-    );
-  } catch {
-    throw new Error('NATION_PERMISSION_DENIED');
-  }
+const resolveNationActor = (context: WorkspaceContext) => {
+  if (!f3NationAppKey) throw new Error('F3_API_WRITE_UNAUTHORIZED');
+  return resolveNationWeatherActor(nationApi, {
+    teamId: context.teamId,
+    userId: context.actorUserId,
+  });
 };
 const manualNationLedger = createNationEntryProvider({
   db: database.db,
@@ -806,20 +799,15 @@ const manualNationWorkouts = createManualNationWorkouts({
 });
 const nationWeatherWriter = createNationWeatherWriter({
   api: nationApi,
-  authorize: async (input, event) => {
+  authorize: async (input) => {
     const context = await workspaceContexts.resolveWorkspaceContext({
       teamId: input.actor.teamId,
       actorUserId: input.actor.userId,
       appId,
     });
     await authorizeNationMember(context);
-    if (
-      (await authorizeNationActor(context, {
-        orgId: event.orgId,
-        regionId: event.org.parentId,
-      })) !== input.actor.nationUserId
-    )
-      throw new Error('NATION_PERMISSION_DENIED');
+    if ((await resolveNationActor(context)) !== input.actor.nationUserId)
+      throw new Error('NATION_ACTOR_CHANGED');
   },
 });
 export const nationEdits = createNationEdits({
@@ -831,7 +819,7 @@ export const nationEdits = createNationEdits({
     workspaceContexts.resolveWorkspaceContext({ teamId, actorUserId, appId }),
   authorizeLocal: authorizeNationMember,
   assertActive: workspaceContexts.assertActive,
-  authorizeNation: authorizeNationActor,
+  resolveNationActor,
 });
 const nationEditor = registerNationEditRuntime({
   app,
@@ -844,6 +832,20 @@ const nationEditor = registerNationEditRuntime({
   resolve: (teamId, actorUserId) =>
     workspaceContexts.resolveWorkspaceContext({ teamId, actorUserId, appId }),
   entryLink: summaries.delivery.currentLink,
+  updateSaveResult: async (teamId, reference, view) => {
+    const web = new WebClient(await tenantSlack.token(teamId), {
+      slackApiUrl,
+      timeout: 2500,
+      retryConfig: { retries: 0 },
+      rejectRateLimitedCalls: true,
+    });
+    await web.views.update({
+      ...('viewId' in reference
+        ? { view_id: reference.viewId }
+        : { external_id: reference.externalId }),
+      view,
+    });
+  },
 });
 const manualLinkRefresh = createManualLinkRefresh({
   ledger: automaticNationLedger,
@@ -934,6 +936,7 @@ export async function stopApp(): Promise<void> {
   stopSummaries?.();
   stopIngestion?.();
   stopNationEdits?.();
+  nationEditor.stop();
   stopManualLinkRefresh?.();
   stopSourceResults?.();
   stopPrivateReceipts?.();
@@ -1064,10 +1067,10 @@ try {
     app.logger.error('Capture source result pending.'),
   );
   stopManualLinkRefresh = startSummaryWorker(manualLinkRefresh.runOnce, () =>
-    app.logger.info('Linked Nation facts retained; refresh pending.'),
+    app.logger.info('Linked F3 Nation App facts retained; refresh pending.'),
   );
   stopNationEdits = startSummaryWorker(nationEdits.runOnce, () =>
-    app.logger.info('Nation edit retained for recovery.'),
+    app.logger.info('F3 Nation App edit retained for recovery.'),
   );
   stopIngestion = startSummaryWorker(automaticIngestion.runOnce, () =>
     app.logger.error('Automatic capture retry pending.'),
