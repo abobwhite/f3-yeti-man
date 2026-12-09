@@ -26,6 +26,7 @@ export async function httpSmoke(
     downrangeChannelId?: string;
     nationMessage?: Record<string, unknown>;
     nationRead?: (url: URL) => unknown;
+    nationWrite?: (body: unknown) => unknown;
   } = {},
 ) {
   const harness = await openIntegrationDatabase();
@@ -180,8 +181,11 @@ export async function httpSmoke(
     if (authorization && authorization !== 'Bearer synthetic-http-fixture-key')
       throw new Error('UNEXPECTED_HTTP_SMOKE_CREDENTIAL');
     f3Requests.push(url);
-    const nation = options.nationRead?.(url);
-    if (nation !== undefined) return Response.json(nation);
+    const nation =
+      init?.method === 'POST' && url.pathname === '/v1/event-instance'
+        ? await options.nationWrite?.(JSON.parse(String(init.body)))
+        : await options.nationRead?.(url);
+    if (nation !== undefined) return nation instanceof Response ? nation : Response.json(nation);
     const org = {
       id: 10,
       parentId: null,

@@ -15,6 +15,7 @@ Select by task/requirement ID, then read only the relevant sections. This is a r
 | [Entry capture](docs/spec/SPEC-entry-capture.md) | Private manual/Modify editors, inline capture, retries and saved summaries (`CAPTURE-*`). |
 | [Admin entry browser](docs/spec/admin-entry-browser.md) | Priority-5 admin listing, filters, sorting, private edits and locked-season viewing. |
 | [F3 Nation integration delta](docs/spec/f3-nation-integration.md) | Linked region search, API-owned AOs/schedules, channel mappings, Backblast/attendance reads and Nation-authoritative weather with immutable Yeti snapshots, automatic capture/sync, optional downrange and manual temperature write-back (`F3API-*`). |
+| [Nation weather editing contract](docs/spec/nation-weather-correction-contract.md) | #107's accepted existing-API read/merge/write, explicit corrections, manual provenance, recovery and official-workout adoption; documents the remaining concurrent-writer limitation. |
 | [F3 Slack ingestion](docs/spec/SPEC-f3-ingestion.md) | Preblast/Backblast parsing, matching, provenance and capture triggers (`INGEST-*`). |
 | [Reporting](docs/spec/SPEC-reporting.md) | Points/cold-entry rankings, AO/personal reports, sharing and report providers (`REPORT-*`). |
 | [Automated reports](docs/spec/automated-reports.md) | Priority-6 report definitions, recurrence, delivery and season cutoff. |

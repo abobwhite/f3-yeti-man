@@ -23,7 +23,7 @@ export function renderSummary(
     `*${escapeSlackText(aoName)}* · ${displayWorkoutDate(reference.localDate)} · ${reference.localStartTime}`,
     entry.temperatureSnapshot?.origin === 'f3-nation'
       ? `*Temperature*: ${entry.temperatureSnapshot.temperatureF}°F · scored as ${entry.temperatureF}°F (${entry.pointsPerPax} points) · F3 Nation`
-      : `*Temperature*: ${entry.temperatureF}°F (${entry.pointsPerPax} points)`,
+      : `*Temperature*: ${entry.temperatureF}°F (${entry.pointsPerPax} points) · Not linked to F3 Nation`,
     ...(entry.nationReference && entry.nationReference.timezone !== reference.timezone
       ? [
           `*AO local start*: ${entry.nationReference.localDate} ${entry.nationReference.localStartTime} ${escapeSlackText(entry.nationReference.timezone)}`,
@@ -32,7 +32,7 @@ export function renderSummary(
     `*PAX*: ${entry.paxUserIds.length ? entry.paxUserIds.map((id) => `*<@${id}>*`).join(', ') : 'No remaining local attendees — no competition credit'}`,
     ...(entry.nationReference
       ? [
-          'Weather and actual attendance synchronize from F3 Nation while this season is unlocked. Make corrections in the Nation Backblast.',
+          'Weather and actual attendance synchronize from F3 Nation while this season is unlocked. Use Review Nation to correct temperature, or edit attendance in the Nation Backblast.',
         ]
       : []),
     ...warnings.map((warning) => `Warning: ${escapeSlackText(warning)}`),
@@ -81,8 +81,19 @@ export function renderSummary(
       ...content,
       actionBlock(disclosure),
       ...(expanded ? sections(audit.join('\n')) : []),
-      ...(entry.status === 'active' && !locked && !entry.nationReference
-        ? [actionBlock(button('Modify', 'yeti_entry_modify', entry.entryId))]
+      ...(entry.status === 'active' && !locked
+        ? [
+            actionBlock(
+              ...(!entry.nationReference
+                ? [button('Modify', 'yeti_entry_modify', entry.entryId)]
+                : []),
+              button(
+                entry.nationReference ? 'Review Nation' : 'Link F3 Nation',
+                'yeti_nation_link',
+                entry.entryId,
+              ),
+            ),
+          ]
         : []),
     ],
   };

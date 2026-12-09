@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { type Db, MongoServerError } from 'mongodb';
+import { type ClientSession, type Db, MongoServerError } from 'mongodb';
 import { z } from 'zod';
 import { assertWorkspaceContext, type WorkspaceContext } from '../workspace-foundation/context.ts';
 
@@ -54,6 +54,24 @@ export function createMessageViews(db: Db) {
     };
   };
   return {
+    async fenceReference(
+      context: WorkspaceContext,
+      entryId: string,
+      reference: MessageReference,
+      session: ClientSession,
+    ) {
+      const result = await views.updateOne(
+        {
+          ...scope(context, entryId),
+          'canonical.channelId': reference.channelId,
+          'canonical.messageTs': reference.messageTs,
+          status: { $ne: 'uncertain' },
+        },
+        { $inc: { sourceFence: 1 } },
+        { session },
+      );
+      if (result.matchedCount !== 1) throw new Error('SOURCE_CHANGED');
+    },
     async requestDetails(
       context: WorkspaceContext,
       entryId: string,

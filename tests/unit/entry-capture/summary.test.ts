@@ -11,6 +11,7 @@ import {
   summaryLink,
 } from '../../../src/modules/entry-capture/summary.ts';
 import {
+  AutomaticDeliveryDeferred,
   AutomaticDeliverySuppressed,
   createSummaryDelivery,
   retryDelay,
@@ -66,7 +67,7 @@ test('compact summary starts collapsed and expands audit details without hiding 
   if (body.type === 'section') {
     assert.equal(
       body.text.text,
-      '*Yeti Man Entry*\n*AO &lt;test&gt;* · 10-01-2026 · 05:30\n*Temperature*: 20°F (2 points)\n*PAX*: *<@UPAX>*\nWarning: Unresolved &lt;name&gt;',
+      '*Yeti Man Entry*\n*AO &lt;test&gt;* · 10-01-2026 · 05:30\n*Temperature*: 20°F (2 points) · Not linked to F3 Nation\n*PAX*: *<@UPAX>*\nWarning: Unresolved &lt;name&gt;',
     );
   }
   assert.doesNotMatch(JSON.stringify(summary.blocks), /Created by/);
@@ -439,4 +440,16 @@ test('an automatic send suppressed before initiation releases the view without u
   await f.delivery.deliver(f.context, 'job');
   assert.deepEqual(f.outcomes, ['suppressed']);
   assert.equal(f.view().status, 'idle');
+});
+
+test('a deferred pre-send transaction conflict retries without consuming an attempt or quarantining the view', async () => {
+  const f = harness();
+  f.setError(new AutomaticDeliveryDeferred());
+  await f.delivery.deliver(f.context, 'deferred');
+  assert.equal(f.view().status, 'idle');
+  assert.deepEqual(f.outcomes, ['pending']);
+  f.setError(undefined);
+  await f.delivery.deliver(f.context, 'retry');
+  assert.equal(f.view().status, 'idle');
+  assert.deepEqual(f.outcomes, ['pending', 'succeeded']);
 });

@@ -17,3 +17,18 @@ test('source notices explain review and recovery without claiming credit or expo
   );
   assert.throws(() => renderSourceResult('private exception details'));
 });
+
+test('missing-weather notices offer a scoped Add temperature action without offering unlinked logging', () => {
+  const message = renderSourceResult('WEATHER_REVIEW', undefined, {
+    channelId: 'CAO',
+    messageTs: '1.1',
+    version: 2,
+  });
+  assert.match(JSON.stringify(message.blocks), /Add temperature/);
+  assert.match(JSON.stringify(message.blocks), /yeti_nation_temperature/);
+  assert.doesNotMatch(message.text, /\/yeti log/);
+  assert.doesNotMatch(
+    JSON.stringify(renderSourceResult('WEATHER_REVIEW').blocks),
+    /yeti_nation_temperature/,
+  );
+});

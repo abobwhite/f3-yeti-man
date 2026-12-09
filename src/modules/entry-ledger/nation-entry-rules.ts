@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { manualNationWeatherSchema } from '../../shared/nation-weather.ts';
 import {
   roundingRule,
   scoringTemperature,
@@ -7,13 +8,25 @@ import {
 import type { Entry } from './entry-repository.ts';
 import { nationReferenceSchema } from './nation-reference.ts';
 import { validateWorkoutReference } from './workout-reference.ts';
-export const nationInputSchema = nationReferenceSchema.omit({ identities: true }).extend({
-  identities: nationReferenceSchema.shape.identities,
-  temperatureF: z.number(),
-  weatherSource: z.enum(['nws', 'open-meteo']),
-  observedAt: z.iso.datetime(),
-  fetchedAt: z.date(),
-});
+export const nationInputSchema = nationReferenceSchema
+  .omit({ identities: true })
+  .extend({
+    identities: nationReferenceSchema.shape.identities,
+    temperatureF: z.number(),
+    weatherSource: z.enum(['nws', 'open-meteo', 'manual']),
+    manualWeather: manualNationWeatherSchema.optional(),
+    observedAt: z.iso.datetime().optional(),
+    fetchedAt: z.date(),
+  })
+  .refine(
+    (input) =>
+      input.weatherSource === 'manual'
+        ? !!input.manualWeather &&
+          input.manualWeather.temperature_f === input.temperatureF &&
+          !input.observedAt
+        : !!input.observedAt && !input.manualWeather,
+    { message: 'Nation weather provenance must match its source.' },
+  );
 export type NationInput = z.infer<typeof nationInputSchema>;
 export function nationFacts(
   raw: unknown,
@@ -85,7 +98,8 @@ export function nationFacts(
       scoringTemperatureF: scoringTemperature(input.temperatureF),
       roundingRule,
       weatherSource: input.weatherSource,
-      observedAt: input.observedAt,
+      ...(input.observedAt ? { observedAt: input.observedAt } : {}),
+      ...(input.manualWeather ? { manualWeather: input.manualWeather } : {}),
       fetchedAt: input.fetchedAt,
     }),
     nationReference: nationReferenceSchema.parse({ ...input, identities }),

@@ -31,11 +31,28 @@ export function registerManualCapture(options: {
   configuration: ReturnType<typeof createConfigurationProvider>;
   tenantSlack: ReturnType<typeof createTenantSlackClients>;
   summaries: ReturnType<typeof createSummaryRuntime>;
+  openNationResult?(
+    context: WorkspaceContext,
+    operationId: string | undefined,
+    triggerId: string,
+    client: App['client'],
+  ): Promise<void>;
+  openNation?(
+    context: WorkspaceContext,
+    entryId: string,
+    client: App['client'],
+    viewId: string,
+  ): Promise<void>;
 }) {
   const { app, capture } = options;
   const resolve = (teamId: string, actorUserId: string) =>
     options.contexts.resolveWorkspaceContext({ teamId, actorUserId, appId: options.appId });
-  const openModification = registerModifyHandlers({ app, capture, resolve });
+  const openModification = registerModifyHandlers({
+    app,
+    capture,
+    resolve,
+    openNation: options.openNation,
+  });
   async function openRecovery(
     context: WorkspaceContext,
     draftId: string,
@@ -107,6 +124,15 @@ export function registerManualCapture(options: {
       return;
     }
     try {
+      if (
+        command.text.trim().split(/\s+/)[0]?.toLowerCase() === 'nation' &&
+        options.openNationResult
+      ) {
+        const parts = command.text.trim().split(/\s+/);
+        if (parts.length > 2) throw new Error('NATION_OPERATION_REQUIRED');
+        await options.openNationResult(context, parts[1], command.trigger_id, client);
+        return;
+      }
       if (command.text.trim().split(/\s+/)[0]?.toLowerCase() === 'resume') {
         const parts = command.text.trim().split(/\s+/);
         if (parts.length > 2) throw new Error('DRAFT_ID_REQUIRED');

@@ -1,6 +1,7 @@
 import type { App } from '@slack/bolt';
 import type { WebClient } from '@slack/web-api';
 import type { Db } from 'mongodb';
+import { MongoServerError } from 'mongodb';
 import { z } from 'zod';
 import type { createEntryProvider } from '../entry-ledger/entries.ts';
 import { createSummaryOutbox } from '../entry-ledger/summary-outbox.ts';
@@ -23,6 +24,7 @@ import type { createInstallationStore } from '../workspace-foundation/installati
 import type { createOperationRepository } from '../workspace-foundation/operations.ts';
 import { createMessageViews } from './message-views.ts';
 import {
+  AutomaticDeliveryDeferred,
   AutomaticDeliverySuppressed,
   createSummaryDelivery,
   startSummaryWorker,
@@ -60,19 +62,31 @@ export function createSummaryRuntime(options: {
     send: () => Promise<T>,
     trustedBotUserId?: string,
     backblastRoute?: NationBackblastRoute,
+    manualLink = false,
   ): Promise<T> {
     if (!isAutomationContext(context)) return send();
+    let initiated = false;
     try {
       if (!options.configuration || !options.automaticReplies)
         throw new AutomaticDeliverySuppressed();
       const config = await options.configuration.readIngestionConfiguration(context);
-      if (trustedBotUserId !== config.trustedF3BotUserId) throw new AutomaticDeliverySuppressed();
+      if (!manualLink && trustedBotUserId !== config.trustedF3BotUserId)
+        throw new AutomaticDeliverySuppressed();
       if (!allowsAutomaticChannel(config, channelId, backblastRoute))
         throw new AutomaticDeliverySuppressed();
-      const result = await options.automaticReplies.dispatch(context, config.revision, send);
+      const result = await options.automaticReplies.dispatch(context, config.revision, () => {
+        initiated = true;
+        return send();
+      });
       if (result.status === 'suppressed') throw new AutomaticDeliverySuppressed();
       return result.response;
     } catch (error) {
+      if (
+        !initiated &&
+        error instanceof MongoServerError &&
+        (error.code === 112 || error.hasErrorLabel('TransientTransactionError'))
+      )
+        throw new AutomaticDeliveryDeferred();
       if (error instanceof Error && error.message === 'AUTOMATIC_REPLY_OUTCOME_UNCERTAIN')
         throw error;
       if (typeof error === 'object' && error !== null && 'retryAfter' in error) throw error;
@@ -133,6 +147,7 @@ export function createSummaryRuntime(options: {
               }),
             state?.entry.nationReference?.trustedBotUserId,
             state?.entry.nationReference?.backblastRoute,
+            state?.entry.nationReference?.linkOrigin === 'manual',
           );
           if (!result.ok || result.channel !== channelId || !result.ts)
             throw new Error('SLACK_OUTCOME_UNKNOWN');
@@ -151,6 +166,7 @@ export function createSummaryRuntime(options: {
               }),
             state?.entry.nationReference?.trustedBotUserId,
             state?.entry.nationReference?.backblastRoute,
+            state?.entry.nationReference?.linkOrigin === 'manual',
           );
           if (!result.ok) throw new Error('SLACK_OUTCOME_UNKNOWN');
         },

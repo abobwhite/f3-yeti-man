@@ -1,7 +1,11 @@
 import type { ClientSession, Db } from 'mongodb';
 import { z } from 'zod';
 import { temperatureSnapshotSchema } from '../../shared/temperature-snapshot.ts';
-import { assertWorkspaceContext, type WorkspaceContext } from '../workspace-foundation/context.ts';
+import {
+  assertWorkspaceContext,
+  isAutomationContext,
+  type WorkspaceContext,
+} from '../workspace-foundation/context.ts';
 import { sourceSchema } from './entry-source.ts';
 import { nationReferenceSchema } from './nation-reference.ts';
 import { publishedEntry } from './published-scores.ts';
@@ -99,6 +103,8 @@ export const scoreSchema = z.object({
   pointsPerPax: z.number().int().nonnegative().safe(),
 });
 export const outboxSchema = z.object({
+  automatic: z.boolean().optional(),
+  actorUserId: id.optional(),
   teamId: id,
   regionId: z.uuid(),
   operationKey: z.string().min(1),
@@ -253,6 +259,8 @@ export function createEntryRepository(db: Db) {
         outboxSchema.parse({
           ...tenant,
           operationKey: receipt.operationKey,
+          automatic: isAutomationContext(context),
+          actorUserId: context.actorUserId,
           entryId: after.entryId,
           desiredRevision: after.version,
           desiredGenerationId: after.generationId,

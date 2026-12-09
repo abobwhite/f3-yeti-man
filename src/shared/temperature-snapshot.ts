@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { manualNationWeatherSchema } from './nation-weather.ts';
 import { temperatureSchema } from './scoring-bands.ts';
 
 export const roundingRule = 'nearest-integer-half-away-from-zero-v1' as const;
@@ -26,11 +27,25 @@ export const temperatureSnapshotSchema = z
       eventInstanceId: officialId,
       regionId: officialId,
       aoId: officialId,
-      weatherSource: z.enum(['nws', 'open-meteo']).optional(),
+      weatherSource: z.enum(['nws', 'open-meteo', 'manual']).optional(),
+      manualWeather: manualNationWeatherSchema.optional(),
       observedAt: z.iso.datetime().optional(),
       fetchedAt: z.date(),
     }),
   ])
+  .refine(
+    (snapshot) =>
+      snapshot.origin !== 'f3-nation' ||
+      (snapshot.weatherSource === 'manual'
+        ? !!snapshot.manualWeather &&
+          snapshot.manualWeather.temperature_f === snapshot.temperatureF &&
+          !snapshot.observedAt
+        : !snapshot.manualWeather),
+    {
+      message:
+        'Manual Nation weather requires matching entry provenance, not provider observations.',
+    },
+  )
   .refine(
     (snapshot) => scoringTemperature(snapshot.temperatureF) === snapshot.scoringTemperatureF,
     {

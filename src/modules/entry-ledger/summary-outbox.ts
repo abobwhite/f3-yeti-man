@@ -46,8 +46,8 @@ export function createSummaryOutbox(db: Db) {
         teamId: job.teamId,
         regionId: job.regionId,
         operationKey: job.operationKey,
-        actorUserId: entry.updatedBy,
-        automatic: !!entry.nationReference,
+        actorUserId: job.actorUserId ?? entry.updatedBy,
+        automatic: job.automatic ?? !!entry.nationReference,
       };
     },
     async claim(context: WorkspaceContext, operationKey: string, now = new Date()) {

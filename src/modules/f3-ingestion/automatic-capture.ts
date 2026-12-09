@@ -32,7 +32,7 @@ export function createAutomaticIngestion(options: {
   slack(context: WorkspaceContext): Promise<IngestionSlack>;
   result?(
     context: WorkspaceContext,
-    row: SourceRow & { backblastRoute?: NationBackblastRoute },
+    row: SourceRow & { backblastRoute?: NationBackblastRoute; weatherMissing?: boolean },
     code: string,
     entryId?: string,
   ): Promise<void>;
@@ -137,7 +137,11 @@ export function createAutomaticIngestion(options: {
           ...(match.backblastRoute ? { backblastRoute: match.backblastRoute } : {}),
         };
         if (candidate.weather.status !== 'available') {
-          await options.result?.(context, routedSource, 'WEATHER_REVIEW');
+          await options.result?.(
+            context,
+            { ...routedSource, weatherMissing: candidate.weather.reason === 'MISSING' },
+            'WEATHER_REVIEW',
+          );
           await options.inbox.finish(
             context,
             row,
@@ -170,7 +174,10 @@ export function createAutomaticIngestion(options: {
             identities: local,
             temperatureF: candidate.weather.temperatureF,
             weatherSource: candidate.weather.source,
-            observedAt: candidate.weather.observedAt,
+            ...(candidate.weather.observedAt ? { observedAt: candidate.weather.observedAt } : {}),
+            ...(candidate.weather.manualWeather
+              ? { manualWeather: candidate.weather.manualWeather }
+              : {}),
             fetchedAt: candidate.fetchedAt,
           },
           read,
