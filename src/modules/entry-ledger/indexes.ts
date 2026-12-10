@@ -10,7 +10,39 @@ export async function provisionEntryIndexes(db: Db): Promise<void> {
   await db
     .collection('messageOutbox')
     .createIndexes([{ key: { kind: 1, status: 1, availableAt: 1, leaseUntil: 1, createdAt: 1 } }]);
+  await db
+    .collection('adminBrowserStates')
+    .createIndexes([
+      { key: { expiresAt: 1 }, expireAfterSeconds: 0 },
+      { key: { teamId: 1, regionId: 1, actorUserId: 1, createdAt: -1 } },
+    ]);
+  await db
+    .collection('adminEntryCursors')
+    .createIndexes([{ key: { expiresAt: 1 }, expireAfterSeconds: 0 }]);
   await db.collection('entries').createIndexes([
+    {
+      key: {
+        teamId: 1,
+        regionId: 1,
+        seasonId: 1,
+        status: 1,
+        'workoutReference.startAtUtc': 1,
+        entryId: 1,
+      },
+    },
+    {
+      key: {
+        teamId: 1,
+        regionId: 1,
+        'workoutReference.aoId': 1,
+        'workoutReference.startAtUtc': 1,
+        entryId: 1,
+      },
+    },
+    {
+      key: { teamId: 1, regionId: 1, paxUserIds: 1, 'workoutReference.startAtUtc': 1, entryId: 1 },
+    },
+    { key: { teamId: 1, regionId: 1, 'workoutReference.startAtUtc': 1, entryId: 1 } },
     { key: { teamId: 1, regionId: 1, entryId: 1 }, unique: true },
     {
       key: { teamId: 1, regionId: 1, 'nationReference.eventInstanceId': 1 },

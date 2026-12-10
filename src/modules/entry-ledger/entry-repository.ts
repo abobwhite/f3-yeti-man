@@ -33,6 +33,9 @@ export const entrySchema = z
     scoringPolicyRevision: z.number().int().positive(),
     generationId: z.string().min(1),
     status: z.enum(['active', 'archived']),
+    archivedBy: id.optional(),
+    archivedAt: z.date().optional(),
+    archiveReason: z.string().min(1).max(500).optional(),
     version: z.number().int().positive(),
     createdBy: id,
     createdAt: z.date(),
@@ -85,7 +88,7 @@ const revisionSchema = z.object({
   version: z.number().int().positive(),
   actorUserId: id,
   operationKey: z.string().min(1),
-  action: z.enum(['create', 'modify']),
+  action: z.enum(['create', 'modify', 'archive', 'restore']),
   reason: z.string().min(1),
   committedAt: z.date(),
   before: entrySchema.nullable(),
@@ -197,7 +200,12 @@ export function createEntryRepository(db: Db) {
       if (!before) await entries.insertOne(entrySchema.parse(after), { session });
       else {
         const result = await entries.replaceOne(
-          { ...scope(context), entryId: before.entryId, version: before.version, status: 'active' },
+          {
+            ...scope(context),
+            entryId: before.entryId,
+            version: before.version,
+            status: before.status,
+          },
           entrySchema.parse(after),
           { session },
         );
@@ -218,6 +226,7 @@ export function createEntryRepository(db: Db) {
       destination: string,
       source: z.infer<typeof sourceSchema> | undefined,
       session: ClientSession,
+      action?: 'archive' | 'restore',
     ) {
       const tenant = scope(context);
       await db.collection('entryRevisions').insertOne(
@@ -227,7 +236,7 @@ export function createEntryRepository(db: Db) {
           version: after.version,
           actorUserId: context.actorUserId,
           operationKey: receipt.operationKey,
-          action: before ? 'modify' : 'create',
+          action: action ?? (before ? 'modify' : 'create'),
           reason,
           committedAt: receipt.committedAt,
           before,

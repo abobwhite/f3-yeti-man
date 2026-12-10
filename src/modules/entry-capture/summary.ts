@@ -36,7 +36,16 @@ export function renderSummary(
         ]
       : []),
     ...warnings.map((warning) => `Warning: ${escapeSlackText(warning)}`),
-    ...(entry.status === 'archived' ? ['Archived — excluded from competition credit.'] : []),
+    ...(entry.status === 'archived'
+      ? [
+          'Archived — excluded from competition credit.',
+          ...(entry.archivedBy
+            ? [
+                `Archived by <@${entry.archivedBy}>${entry.archivedAt ? ` · ${displayRegionalTimestamp(entry.archivedAt, reference.timezone)}` : ''} · ${escapeSlackText(entry.archiveReason ?? '')}`,
+              ]
+            : []),
+        ]
+      : []),
     ...(locked ? ['Season locked — modifications unavailable.'] : []),
   ];
   const timestamp = (date: Date) =>

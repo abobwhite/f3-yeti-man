@@ -31,6 +31,7 @@ export function registerManualCapture(options: {
   configuration: ReturnType<typeof createConfigurationProvider>;
   tenantSlack: ReturnType<typeof createTenantSlackClients>;
   summaries: ReturnType<typeof createSummaryRuntime>;
+  browserChanged?(context: WorkspaceContext, notice?: string): Promise<void>;
   reportCommand?(
     context: WorkspaceContext,
     text: string,
@@ -375,6 +376,7 @@ export function registerManualCapture(options: {
       const context = await resolve(body.team?.id ?? '', body.user.id);
       const metadata = readMetadata(view.private_metadata);
       await capture.cancel(context, metadata.id, metadata.version);
+      await options.browserChanged?.(context);
     });
   }
   async function update(
@@ -422,6 +424,11 @@ export function registerManualCapture(options: {
         job.operationKey,
         await options.tenantSlack.channels(context),
       );
+      if (result.draft.originChannelId === 'admin-browser')
+        await options.browserChanged?.(
+          context,
+          'Entry saved. Browse entries retains your filters; the entry may have moved or no longer match them.',
+        );
       if (!result.duplicate) await options.summaries.delivery.deliver(context, job.operationKey);
       const confirmation = await options.summaries.delivery.confirmation(
         context,

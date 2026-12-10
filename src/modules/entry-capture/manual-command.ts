@@ -52,6 +52,7 @@ export function createManualCapture(options: {
     Partial<Pick<ReturnType<typeof createEntryProvider>, 'scoringConfiguration'>>;
   entryLink?(context: WorkspaceContext, entryId: string): Promise<string | undefined>;
   assertActive(context: WorkspaceContext): Promise<unknown>;
+  requireAdmin?(context: WorkspaceContext): Promise<void>;
   enqueue(
     context: WorkspaceContext,
     input: { operationKey: string; type: string; payloadRef: string },
@@ -65,9 +66,15 @@ export function createManualCapture(options: {
       ? options.entries.scoringConfiguration(context, date, config)
       : config;
   }
+  async function assertBrowserAdmin(context: WorkspaceContext, origin: string) {
+    if (origin !== 'admin-browser') return;
+    if (!options.requireAdmin) throw new Error('NOT_FOUND_OR_FORBIDDEN');
+    await options.requireAdmin(context);
+  }
   async function current(context: WorkspaceContext, id: string, version: number) {
     await options.assertActive(context);
     const draft = await options.drafts.get(context, id);
+    await assertBrowserAdmin(context, draft.originChannelId);
     assertEditingDraft(draft, version, now());
     return draft;
   }
@@ -82,6 +89,7 @@ export function createManualCapture(options: {
   ) {
     // Actor scope is checked before retaining any input; stale responses never replace newer forms.
     const draft = await options.drafts.get(context, id);
+    await assertBrowserAdmin(context, draft.originChannelId);
     // Explicit Check result carries no proposed edits and may recover the latest actor-owned result.
     if (restart && raw === undefined) version = draft.version;
     if (draft.version !== version && draft.status === 'editing')
@@ -176,6 +184,7 @@ export function createManualCapture(options: {
     async resume(context: WorkspaceContext, id: string, slack: ChannelClient) {
       await requireMember(context, context.actorUserId, slack, options.assertActive);
       const draft = await options.drafts.get(context, id);
+      await assertBrowserAdmin(context, draft.originChannelId);
       return recover(context, id, draft.version, 'DRAFT_REVIEW_REQUIRED', undefined, true, true);
     },
     async modify(
@@ -185,6 +194,7 @@ export function createManualCapture(options: {
       slack: ChannelClient,
     ) {
       await requireMember(context, context.actorUserId, slack, options.assertActive);
+      await assertBrowserAdmin(context, originChannelId);
       const config = await options.configuration.assertConfigured(context);
       const state = await options.entries.getSummaryState(context, entryId);
       const effective = await forDate(context, config, state.entry.workoutReference.localDate);
@@ -358,6 +368,7 @@ export function createManualCapture(options: {
     async cancel(context: WorkspaceContext, id: string, version: number) {
       await options.assertActive(context);
       const draft = await options.drafts.get(context, id);
+      await assertBrowserAdmin(context, draft.originChannelId);
       if (draft.status !== 'editing' || draft.version !== version) return;
       await options.drafts.replace(context, draft, {
         ...draft,
@@ -372,6 +383,7 @@ export function createManualCapture(options: {
       slack: ChannelClient,
     ) {
       const draft = await options.drafts.get(context, id);
+      await assertBrowserAdmin(context, draft.originChannelId);
       if (draft.operationKey !== operationKey) throw new Error('DRAFT_OPERATION_MISMATCH');
       if (
         (draft.status === 'saved' || (draft.status === 'editing' && draft.duplicate)) &&
@@ -405,6 +417,7 @@ export function createManualCapture(options: {
           receipt = await options.entries.saveEntry(
             context,
             {
+              ...(draft.originChannelId === 'admin-browser' ? { adminBrowser: true as const } : {}),
               ...(draft.entryId ? { entryId: draft.entryId } : {}),
               reference: {
                 aoId: values.aoId,
@@ -479,6 +492,7 @@ export function createManualCapture(options: {
     },
     async reopen(context: WorkspaceContext, id: string) {
       const draft = await options.drafts.get(context, id);
+      await assertBrowserAdmin(context, draft.originChannelId);
       await options.assertActive(context);
       const config = await options.configuration.assertConfigured(context);
       return { draft, view: editorView(draft, config) };
