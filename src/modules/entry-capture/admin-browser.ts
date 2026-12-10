@@ -6,7 +6,7 @@ import type { AdminQuery } from '../entry-ledger/admin-entry-rules.ts';
 import type { WorkspaceContext } from '../workspace-foundation/context.ts';
 import type { HandlerResult } from '../workspace-foundation/dispatcher.ts';
 import type { createOperationRepository, Operation } from '../workspace-foundation/operations.ts';
-import type { createBrowserState } from './browser-state.ts';
+import { type createBrowserState, reopenBrowser } from './browser-state.ts';
 import { browserDetail, browserError, browserView, lifecycleView } from './browser-view.ts';
 import { privateStatusView } from './editor.ts';
 import type { createManualCapture } from './manual-command.ts';
@@ -31,7 +31,10 @@ export function registerAdminBrowser(options: {
     viewId: string,
   ): Promise<void>;
   enqueue: ReturnType<typeof createOperationRepository>['enqueue'];
-  publish(c: WorkspaceContext, message?: string): Promise<void>;
+  publish(
+    c: WorkspaceContext,
+    outcome?: { message: string; action: { id: string; startedAt: Date } },
+  ): Promise<void>;
   labels(c: WorkspaceContext, ids: readonly string[]): Promise<{ userId: string; label: string }[]>;
 }) {
   const { app, ledger, states } = options;
@@ -40,10 +43,14 @@ export function registerAdminBrowser(options: {
     await options.requireAdmin(c);
     return c;
   }
-  async function render(c: WorkspaceContext, query: AdminQuery, cursor?: string, notice?: string) {
-    const list = await ledger.list(c, query, cursor);
+  async function render(c: WorkspaceContext, query: AdminQuery, cursor?: string) {
+    let list = await ledger.list(c, query, cursor);
+    if (cursor && !list.rows.length && list.total > 0) {
+      cursor = undefined;
+      list = await ledger.list(c, query);
+    }
     const state = await states.save(c, list.query, cursor);
-    return browserView(state, list, notice);
+    return browserView(state, list);
   }
   app.action<BlockAction>(
     /^yeti_browser_(?:open|season|ao|pax|status|sort|clear|refresh|continue|back|detail|modify|lifecycle)$/,
@@ -67,10 +74,7 @@ export function registerAdminBrowser(options: {
         let view: ModalView;
         if (action === 'yeti_browser_open') {
           const latest = await states.latest(c);
-          view = await render(
-            c,
-            latest?.query ?? { season: 'current', status: 'active', sort: 'newest' },
-          );
+          view = await reopenBrowser(latest, (query, cursor) => render(c, query, cursor));
         } else {
           const value = 'value' in a ? a.value : undefined;
           if (
@@ -194,10 +198,11 @@ export function registerAdminBrowser(options: {
       await states.get(c, stateId);
       await ledger.queue(c, { ...command, reason }, options.enqueue);
       await ack({ response_action: 'clear' });
-      await options.publish(
-        c,
-        'Entry change submitted. The result will appear here after processing.',
-      );
+      try {
+        await options.publish(c);
+      } catch {
+        app.logger.info('Queued entry outcome will refresh Home after processing.');
+      }
     } catch (error) {
       await ack({ response_action: 'errors', errors: { reason: browserError(error) } });
     }
@@ -207,17 +212,19 @@ export function registerAdminBrowser(options: {
   });
   return async (job: Operation): Promise<HandlerResult> => {
     const request = await ledger.request(job.teamId, job.regionId, job.payloadRef);
+    const action = { id: request._id, startedAt: request.createdAt };
     try {
       const c = await resolve(job.teamId, request.actorUserId);
       if (c.regionId !== job.regionId || job.operationKey !== request.operationKey)
         throw new Error('NOT_FOUND_OR_FORBIDDEN');
       await ledger.transition(c, request);
-      await options.publish(
-        c,
-        request.action === 'archive'
-          ? 'Entry archived. Its points are excluded. Browse entries retains your filters.'
-          : 'Entry restored. Its points are included. Browse entries retains your filters.',
-      );
+      await options.publish(c, {
+        action,
+        message:
+          request.action === 'archive'
+            ? 'Entry archived. Its points are excluded. Browse entries retains your filters.'
+            : 'Entry restored. Its points are included. Browse entries retains your filters.',
+      });
       return {
         status: 'succeeded',
         resultCode: 'ENTRY_LIFECYCLE_SAVED',
@@ -227,7 +234,10 @@ export function registerAdminBrowser(options: {
       if (error instanceof Error && /VERSION|FORBIDDEN|LOCKED|SCORING_UPDATE/.test(error.message)) {
         try {
           const c = await options.resolve(job.teamId, request.actorUserId);
-          await options.publish(c, browserError(error));
+          await options.publish(c, {
+            action,
+            message: `Entry change failed. ${browserError(error)}`,
+          });
         } catch {
           /* Revoked access receives no private data. */
         }

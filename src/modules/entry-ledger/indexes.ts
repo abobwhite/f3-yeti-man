@@ -19,6 +19,14 @@ export async function provisionEntryIndexes(db: Db): Promise<void> {
   await db
     .collection('adminEntryCursors')
     .createIndexes([{ key: { expiresAt: 1 }, expireAfterSeconds: 0 }]);
+  await db
+    .collection('entryRevisions')
+    .createIndexes([
+      { key: { teamId: 1, regionId: 1, 'before.paxUserIds': 1 } },
+      { key: { teamId: 1, regionId: 1, 'after.paxUserIds': 1 } },
+      { key: { teamId: 1, regionId: 1, 'before.workoutReference.aoId': 1 } },
+      { key: { teamId: 1, regionId: 1, 'after.workoutReference.aoId': 1 } },
+    ]);
   await db.collection('entries').createIndexes([
     {
       key: {

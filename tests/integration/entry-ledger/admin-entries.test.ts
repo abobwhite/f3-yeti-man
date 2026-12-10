@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { createBrowserState } from '../../../src/modules/entry-capture/browser-state.ts';
 import { createAdminEntries } from '../../../src/modules/entry-ledger/admin-entries.ts';
+import { entrySchema } from '../../../src/modules/entry-ledger/entry-repository.ts';
 import { createLedgerReportReads } from '../../../src/modules/entry-ledger/report-reads.ts';
 import { regionLocalDate, selectReportSeason } from '../../../src/shared/season-selector.ts';
 import { manualDatabase } from '../../fixtures/manual-database.ts';
@@ -143,7 +145,7 @@ test('complete browser scopes and stable equal-time capacity cursors reject fore
     const original = await f.entries.getEntry(f.context, saved.entryId);
     // Distinct natural references with equal actual start instants exercise the tie boundary.
     await f.db.collection('entries').insertMany(
-      Array.from({ length: 83 }, (_, i) => {
+      Array.from({ length: 95 }, (_, i) => {
         const id = crypto.randomUUID();
         return {
           ...original,
@@ -161,17 +163,17 @@ test('complete browser scopes and stable equal-time capacity cursors reject fore
     );
     const all = { season: 'all', status: 'all', sort: 'oldest' };
     const page = await admin.list(f.context, all);
-    assert.equal(page.rows.length, 80);
-    assert.equal(page.total, 84);
+    assert.equal(page.rows.length, 92);
+    assert.equal(page.total, 96);
     const last = await admin.list(f.context, all, page.nextCursor);
     assert.equal(last.rows.length, 4);
     const ids = [...page.rows, ...last.rows].map((x) => x.entry.entryId);
-    assert.equal(new Set(ids).size, 84);
+    assert.equal(new Set(ids).size, 96);
     assert.deepEqual(ids, [...ids].sort());
     const descending = await admin.list(f.context, { ...all, sort: 'newest' });
     assert.deepEqual(
       descending.rows.map((x) => x.entry.entryId),
-      [...ids].reverse().slice(0, 80),
+      [...ids].reverse().slice(0, 92),
     );
     await assert.rejects(() => admin.list(f.other, all, page.nextCursor), /FORBIDDEN/);
     await assert.rejects(
@@ -214,6 +216,27 @@ test('complete browser scopes and stable equal-time capacity cursors reject fore
       .sort({ 'workoutReference.startAtUtc': 1, entryId: 1 })
       .explain('executionStats');
     assert.ok(JSON.stringify(plan).includes('IXSCAN'));
+    const removed = ids.filter((id) => id !== original.entryId).slice(0, 3);
+    await f.db.collection('entries').deleteMany({
+      teamId: f.context.teamId,
+      regionId: f.context.regionId,
+      entryId: { $in: removed },
+    });
+    const unified = await admin.list(f.context, all);
+    assert.equal(unified.total, 93);
+    assert.equal(unified.rows.length, 93);
+    assert.equal(unified.nextCursor, undefined);
+    const extraId = crypto.randomUUID();
+    await f.db.collection('entries').insertOne({
+      ...original,
+      _id: extraId,
+      entryId: extraId,
+      workoutReference: { ...original.workoutReference, localStartTime: '08:59' },
+    });
+    const capacity = await admin.list(f.context, all);
+    assert.equal(capacity.total, 94);
+    assert.equal(capacity.rows.length, 92);
+    assert.ok(capacity.nextCursor);
   } finally {
     await f.harness.close();
   }
@@ -464,7 +487,7 @@ test('past/all seasons, independent admins, foreign tenants, inactive filters an
     const record = await f.db.collection('entries').findOne({ entryId: saved.entryId });
     assert.ok(record);
     await f.db.collection('entries').insertMany(
-      Array.from({ length: 80 }, (_, i) => {
+      Array.from({ length: 94 }, (_, i) => {
         const id = crypto.randomUUID();
         return {
           ...record,
@@ -497,7 +520,7 @@ test('past/all seasons, independent admins, foreign tenants, inactive filters an
       .updateOne({ teamId: 'TONE' }, { $set: { 'aos.0.active': false } });
     assert.equal(
       (await admin.list(f.context, { ...all, aoId: f.aoId, paxUserId: 'UPAX' })).total,
-      81,
+      95,
     );
     await f.db.collection('installations').insertOne({
       _id: 'TTWO',
@@ -530,6 +553,156 @@ test('past/all seasons, independent admins, foreign tenants, inactive filters an
     await assert.rejects(() => admin.list(f.context, all, list.nextCursor), /BROWSER_EXPIRED/);
     clock = new Date('2020-01-01T00:00Z');
     assert.equal((await admin.list(f.context, {})).selectionRequired, true);
+    const remoteId = crypto.randomUUID(),
+      remoteEntryId = crypto.randomUUID();
+    const remote = entrySchema.parse({
+      ...record,
+      _id: remoteEntryId,
+      entryId: remoteEntryId,
+      workoutReference: { ...record.workoutReference, aoId: remoteId },
+      temperatureSnapshot: {
+        origin: 'f3-nation',
+        temperatureF: 20,
+        scoringTemperatureF: 20,
+        roundingRule: 'nearest-integer-half-away-from-zero-v1',
+        eventInstanceId: 99,
+        regionId: 11,
+        aoId: 100,
+        weatherSource: 'open-meteo',
+        fetchedAt: f.now,
+      },
+      nationReference: {
+        eventInstanceId: 99,
+        regionId: 11,
+        aoId: 100,
+        aoName: 'Retained downrange AO',
+        localDate: '2025-11-23',
+        localStartTime: '05:30',
+        timezone: 'UTC',
+        source: { channelId: 'CAO', messageTs: '123.0001' },
+        identities: [{ f3UserId: 1, userId: 'UPAX', isQ: false }],
+      },
+    });
+    await f.db.collection('entries').insertOne(remote);
+    assert.equal(
+      (await admin.identities(f.context)).aos.find((a) => a.value === remoteId)?.label,
+      'Retained downrange AO',
+    );
+    assert.equal(
+      (await admin.list(f.context, { season: past.seasonId, aoId: remoteId })).rows[0].entry
+        .entryId,
+      remoteEntryId,
+    );
+    let stateClock = new Date();
+    const states = createBrowserState(f.db, () => stateClock);
+    const mine = await states.save(f.context, all, list.nextCursor);
+    const theirs = await states.save(f.other, { ...all, status: 'archived' });
+    assert.equal((await states.latest(f.context))?._id, mine._id);
+    assert.equal((await states.latest(f.other))?._id, theirs._id);
+    await assert.rejects(() => states.get(f.other, mine._id), /BROWSER_EXPIRED/);
+    assert.equal((await states.get(f.context, mine._id)).cursor, list.nextCursor);
+    stateClock = new Date(stateClock.getTime() + 31 * 60_000);
+    await assert.rejects(() => states.get(f.context, mine._id), /BROWSER_EXPIRED/);
+  } finally {
+    await f.harness.close();
+  }
+});
+
+test('archive, restore and explicit season locking serialize without lost transitions or duplicate audit', async () => {
+  const f = await manualDatabase();
+  try {
+    const admin = createAdminEntries({
+      db: f.db,
+      client: f.client,
+      contexts: f.contexts,
+      readConfigured: f.configuration.readConfigured,
+      authorizeMember: async () => {},
+      now: () => f.now,
+    });
+    const saved = await f.entries.saveEntry(
+      f.context,
+      {
+        reference: { ...f.values, offset: undefined, timezone: 'UTC' },
+        temperatureF: 20,
+        reason: 'Race fixture',
+      },
+      0,
+      1,
+      'save',
+    );
+    const base = { entryId: saved.entryId, expectedVersion: 1, reason: 'Race confirmation' };
+    const first = await Promise.allSettled([
+      admin.transition(f.context, { ...base, action: 'archive', operationKey: 'archive-race' }),
+      admin.transition(f.context, {
+        ...base,
+        action: 'restore',
+        operationKey: 'noop-restore-race',
+      }),
+    ]);
+    assert.equal(first[0].status, 'fulfilled');
+    let entry = await f.entries.getEntry(f.context, saved.entryId);
+    assert.equal(entry.status, 'archived');
+    assert.equal(entry.version, 2);
+    assert.equal(
+      await f.db.collection('entryRevisions').countDocuments({ entryId: saved.entryId }),
+      2,
+    );
+    const second = await Promise.allSettled([
+      admin.transition(f.context, {
+        ...base,
+        expectedVersion: 2,
+        action: 'restore',
+        operationKey: 'restore-race',
+      }),
+      admin.transition(f.context, {
+        ...base,
+        expectedVersion: 2,
+        action: 'archive',
+        operationKey: 'noop-archive-race',
+      }),
+    ]);
+    assert.equal(second[0].status, 'fulfilled');
+    entry = await f.entries.getEntry(f.context, saved.entryId);
+    assert.equal(entry.status, 'active');
+    assert.equal(entry.version, 3);
+    assert.equal(
+      await f.db.collection('entryRevisions').countDocuments({ entryId: saved.entryId }),
+      3,
+    );
+    const preview = await f.seasons.previewSeasonLock(f.context, f.seasonId, true);
+    const lockRace = await Promise.allSettled([
+      admin.transition(f.context, {
+        ...base,
+        expectedVersion: 3,
+        action: 'archive',
+        operationKey: 'lock-race',
+      }),
+      f.seasons.confirmSeasonLock(f.context, preview.previewId, 'Close season'),
+    ]);
+    assert.equal(lockRace.filter((x) => x.status === 'fulfilled').length, 1);
+    let season = (await f.seasons.listSeasons(f.context))[0];
+    if (!season.locked) {
+      const fresh = await f.seasons.previewSeasonLock(f.context, f.seasonId, true);
+      await f.seasons.confirmSeasonLock(f.context, fresh.previewId, 'Close after archive');
+    }
+    season = (await f.seasons.listSeasons(f.context))[0];
+    assert.equal(season.locked, true);
+    const before = await f.entries.getEntry(f.context, saved.entryId);
+    await assert.rejects(
+      () =>
+        admin.transition(f.context, {
+          ...base,
+          expectedVersion: before.version,
+          action: before.status === 'archived' ? 'restore' : 'archive',
+          operationKey: 'after-lock',
+        }),
+      /SEASON_LOCKED/,
+    );
+    assert.deepEqual(await f.entries.getEntry(f.context, saved.entryId), before);
+    assert.equal(
+      await f.db.collection('entryRevisions').countDocuments({ entryId: saved.entryId }),
+      before.version,
+    );
   } finally {
     await f.harness.close();
   }

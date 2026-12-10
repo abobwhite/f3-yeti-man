@@ -43,3 +43,32 @@ export function lifecycleEntry(
       : {}),
   };
 }
+
+export function historicalAoOptions(
+  configured: readonly { aoId: string; name: string }[],
+  historical: readonly { aoId: string; name?: string | null }[],
+) {
+  const configuredIds = new Set(configured.map((a) => a.aoId));
+  const choices = new Map(configured.map((a) => [a.aoId, { value: a.aoId, label: a.name }]));
+  for (const item of historical) {
+    const existing = choices.get(item.aoId);
+    if (
+      !existing ||
+      (!configuredIds.has(item.aoId) && existing.label === 'Historical AO' && item.name)
+    )
+      choices.set(item.aoId, { value: item.aoId, label: item.name ?? 'Historical AO' });
+  }
+  return [...choices.values()];
+}
+/** Display-only save feedback; ledger queries remain the authority for filtering and access. */
+export function matchesAdminQuery(
+  query: AdminQuery,
+  entry: { seasonId: string; status: Entry['status']; aoId: string; paxUserIds: readonly string[] },
+) {
+  return (
+    (query.season === 'all' || query.season === 'current' || query.season === entry.seasonId) &&
+    (query.status === 'all' || query.status === entry.status) &&
+    (!query.aoId || query.aoId === entry.aoId) &&
+    (!query.paxUserId || entry.paxUserIds.includes(query.paxUserId))
+  );
+}

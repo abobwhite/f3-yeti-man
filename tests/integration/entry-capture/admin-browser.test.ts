@@ -67,7 +67,8 @@ test('signed Home browser, filters, private correction, Cancel and audited archi
       selected?: string,
     ) {
       const v = base ?? current();
-      const old = JSON.stringify([...s.views]);
+      const previousIds = new Set(s.views.keys());
+      const previousHash = v?.hash;
       const response = await s.payload('block_actions', actor, {
         container: { type: 'view' },
         ...(v ? { view: v } : {}),
@@ -80,7 +81,16 @@ test('signed Home browser, filters, private correction, Cancel and audited archi
         ],
       });
       assert.equal(response.status, 200);
-      await eventually(() => JSON.stringify([...s.views]) !== old);
+      await eventually(() =>
+        action_id === 'yeti_browser_open'
+          ? [...s.views.entries()].some(
+              ([id, next]) =>
+                !previousIds.has(id) &&
+                (next.callback_id === 'yeti_browser' ||
+                  JSON.stringify(next.blocks).includes('"type":"alert"')),
+            )
+          : !!v && s.views.get(String(v.id))?.hash !== previousHash,
+      );
     }
     await action('yeti_browser_open');
     assert.ok(view());
@@ -128,6 +138,12 @@ test('signed Home browser, filters, private correction, Cancel and audited archi
     await eventually(() =>
       [...s.messages.values()].some((m) => m.text.includes('Archived — excluded')),
     );
+    await eventually(async () =>
+      String(
+        (await db.collection('homeResults').findOne({ teamId: 'TLOCAL', actorUserId: 'UADMIN' }))
+          ?.message,
+      ).includes('Entry archived'),
+    );
     assert.equal(
       await db.collection('entryRevisions').countDocuments({ entryId: saved.entryId }),
       2,
@@ -157,6 +173,12 @@ test('signed Home browser, filters, private correction, Cancel and audited archi
     await eventually(
       async () => (await s.runtime.entries.getEntry(c, saved.entryId)).status === 'active',
     );
+    await eventually(async () =>
+      String(
+        (await db.collection('homeResults').findOne({ teamId: 'TLOCAL', actorUserId: 'UADMIN' }))
+          ?.message,
+      ).includes('Entry restored'),
+    );
     await action('yeti_browser_open');
     const editable = JSON.stringify({ stateId: view().private_metadata, entryId: saved.entryId });
     await action('yeti_browser_modify', editable);
@@ -182,6 +204,17 @@ test('signed Home browser, filters, private correction, Cancel and audited archi
       async () => (await s.runtime.entries.getEntry(c, saved.entryId)).version === 4,
     );
     assert.equal((await s.runtime.entries.getEntry(c, saved.entryId)).temperatureF, 19);
+    await eventually(async () =>
+      String(
+        (await db.collection('homeResults').findOne({ teamId: 'TLOCAL', actorUserId: 'UADMIN' }))
+          ?.message,
+      ).includes('Entry saved'),
+    );
+    assert.equal(
+      (await db.collection('homeResults').findOne({ teamId: 'TLOCAL', actorUserId: 'UADMIN' }))
+        ?.status,
+      'success',
+    );
     await action('yeti_browser_open');
     assert.match(JSON.stringify(view()), /19°F/);
     assert.equal(
@@ -192,6 +225,132 @@ test('signed Home browser, filters, private correction, Cancel and audited archi
       )?.query.status,
       'all',
     );
+
+    await action('yeti_browser_pax', undefined, undefined, 'UADMIN', 'UPAX');
+    await action(
+      'yeti_browser_modify',
+      JSON.stringify({ stateId: view().private_metadata, entryId: saved.entryId }),
+    );
+    const paxEditor = [...s.views.values()].findLast((v) => v.callback_id === 'yeti_manual_submit');
+    assert.ok(paxEditor);
+    const paxSave = await s.payload('view_submission', 'UADMIN', {
+      view: {
+        ...paxEditor,
+        state: {
+          values: {
+            pax: { value: { selected_users: ['UOTHER'] } },
+            historical_0: { value: { selected_options: [] } },
+          },
+        },
+      },
+    });
+    assert.equal(JSON.parse(await paxSave.text()).response_action, 'clear');
+    await eventually(
+      async () => (await s.runtime.entries.getEntry(c, saved.entryId)).version === 5,
+    );
+    await eventually(async () =>
+      String(
+        (await db.collection('homeResults').findOne({ teamId: 'TLOCAL', actorUserId: 'UADMIN' }))
+          ?.message,
+      ).includes('no longer matches'),
+    );
+    await eventually(() =>
+      [...s.views.values()].some(
+        (v) => v.type === 'home' && JSON.stringify(v).includes('no longer matches'),
+      ),
+    );
+    await action('yeti_browser_open');
+    assert.match(JSON.stringify(view()), /No entries match/);
+    assert.equal(
+      (await db.collection('adminBrowserStates').findOne({ _id: String(view().private_metadata) }))
+        ?.query.paxUserId,
+      'UPAX',
+    );
+    await action('yeti_browser_clear');
+    const originalEntry = await s.runtime.entries.getEntry(c, saved.entryId);
+    await db.collection('entries').insertMany(
+      Array.from({ length: 94 }, (_, i) => {
+        const id = crypto.randomUUID(),
+          time = `${String(6 + Math.floor(i / 60)).padStart(2, '0')}:${String(i % 60).padStart(2, '0')}`;
+        return {
+          ...originalEntry,
+          _id: id,
+          entryId: id,
+          workoutReference: {
+            ...originalEntry.workoutReference,
+            localStartTime: time,
+            startAtUtc: new Date(`${day}T${time}:00Z`),
+          },
+        };
+      }),
+    );
+    await action('yeti_browser_open');
+    const listRows = () =>
+      (view().blocks as { accessory?: { action_id: string; value: string } }[]).filter(
+        (b) => b.accessory?.action_id === 'yeti_browser_detail',
+      );
+    assert.equal(listRows().length, 92);
+    const continuation = (view().blocks as { elements?: { action_id: string; value: string }[] }[])
+      .flatMap((b) => b.elements ?? [])
+      .find((b) => b.action_id === 'yeti_browser_continue');
+    assert.ok(continuation);
+    const cursor = JSON.parse(continuation.value).cursor;
+    await action('yeti_browser_continue', continuation.value);
+    assert.equal(listRows().length, 3);
+    await action('yeti_browser_open');
+    assert.equal(listRows().length, 3);
+    const position = await db
+      .collection('adminBrowserStates')
+      .findOne({ _id: String(view().private_metadata) });
+    assert.equal(position?.cursor, cursor);
+    // Concurrent corrections can invalidate the last segment; reopen a valid segment with the same query.
+    const trailing = listRows().map(
+      (row) => JSON.parse(row.accessory?.value ?? '').entryId as string,
+    );
+    for (const [i, id] of trailing.entries()) {
+      const entry = await s.runtime.entries.getEntry(c, id);
+      await s.runtime.entries.saveEntry(
+        c,
+        {
+          entryId: id,
+          reference: {
+            ...entry.workoutReference,
+            localStartTime: `08:0${i}`,
+            paxUserIds: entry.paxUserIds,
+          },
+          temperatureF: entry.temperatureF,
+          reason: 'Move across browser boundary',
+        },
+        entry.version,
+        config.revision,
+        crypto.randomUUID(),
+      );
+    }
+    await action('yeti_browser_open');
+    assert.equal(listRows().length, 92);
+    const reset = await db
+      .collection('adminBrowserStates')
+      .findOne({ _id: String(view().private_metadata) });
+    assert.equal(reset?.cursor, undefined);
+    assert.equal(reset?.query.status, 'all');
+    const next = (view().blocks as { elements?: { action_id: string; value: string }[] }[])
+      .flatMap((b) => b.elements ?? [])
+      .find((b) => b.action_id === 'yeti_browser_continue');
+    assert.ok(next);
+    await action('yeti_browser_continue', next.value);
+    assert.equal(listRows().length, 3);
+    const expiring = JSON.parse(next.value).cursor;
+
+    await db
+      .collection('adminEntryCursors')
+      .updateOne({ _id: expiring }, { $set: { expiresAt: new Date(0) } });
+    await action('yeti_browser_open');
+    assert.equal(listRows().length, 92);
+    const refreshed = await db
+      .collection('adminBrowserStates')
+      .findOne({ _id: String(view().private_metadata) });
+    assert.equal(refreshed?.cursor, undefined);
+    assert.equal(refreshed?.query.status, 'all');
     // Another local member cannot reuse the admin's list or detail token.
     await action('yeti_browser_open', undefined, undefined, 'UOTHER');
     assert.ok(

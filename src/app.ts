@@ -32,6 +32,7 @@ import { startSummaryWorker } from './modules/entry-capture/summary-delivery.ts'
 import { createSummaryRuntime } from './modules/entry-capture/summary-runtime.ts';
 import { createAdminConfiguration } from './modules/entry-ledger/admin-configuration.ts';
 import { createAdminEntries } from './modules/entry-ledger/admin-entries.ts';
+import { matchesAdminQuery } from './modules/entry-ledger/admin-entry-rules.ts';
 import { createEntryProvider } from './modules/entry-ledger/entries.ts';
 import { provisionEntryIndexes } from './modules/entry-ledger/indexes.ts';
 import { createNationEntryProvider } from './modules/entry-ledger/nation-entries.ts';
@@ -1017,14 +1018,25 @@ operationHandlers['entry-lifecycle'] = registerAdminBrowser({
   requireAdmin: workspaceContexts.requireAdmin,
   openNation: nationEditor.openEntry,
   enqueue: operations.enqueue,
-  publish: async (c, message) => (message ? publishAdminOutcome(c, message) : queueHome(c)),
+  publish: async (c, outcome) =>
+    outcome ? publishAdminOutcome(c, outcome.message, outcome.action) : queueHome(c),
   labels: createReportLabels(database.db, createSlackReportLabelLookup(tenantSlack.channels)),
 });
 operationHandlers['manual-entry-save'] = registerManualCapture({
-  browserChanged: async (c, message) => {
+  browserChanged: async (c, saved) => {
     try {
       await workspaceContexts.requireAdmin(c);
-      await (message ? publishAdminOutcome(c, message) : queueHome(c));
+      if (!saved) {
+        await queueHome(c);
+        return;
+      }
+      const { entry, action } = saved;
+      const state = await browserStates.latest(c);
+      const message =
+        state && !matchesAdminQuery(state.query, { ...entry, aoId: entry.workoutReference.aoId })
+          ? 'Entry saved. It no longer matches your browser filters. Your filters are retained.'
+          : 'Entry saved. Browse entries keeps your filters and refreshes its workout-time order; the entry’s position may have changed.';
+      await publishAdminOutcome(c, message, action);
     } catch {
       /* Individual PAX edits do not publish admin Home. */
     }

@@ -41,12 +41,11 @@ function external(label: string, id: string, value: string, text: string) {
     },
   };
 }
-export function browserView(state: BrowserState, list: AdminEntryList, notice?: string) {
+export function browserView(state: BrowserState, list: AdminEntryList) {
   const q = list.query;
   const season = list.seasons.find((s) => s.seasonId === q.season);
   const ao = list.config.aos.find((a) => a.aoId === q.aoId);
   const blocks: KnownBlock[] = [
-    ...(notice ? [sectionBlock(escapeSlackText(notice))] : []),
     external(
       '*Season*',
       'yeti_browser_season',

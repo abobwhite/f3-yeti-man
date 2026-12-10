@@ -52,3 +52,18 @@ export function createBrowserState(db: Db, now = () => new Date()) {
     },
   };
 }
+
+/** Reopen the same capacity segment; expiry resets position, never query or authorization. */
+export async function reopenBrowser<T>(
+  state: Pick<BrowserState, 'query' | 'cursor'> | undefined,
+  load: (query: BrowserState['query'], cursor?: string) => Promise<T>,
+): Promise<T> {
+  const query = state?.query ?? { season: 'current', status: 'active', sort: 'newest' };
+  try {
+    return await load(query, state?.cursor);
+  } catch (error) {
+    if (!state?.cursor || !(error instanceof Error) || error.message !== 'BROWSER_EXPIRED')
+      throw error;
+    return load(query);
+  }
+}

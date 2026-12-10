@@ -8,7 +8,12 @@ import {
   type createWorkspaceContextProvider,
   type WorkspaceContext,
 } from '../workspace-foundation/context.ts';
-import { adminQuerySchema, lifecycleCommandSchema, lifecycleEntry } from './admin-entry-rules.ts';
+import {
+  adminQuerySchema,
+  historicalAoOptions,
+  lifecycleCommandSchema,
+  lifecycleEntry,
+} from './admin-entry-rules.ts';
 import {
   createEntryRepository,
   type Entry,
@@ -20,7 +25,7 @@ import { publishedEntries } from './published-scores.ts';
 import { createSeasonRepository } from './season-repository.ts';
 
 // One row/section leaves room for controls within Slack's 100-block limit.
-export const ADMIN_ENTRY_CAPACITY = 80;
+export const ADMIN_ENTRY_CAPACITY = 93;
 const cursorSchema = z.object({
   _id: z.uuid(),
   teamId: z.string(),
@@ -63,6 +68,49 @@ export function createAdminEntries(options: {
     await contexts.requireAdmin(c);
     await options.authorizeMember(c);
   }
+  async function retainedIdentity(
+    c: WorkspaceContext,
+    field: 'workoutReference.aoId' | 'paxUserIds',
+    id: string,
+    session: ClientSession,
+  ) {
+    return (
+      !!(await db
+        .collection('entries')
+        .findOne({ ...scope(c), [field]: id }, { session, projection: { _id: 1 } })) ||
+      !!(await db
+        .collection('entryRevisions')
+        .findOne(
+          { ...scope(c), $or: [{ [`before.${field}`]: id }, { [`after.${field}`]: id }] },
+          { session, projection: { _id: 1 } },
+        ))
+    );
+  }
+  async function retainedAos(
+    c: WorkspaceContext,
+    collection: 'entries' | 'entryRevisions',
+    prefix: '' | 'before.' | 'after.',
+  ) {
+    return (
+      await db
+        .collection(collection)
+        .aggregate([
+          { $match: { ...scope(c), [`${prefix}workoutReference.aoId`]: { $type: 'string' } } },
+          {
+            $group: {
+              _id: `$${prefix}workoutReference.aoId`,
+              name: { $max: `$${prefix}nationReference.aoName` },
+            },
+          },
+        ])
+        .toArray()
+    ).map((raw) => {
+      const row = z
+        .object({ _id: z.uuid(), name: z.string().min(1).max(300).nullish() })
+        .parse(raw);
+      return { aoId: row._id, name: row.name };
+    });
+  }
   return {
     async list(c: WorkspaceContext, raw: unknown = {}, cursor?: string) {
       await authorize(c);
@@ -104,27 +152,14 @@ export function createAdminEntries(options: {
           ...(query.aoId ? { 'workoutReference.aoId': query.aoId } : {}),
           ...(query.paxUserId ? { paxUserIds: query.paxUserId } : {}),
         };
-        // Validate identities in the tenant's retained history, never against Slack display labels.
+        // Past credited identities remain valid even after the last matching entry is corrected.
         if (
           query.aoId &&
           !config.aos.some((a) => a.aoId === query.aoId) &&
-          !(await db
-            .collection('entries')
-            .findOne(
-              { ...scope(c), 'workoutReference.aoId': query.aoId },
-              { session, projection: { _id: 1 } },
-            ))
+          !(await retainedIdentity(c, 'workoutReference.aoId', query.aoId, session))
         )
           throw new Error('BROWSER_FILTER_INVALID');
-        if (
-          query.paxUserId &&
-          !(await db
-            .collection('entries')
-            .findOne(
-              { ...scope(c), paxUserIds: query.paxUserId },
-              { session, projection: { _id: 1 } },
-            ))
-        )
+        if (query.paxUserId && !(await retainedIdentity(c, 'paxUserIds', query.paxUserId, session)))
           throw new Error('BROWSER_FILTER_INVALID');
         const total = await db.collection<Entry>('entries').countDocuments(filter, { session });
         const direction = query.sort === 'newest' ? -1 : 1;
@@ -146,7 +181,9 @@ export function createAdminEntries(options: {
         const more = rawRows.length > ADMIN_ENTRY_CAPACITY;
         const entries = await publishedEntries(
           db,
-          rawRows.slice(0, ADMIN_ENTRY_CAPACITY).map((x) => entrySchema.parse(x)),
+          rawRows
+            .slice(0, more ? ADMIN_ENTRY_CAPACITY - 1 : ADMIN_ENTRY_CAPACITY)
+            .map((x) => entrySchema.parse(x)),
           session,
         );
         let nextCursor: string | undefined;
@@ -211,16 +248,22 @@ export function createAdminEntries(options: {
       await authorize(c);
       const config = await readConfigured(c);
       const catalog = await seasons.list(c.teamId, c.regionId);
-      const historical = await db.collection('entries').distinct('workoutReference.aoId', scope(c));
-      const pax = await db.collection('entries').distinct('paxUserIds', scope(c));
+      const [currentAos, afterAos, beforeAos, currentPax, afterPax, beforePax] = await Promise.all([
+        retainedAos(c, 'entries', ''),
+        retainedAos(c, 'entryRevisions', 'after.'),
+        retainedAos(c, 'entryRevisions', 'before.'),
+        db.collection('entries').distinct('paxUserIds', scope(c)),
+        db
+          .collection('entryRevisions')
+          .distinct('after.paxUserIds', { ...scope(c), 'after.paxUserIds': { $type: 'array' } }),
+        db
+          .collection('entryRevisions')
+          .distinct('before.paxUserIds', { ...scope(c), 'before.paxUserIds': { $type: 'array' } }),
+      ]);
+      const pax = [...new Set([...currentPax, ...afterPax, ...beforePax])];
       return {
         seasons: catalog,
-        aos: [
-          ...config.aos.map((a) => ({ value: a.aoId, label: a.name })),
-          ...historical
-            .filter((id) => !config.aos.some((a) => a.aoId === id))
-            .map((id) => ({ value: z.uuid().parse(id), label: 'Historical AO' })),
-        ],
+        aos: historicalAoOptions(config.aos, [...currentAos, ...afterAos, ...beforeAos]),
         pax: pax.map((x) =>
           z
             .string()

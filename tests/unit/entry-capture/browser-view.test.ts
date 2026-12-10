@@ -83,6 +83,19 @@ test('browser keeps complete lists unified until Slack capacity and clearly labe
   assert.ok(JSON.stringify(browserHomeBlocks()).includes('Browse entries'));
   const view = browserView(state, list);
   assert.ok(!JSON.stringify(view).includes('Continue list'));
+  const full = browserView(state, {
+    ...list,
+    rows: Array.from({ length: 93 }, () => list.rows[0]),
+    total: 93,
+  });
+  assert.equal(full.blocks.length, 100);
+  const split = browserView(state, {
+    ...list,
+    rows: Array.from({ length: 92 }, () => list.rows[0]),
+    total: 94,
+    nextCursor: crypto.randomUUID(),
+  });
+  assert.equal(split.blocks.length, 100);
   assert.match(JSON.stringify(view), /Test AO.*2026/);
   assert.ok(JSON.stringify(view).includes('<@UPAX>'));
   assert.ok(
@@ -101,7 +114,6 @@ test('browser keeps complete lists unified until Slack capacity and clearly labe
   const overflow = browserView(
     { ...state, cursor: crypto.randomUUID() },
     { ...list, nextCursor: crypto.randomUUID() },
-    'Saved',
   );
   assert.match(JSON.stringify(overflow), /single-view capacity/);
   assert.match(JSON.stringify(overflow), /Continue list/);
