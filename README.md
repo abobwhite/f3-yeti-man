@@ -1,4 +1,7 @@
 # f3-yeti-man
+
+<img src="assets/branding/yeti-man.png" alt="F3 Yeti Man" width="160">
+
 An app to support tracking F3 Yeti Man data and ways to read/write it - initially via a Slack app
 
 For scoped implementation work, start with [repository guidance](AGENTS.md), the [selective spec index](SPEC_INDEX.md) and the [current handoff](PROGRESS.md). The [Codex workflow](docs/codex-workflow.md) covers chat boundaries, cache-aware context and targeted verification.
@@ -9,11 +12,19 @@ This minimal TypeScript entrypoint is adapted from the [official non-AI Bolt sta
 
 Tested locally with Node.js 26.13.1, npm 12.2.3, Slack CLI 4.14.0, TypeScript 7.0.2, Biome 2.6.9, `@slack/bolt` 5.1.0 and `dotenv` 18.0.9. The exact dependency tree is in `package-lock.json`.
 
-1. Use an isolated Slack developer workspace and configure a Slack app from `manifest.json`. Replace every `https://example.com` URL, including the OAuth redirect URL, with the public HTTPS URL for this service before creating or updating an app. Slack events and interactivity use Bolt's `/slack/events` route. The Home tab provides admin setup. Keep the read-only Messages tab enabled (`features.app_home.messages_tab_enabled: true`) so the app can deliver private save receipts. Existing app definitions must enable this in App Home settings; no additional OAuth scope is required. Save/Modify closes at durable queue acceptance, before credit is confirmed, and the later private receipt links the saved summary or offers a **Resume draft** button to review and edit retained inputs. `/yeti resume` without an ID checks the actor's latest submitted save if a private receipt never arrives. `/yeti` and `/yeti log` open private manual entry forms after setup is complete; saved summaries offer Modify. Use `/yeti edit <entry ID>` from a non-AO channel to correct an entry's AO. Entry IDs appear on saved summaries. Save commits through the ledger before public summaries update; Cancel discards only the private edits. Automatic Backblast ingestion and report delivery are later feature tasks.
+1. Use an isolated Slack developer workspace and configure a Slack app from `manifest.json`. Replace every `https://example.com` URL, including the OAuth redirect URL, with the public HTTPS URL for this service before creating or updating an app. Slack events and interactivity use Bolt's `/slack/events` route. The Home tab provides admin setup. Keep the read-only Messages tab enabled (`features.app_home.messages_tab_enabled: true`) so the app can deliver private save receipts. Existing app definitions must enable this in App Home settings; no additional OAuth scope is required. Save/Modify closes at durable queue acceptance, before credit is confirmed, and the later private receipt links the saved summary or offers a **Resume draft** button to review and edit retained inputs. `/yeti resume` without an ID checks the actor's latest submitted save if a private receipt never arrives. `/yeti` and `/yeti log` open private manual entry forms after setup is complete; saved summaries offer Modify. Use `/yeti edit <entry ID>` from a non-AO channel to correct an entry's AO. Entry IDs appear on saved summaries. Save commits through the ledger before public summaries update; Cancel discards only the private edits. Automatic Backblast capture and private competition reports are supported; scheduled reports remain a later task.
 2. Copy `.env.example` to `.env` and fill in the signing secret, OAuth client ID/secret, app ID, and token encryption key ring from that development app. Keep `.env` untracked. There is no global bot token: each workspace supplies its own token through OAuth. No app token is needed because this starter uses HTTP rather than Socket Mode.
 3. Run `npm ci`, then `npm run dev` for a temporary local MongoDB replica set, or `npm run dev:docker-db` for a Docker replica set with a persistent development volume. Both run the TypeScript source in Node 26 watch mode. The app listens on `PORT` (default 3000); check `http://localhost:3000/health/live` for HTTP 200.
 
 An isolated Slack installation and a reachable HTTPS endpoint are required for an end-to-end Slack smoke test. The placeholder manifest URLs are intentionally not a deployable endpoint.
+
+## App branding
+
+The [Yeti Man badge](assets/branding/yeti-man.png) is the original supplied 1254×1254 PNG, retained unchanged. Set it as the Slack app icon under **Basic Information → Display Information → App icon** in the app settings. Slack stores the icon separately from `manifest.json`; importing the manifest does not apply it. See [Slack's app manifest reference](https://docs.slack.dev/reference/app-manifest/#display).
+
+## Competition reports
+
+Use `/yeti leaderboard`, `/yeti me`, `/yeti aos`, `/yeti ao <ao name>`, or `/yeti cold`. Reports start private, with compact score rows, Slack handles, season and local “As of” time. Points standings and personal scores show a green check at 40 points. PAX standings offer Top 20 and **Show All** for positive-point participants; AO standings show all AOs. Personal history is available through **Show entries**. Each report links the other commands. **Share to channel** posts only the reviewed selection. Show All on a shared Top 20 result opens fresh full results privately for the clicking member. See [report verification](docs/verification/manual-reports.md).
 
 ## Admin configuration
 

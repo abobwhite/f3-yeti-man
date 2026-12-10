@@ -69,6 +69,12 @@ import { createSourceInbox, provisionIngestionIndexes } from './modules/f3-inges
 import { createManualLinkRefresh } from './modules/f3-ingestion/manual-link-refresh.ts';
 import { createManualNationWorkouts } from './modules/f3-ingestion/manual-workouts.ts';
 import { createSlackReportLabelLookup } from './modules/reporting/labels.ts';
+import {
+  createCompetitionReports,
+  provisionCompetitionReportIndexes,
+} from './modules/reporting/reports.ts';
+import { registerReportRuntime } from './modules/reporting/runtime.ts';
+import { createReportSharing } from './modules/reporting/share.ts';
 import { createReportSnapshots, provisionReportIndexes } from './modules/reporting/snapshots.ts';
 import {
   adminSettingsHomeBlocks,
@@ -79,7 +85,10 @@ import {
   provisionAdminSettingsIndexes,
 } from './modules/workspace-foundation/admin-settings.ts';
 import { createAutomaticReplyDispatcher } from './modules/workspace-foundation/automatic-replies.ts';
-import { requirePublicLocalChannel } from './modules/workspace-foundation/channels.ts';
+import {
+  requirePublicLocalChannel,
+  requirePublicLocalDestination,
+} from './modules/workspace-foundation/channels.ts';
 import {
   createConfigurationProvider,
   provisionConfigurationIndexes,
@@ -179,6 +188,7 @@ try {
   await provisionScoringPreviewJobIndexes(database.db);
   await provisionScoringActivationJobIndexes(database.db);
   await provisionReportIndexes(database.db);
+  await provisionCompetitionReportIndexes(database.db);
   await provisionEntryIndexes(database.db);
   await provisionIngestionIndexes(database.db);
   await provisionSourceResultIndexes(database.db);
@@ -579,22 +589,23 @@ registerScoringHomeRuntime({
   publishOutcome: publishAdminOutcome,
 });
 
+const ledgerReports = createLedgerReportReads({
+  db: database.db,
+  client: database.client,
+  async authorize(context) {
+    await requireMember(
+      context,
+      context.actorUserId,
+      await tenantSlack.channels(context),
+      workspaceContexts.assertActive,
+    );
+  },
+  readConfigured: configuration.readConfigured,
+});
 export const reportSnapshots = createReportSnapshots({
   db: database.db,
   lookupLabels: createSlackReportLabelLookup(tenantSlack.channels),
-  ledger: createLedgerReportReads({
-    db: database.db,
-    client: database.client,
-    async authorize(context) {
-      await requireMember(
-        context,
-        context.actorUserId,
-        await tenantSlack.channels(context),
-        workspaceContexts.assertActive,
-      );
-    },
-    readConfigured: configuration.readConfigured,
-  }),
+  ledger: ledgerReports,
 });
 
 export const entries = createEntryProvider({
@@ -918,7 +929,71 @@ export const privateReceipts = createPrivateReceiptDelivery({
     if (!response.ok) throw new Error('PRIVATE_RECEIPT_OUTCOME_UNKNOWN');
   },
 });
+const competitionReports = createCompetitionReports({
+  db: database.db,
+  ledger: ledgerReports,
+  lookupLabels: createSlackReportLabelLookup(tenantSlack.channels),
+  async entryLink(c, id) {
+    const link = await summaries.delivery.currentLink(c, id);
+    if (!link) return undefined;
+    const channelId = new URL(link).searchParams.get('id');
+    if (!channelId) return undefined;
+    await requirePublicLocalDestination(
+      c,
+      channelId,
+      c.actorUserId,
+      await tenantSlack.channels(c),
+      workspaceContexts.assertActive,
+    );
+    return link;
+  },
+});
+const authorizeReportDestination = async (c: WorkspaceContext, channelId: string) =>
+  requirePublicLocalDestination(
+    c,
+    channelId,
+    c.actorUserId,
+    await tenantSlack.channels(c),
+    workspaceContexts.assertActive,
+  );
+const resolveReportContext = (teamId: string, actorUserId: string) =>
+  workspaceContexts.resolveWorkspaceContext({ teamId, actorUserId, appId });
+const reportDeliverySlack = new WebClient(undefined, {
+  slackApiUrl,
+  retryConfig: { retries: 0 },
+  rejectRateLimitedCalls: true,
+});
+const reportSharing = createReportSharing({
+  db: database.db,
+  reports: competitionReports,
+  operations,
+  resolve: resolveReportContext,
+  authorize: authorizeReportDestination,
+  async post(c, channelId, message) {
+    const result = await reportDeliverySlack.chat.postMessage({
+      token: await tenantSlack.token(c.teamId),
+      channel: channelId,
+      ...message,
+      unfurl_links: false,
+      unfurl_media: false,
+      parse: 'none',
+    });
+    if (!result.ok || !result.ts || result.channel !== channelId)
+      throw new Error('REPORT_POST_OUTCOME_UNKNOWN');
+    return { ts: result.ts };
+  },
+});
+operationHandlers['report-share'] = reportSharing.deliver;
+const reportRuntime = registerReportRuntime({
+  app,
+  reports: competitionReports,
+  sharing: reportSharing,
+  resolve: resolveReportContext,
+  authorize: authorizeReportDestination,
+  assertReady: configuration.assertConfigured,
+});
 operationHandlers['manual-entry-save'] = registerManualCapture({
+  reportCommand: reportRuntime.command,
   app,
   appId,
   capture: manualCapture,
