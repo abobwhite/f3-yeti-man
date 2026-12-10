@@ -127,7 +127,7 @@ export async function httpSmoke(
       };
     if (method === 'conversations.members')
       result = { ok: true, members: ['UADMIN', 'UOTHER', 'UPAX', 'UBOT'] };
-    if (['views.open', 'views.update', 'views.publish'].includes(method)) {
+    if (['views.open', 'views.push', 'views.update', 'views.publish'].includes(method)) {
       const view = typeof args.view === 'string' ? JSON.parse(args.view) : args.view;
       const id =
         args.view_id ??
@@ -139,7 +139,17 @@ export async function httpSmoke(
         response.end(JSON.stringify({ ok: false, error: 'not_found' }));
         return;
       }
-      views.set(id, { ...view, id, hash: `hash-${++sequence}` });
+      const parent =
+        method === 'views.push'
+          ? [...views.values()].findLast((v) => v.type === 'modal')
+          : undefined;
+      const previous = parent?.id ?? views.get(id)?.previous_view_id;
+      views.set(id, {
+        ...view,
+        ...(previous ? { previous_view_id: previous } : {}),
+        id,
+        hash: `hash-${++sequence}`,
+      });
       result = { ok: true, view: views.get(id) };
     }
     if (method === 'chat.postMessage') {
@@ -357,7 +367,7 @@ export async function httpSmoke(
     });
   }
   async function payload(type: string, actor: string, extra: Record<string, unknown>) {
-    return send(
+    const result = await send(
       new URLSearchParams({
         payload: JSON.stringify({
           type,
@@ -369,6 +379,15 @@ export async function httpSmoke(
         }),
       }),
     );
+    if (
+      type === 'view_closed' &&
+      extra.view &&
+      typeof extra.view === 'object' &&
+      'id' in extra.view &&
+      'previous_view_id' in extra.view
+    )
+      views.delete(String(extra.view.id));
+    return result;
   }
   return {
     harness,

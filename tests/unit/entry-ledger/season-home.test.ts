@@ -23,7 +23,7 @@ test('lock preview warns about pending drafts without removing confirmation', ()
   });
   assert.equal(view.submit.text, 'Confirm lock');
   assert.match(JSON.stringify(view), /3 pending drafts/);
-  assert.match(JSON.stringify(view), /2024-02-29/);
+  assert.match(JSON.stringify(view), /02-29-2024/);
   assert.match(JSON.stringify(view), /&lt;Test&gt;/);
 });
 
@@ -187,7 +187,7 @@ test('registered season handlers preserve private preview, validation, confirmat
   const search = handlers.get('options:yeti_season_preview');
   assert.ok(search);
   await search({ ...args, options: { value: 'one' } });
-  assert.match(JSON.stringify(acknowledgements.at(-1)), /2024-02-29/);
+  assert.match(JSON.stringify(acknowledgements.at(-1)), /02-29-2024/);
   await search({ ...args, options: { value: 'unmatched' } });
   assert.deepEqual(acknowledgements.at(-1), { options: [] });
   await search({

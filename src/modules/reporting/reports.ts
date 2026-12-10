@@ -107,7 +107,7 @@ export function createCompetitionReports(options: {
     });
     if (!raw) throw new Error('REPORT_REFRESH_REQUIRED');
     const s = snapshotSchema.parse(raw);
-    if (!refresh && s.presentationVersion !== 2) throw new Error('REPORT_REFRESH_REQUIRED');
+    if (!refresh && s.presentationVersion !== 3) throw new Error('REPORT_REFRESH_REQUIRED');
     if (!refresh) await options.ledger.assertCurrent(c, s.readId, share);
     return s;
   }
@@ -230,7 +230,7 @@ export function createCompetitionReports(options: {
       const s = snapshotSchema.parse({
         _id: randomUUID(),
         ...scope(c),
-        presentationVersion: 2,
+        presentationVersion: 3,
         readId: source.readId,
         expiresAt: source.expiresAt,
         query: {

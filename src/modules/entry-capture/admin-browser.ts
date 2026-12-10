@@ -1,6 +1,7 @@
 import type { App, BlockAction } from '@slack/bolt';
 import type { ModalView } from '@slack/types';
 import { z } from 'zod';
+import { plainText } from '../../shared/slack-blocks.ts';
 import type { AdminEntries } from '../entry-ledger/admin-entries.ts';
 import type { AdminQuery } from '../entry-ledger/admin-entry-rules.ts';
 import type { WorkspaceContext } from '../workspace-foundation/context.ts';
@@ -53,19 +54,28 @@ export function registerAdminBrowser(options: {
     return browserView(state, list);
   }
   app.action<BlockAction>(
-    /^yeti_browser_(?:open|season|ao|pax|status|sort|clear|refresh|continue|back|detail|modify|lifecycle)$/,
+    /^yeti_browser_(?:open|season|ao|pax|status|sort|clear|continue|back|detail|modify|lifecycle)$/,
     async ({ ack, body, client }) => {
       await ack();
       if (!body.team?.id || !body.trigger_id) return;
       const a = body.actions[0];
       if (!a) return;
       let viewId = body.view?.id;
+      let pushed = false;
       if (a.action_id === 'yeti_browser_open') {
         const opened = await client.views.open({
           trigger_id: body.trigger_id,
-          view: privateStatusView('Loading competition entries…'),
+          view: privateStatusView('Loading entries…'),
         });
         viewId = opened.view?.id;
+      }
+      if (['yeti_browser_modify', 'yeti_browser_lifecycle'].includes(a.action_id)) {
+        const child = await client.views.push({
+          trigger_id: body.trigger_id,
+          view: { ...privateStatusView('Loading entry…'), close: plainText('Back') },
+        });
+        viewId = child.view?.id;
+        pushed = true;
       }
       if (!viewId) return;
       try {
@@ -131,7 +141,7 @@ export function registerAdminBrowser(options: {
         }
         await client.views.update({
           view_id: viewId,
-          ...(a.action_id !== 'yeti_browser_open' && body.view?.hash
+          ...(!pushed && a.action_id !== 'yeti_browser_open' && body.view?.hash
             ? { hash: body.view.hash }
             : {}),
           view,
@@ -140,11 +150,28 @@ export function registerAdminBrowser(options: {
         app.logger.info('Admin browser action requires current state and access.');
         await client.views.update({
           view_id: viewId,
-          view: privateStatusView(browserError(error), 'error'),
+          view: {
+            ...privateStatusView(browserError(error), 'error'),
+            ...(pushed ? { close: plainText('Back') } : {}),
+          },
         });
       }
     },
   );
+  app.view('yeti_browser_detail_view', async ({ ack, body, view, client }) => {
+    await ack({ response_action: 'update', view: privateStatusView('Loading entries…') });
+    try {
+      const c = await resolve(body.team?.id ?? '', body.user.id);
+      const state = await states.get(c, view.private_metadata);
+      const restored = await reopenBrowser(state, (query, cursor) => render(c, query, cursor));
+      await client.views.update({ view_id: view.id, view: restored });
+    } catch (error) {
+      await client.views.update({
+        view_id: view.id,
+        view: privateStatusView(browserError(error), 'error'),
+      });
+    }
+  });
   app.options(/^yeti_browser_(?:season|ao|pax)$/, async ({ ack, body, options: query }) => {
     try {
       const c = await resolve(body.team?.id ?? '', body.user.id);
@@ -222,8 +249,8 @@ export function registerAdminBrowser(options: {
         action,
         message:
           request.action === 'archive'
-            ? 'Entry archived. Its points are excluded. Browse entries retains your filters.'
-            : 'Entry restored. Its points are included. Browse entries retains your filters.',
+            ? 'Entry archived. Its points are excluded. Manage Entries retains your filters.'
+            : 'Entry restored. Its points are included. Manage Entries retains your filters.',
       });
       return {
         status: 'succeeded',

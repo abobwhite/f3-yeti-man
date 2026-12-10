@@ -1,6 +1,7 @@
 import type { Block } from '@slack/types';
 import { z } from 'zod';
 import { timeOption } from '../../shared/clock-times.ts';
+import { displayPoints } from '../../shared/date-format.ts';
 import {
   actionBlock,
   button,
@@ -185,7 +186,7 @@ export function editorView(draft: EntryDraft, config: ReadyConfiguration) {
   try {
     if (config.seasonScoringResolved && !config.entryScoring)
       throw new Error('WORKOUT_OUTSIDE_CONFIGURED_SEASONS');
-    scoringPreview = `At this temperature, current settings award ${pointsForTemperature(parseTemperature(draft.values.temperatureF), config.scoringBands)} points per PAX.`;
+    scoringPreview = `At this temperature, current settings award ${displayPoints(pointsForTemperature(parseTemperature(draft.values.temperatureF), config.scoringBands))}.`;
   } catch {
     /* Incomplete form values are expected. */
   }
@@ -199,7 +200,7 @@ export function editorView(draft: EntryDraft, config: ReadyConfiguration) {
     submit: plainText(
       requiresReview ? (draft.reviewTarget ? 'Use reviewed versions' : 'Review') : 'Save',
     ),
-    close: plainText('Cancel'),
+    close: plainText(draft.originChannelId === 'admin-browser' ? 'Back' : 'Cancel'),
     blocks: [
       sectionBlock(
         `Save closes this form after the request is accepted, before competition credit is confirmed. Yeti Man will send you a private result. If needed, run /yeti resume ${draft._id} to check your save or recover your inputs.`,
@@ -270,14 +271,14 @@ export function editorView(draft: EntryDraft, config: ReadyConfiguration) {
       ),
       input(
         `time_${draft.timeGeneration}`,
-        'Workout start time',
+        `Workout start time (${config.timezone})`,
         {
           type: 'external_select' as const,
           min_query_length: 0,
           placeholder: plainText('Choose a time or type HH:mm'),
           action_id: 'manual_field',
-          ...(timeOption(draft.values.localStartTime)
-            ? { initial_option: timeOption(draft.values.localStartTime) }
+          ...(timeOption(draft.values.localStartTime, config.timezone)
+            ? { initial_option: timeOption(draft.values.localStartTime, config.timezone) }
             : {}),
         },
         true,
@@ -368,7 +369,12 @@ export function editorSubmissionResponse(code: string) {
 
 /** A failed context lookup must not echo another actor's draft or discard Slack's current inputs. */
 export function retainedEditorError(
-  view: { private_metadata: string; blocks: Block[]; callback_id?: string },
+  view: {
+    private_metadata: string;
+    blocks: Block[];
+    callback_id?: string;
+    close?: ReturnType<typeof plainText> | null;
+  },
   code: string,
 ) {
   const requiresReview = view.callback_id === 'yeti_manual_review_submit';
@@ -379,7 +385,7 @@ export function retainedEditorError(
     private_metadata: view.private_metadata,
     title: plainText('Yeti Man entry'),
     submit: plainText(requiresReview ? 'Review' : 'Save'),
-    close: plainText('Cancel'),
+    close: view.close ?? plainText('Cancel'),
     blocks: [
       modalErrorBlock(editorErrorMessage(code)),
       ...view.blocks.filter(

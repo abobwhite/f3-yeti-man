@@ -369,7 +369,7 @@ test('a private entry form opened before season publication must review the new 
     assert.equal(retained.values.temperatureF, '20');
     assert.equal(retained.values.localDate, '2026-11-23');
     const view = await s.capture.review(s.context, retained._id, retained.version, raw);
-    assert.match(JSON.stringify(view), /13 points per PAX/);
+    assert.match(JSON.stringify(view), /13 points/);
     const reviewed = await s.drafts.get(s.context, retained._id);
     const accepted = await s.capture.submit(
       s.context,
@@ -675,7 +675,7 @@ test('legacy private drafts without a season policy proof retain their inputs an
     assert.deepEqual(retained.values.paxUserIds, values.paxUserIds);
     assert.equal(retained.values.localDate, '2026-11-23');
     const view = await s.capture.review(s.context, retained._id, retained.version, raw);
-    assert.match(JSON.stringify(view), /14 points per PAX/);
+    assert.match(JSON.stringify(view), /14 points/);
     const reviewed = await s.drafts.get(s.context, legacy._id);
     assert.ok(reviewed.reviewedScoring);
     const accepted = await s.capture.submit(

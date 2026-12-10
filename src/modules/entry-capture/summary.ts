@@ -1,4 +1,9 @@
-import { displayRegionalTimestamp, displayWorkoutDate } from '../../shared/date-format.ts';
+import {
+  displayPoints,
+  displayRegionalTimestamp,
+  displayTime,
+  displayWorkoutDate,
+} from '../../shared/date-format.ts';
 import { actionBlock, button, sectionBlock } from '../../shared/slack-blocks.ts';
 import type { Entry } from '../entry-ledger/entries.ts';
 
@@ -20,13 +25,13 @@ export function renderSummary(
   const reference = entry.workoutReference;
   const body = [
     '*Yeti Man Entry*',
-    `*${escapeSlackText(aoName)}* · ${displayWorkoutDate(reference.localDate)} · ${reference.localStartTime}`,
+    `*${escapeSlackText(aoName)}* · ${displayWorkoutDate(reference.localDate)} · ${displayTime(reference.localStartTime, reference.timezone)}`,
     entry.temperatureSnapshot?.origin === 'f3-nation'
-      ? `*Temperature*: ${entry.temperatureSnapshot.temperatureF}°F${Number.isInteger(entry.temperatureSnapshot.temperatureF) ? '' : ` · scored as ${entry.temperatureF}°F`} (${entry.pointsPerPax} points) · F3 Nation App`
-      : `*Temperature*: ${entry.temperatureF}°F (${entry.pointsPerPax} points) · Not linked to F3 Nation App`,
+      ? `*Temperature*: ${entry.temperatureSnapshot.temperatureF}°F${Number.isInteger(entry.temperatureSnapshot.temperatureF) ? '' : ` · scored as ${entry.temperatureF}°F`} (${displayPoints(entry.pointsPerPax)}) · F3 Nation App`
+      : `*Temperature*: ${entry.temperatureF}°F (${displayPoints(entry.pointsPerPax)}) · Not linked to F3 Nation App`,
     ...(entry.nationReference && entry.nationReference.timezone !== reference.timezone
       ? [
-          `*AO local start*: ${entry.nationReference.localDate} ${entry.nationReference.localStartTime} ${escapeSlackText(entry.nationReference.timezone)}`,
+          `*AO local start*: ${displayWorkoutDate(entry.nationReference.localDate)} ${entry.nationReference.localStartTime} ${escapeSlackText(entry.nationReference.timezone)}`,
         ]
       : []),
     `*PAX*: ${entry.paxUserIds.length ? entry.paxUserIds.map((id) => `*<@${id}>*`).join(', ') : 'No remaining local attendees — no competition credit'}`,
@@ -48,8 +53,7 @@ export function renderSummary(
       : []),
     ...(locked ? ['Season locked — modifications unavailable.'] : []),
   ];
-  const timestamp = (date: Date) =>
-    displayRegionalTimestamp(date, reference.timezone).replace(` ${reference.timezone}`, '');
+  const timestamp = (date: Date) => displayRegionalTimestamp(date, reference.timezone);
   const audit = [
     `    *Created by*: *<@${entry.createdBy}>* · ${timestamp(entry.createdAt)}`,
     `    *Last modified by*: *<@${entry.updatedBy}>* · ${timestamp(entry.updatedAt)}`,

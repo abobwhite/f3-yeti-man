@@ -67,14 +67,14 @@ test('compact summary starts collapsed and expands audit details without hiding 
   if (body.type === 'section') {
     assert.equal(
       body.text.text,
-      '*Yeti Man Entry*\n*AO &lt;test&gt;* · 10-01-2026 · 05:30\n*Temperature*: 20°F (2 points) · Not linked to F3 Nation App\n*PAX*: *<@UPAX>*\nWarning: Unresolved &lt;name&gt;',
+      '*Yeti Man Entry*\n*AO &lt;test&gt;* · 10-01-2026 · 05:30 UTC\n*Temperature*: 20°F (2 points) · Not linked to F3 Nation App\n*PAX*: *<@UPAX>*\nWarning: Unresolved &lt;name&gt;',
     );
   }
   assert.doesNotMatch(JSON.stringify(summary.blocks), /Created by/);
   assert.match(summary.text, /Created by.*UORIGINAL/);
   const expanded = renderSummary(state, { expanded: true, revision: 4 });
   assert.match(JSON.stringify(expanded.blocks), /Created by/);
-  assert.match(JSON.stringify(expanded.blocks), /11-01-2026 @ 00:00:00/);
+  assert.match(JSON.stringify(expanded.blocks), /11-01-2026 @ 00:00/);
   assert.match(JSON.stringify(expanded.blocks), /Timezone.*UTC/);
   for (const message of [summary, expanded]) {
     assert.match(JSON.stringify(message.blocks), /yeti_entry_details/);
@@ -372,8 +372,8 @@ test('summary uses concise bold labels, MM-DD-YYYY and region-local audit timest
   state.entry.updatedAt = new Date('2026-07-01T05:04:03Z');
   const result = renderSummary(state, { expanded: true });
   assert.match(result.text, /\*Colosseum\* · 11-29-2026 · 05:31/);
-  assert.match(result.text, /11-30-2026 @ 10:14:57/);
-  assert.match(result.text, /07-01-2026 @ 00:04:03/);
+  assert.match(result.text, /11-30-2026 @ 10:14/);
+  assert.match(result.text, /07-01-2026 @ 00:04/);
   assert.match(result.text, /Timezone.*America\/Chicago/);
   assert.equal(result.text.includes('Source Qs'), false);
   assert.equal(result.text.includes('/yeti edit'), false);
@@ -429,7 +429,7 @@ test('F3 Nation App summaries show exact and rounded weather plus original AO-lo
   };
   const message = renderSummary(state);
   assert.match(message.text, /20.5°F · scored as 21°F/);
-  assert.match(message.text, /AO local start.*2026-10-01 00:30 America\/New_York/);
+  assert.match(message.text, /AO local start.*10-01-2026 00:30 America\/New_York/);
   assert.match(message.text, /No remaining local attendees/);
   assert.doesNotMatch(JSON.stringify(message.blocks), /yeti_entry_modify/);
 });

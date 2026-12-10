@@ -348,3 +348,11 @@ test('a complete read-only policy retains all 161 temperature ranges within Slac
   assert.match(JSON.stringify(view), /120 to 120°F/);
   assert.doesNotMatch(JSON.stringify(view), /Next page|Previous page|number_input/);
 });
+
+test('temperature guidance distinguishes negative bounds from nonnegative point awards', () => {
+  const d = initial();
+  d.route = { step: 'scoring', page: 0 };
+  const content = JSON.stringify(wizardView(d));
+  assert.match(content, /Temperature bounds may be negative/);
+  assert.match(content, /Points must be whole numbers of 0 or more/);
+});

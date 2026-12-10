@@ -105,7 +105,7 @@ test('impact preview shows exact/rounded values, current channel and retained pr
     text = JSON.stringify(view);
   assert.match(text, /-0.5°F.*scored as -1°F/);
   assert.match(text, /1000 total/);
-  assert.match(text, /2026-12-01 06:30/);
+  assert.match(text, /12-01-2026 06:30/);
   assert.match(text, /<#CDR>/);
   assert.match(text, /updates this temperature/);
   for (const block of view.blocks)

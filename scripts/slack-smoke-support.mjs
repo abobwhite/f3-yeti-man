@@ -304,8 +304,8 @@ export function summaries(messages, config, botId) {
       if (date !== config.date || ![config.time, config.secondaryTime].includes(reference[2]))
         return [];
       const score =
-        /\*Temperature\*: (-?\d+)°F \((\d+) points\)/.exec(text) ??
-        /Actual starting temperature: (-?\d+)°F · (\d+) points per PAX/.exec(text);
+        /\*Temperature\*: (-?\d+)°F \((\d+) points?\)/.exec(text) ??
+        /Actual starting temperature: (-?\d+)°F · (\d+) points? per PAX/.exec(text);
       const id = /Entry ID\*?: ([0-9a-f-]{36})/.exec(text)?.[1];
       const createdBy =
         /Created by\*: \*?<@([A-Z0-9]+)>/.exec(text)?.[1] ??

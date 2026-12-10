@@ -1,4 +1,5 @@
 import type { KnownBlock } from '@slack/types';
+import { displayDates, displayPoints, displayRegionalTimestamp } from '../../shared/date-format.ts';
 import { type ReportType, reportDefinitions } from './competition.ts';
 import type { CompetitionPage } from './reports.ts';
 
@@ -12,17 +13,7 @@ const commands: Record<ReportType, string> = {
 const slackText = (text: string) =>
   text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
 export function reportLocalTime(date: Date, timezone: string) {
-  const parts = new Intl.DateTimeFormat('en-US', {
-    timeZone: timezone,
-    month: 'numeric',
-    day: 'numeric',
-    year: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-    hourCycle: 'h23',
-  }).formatToParts(date);
-  const get = (type: string) => parts.find((p) => p.type === type)?.value;
-  return `${get('month')}-${get('day')}-${get('year')} ${get('hour')}:${get('minute')} ${timezone}`;
+  return displayRegionalTimestamp(date, timezone).replace(' @ ', ' ');
 }
 export function renderCompetitionReport(p: CompetitionPage, shared = false, sharedExpand?: string) {
   const blocks: KnownBlock[] = [];
@@ -42,10 +33,10 @@ export function renderCompetitionReport(p: CompetitionPage, shared = false, shar
     );
   if (p.personal)
     section(
-      `${mention(p.personal.id)} · ${p.personal.points} points${check(p.personal.points)}`,
-      `${slackText(p.personal.label === p.personal.id ? 'Your score' : p.personal.label)} · ${p.personal.points} points${p.personal.points >= 40 ? ' ✅' : ''}`,
+      `${mention(p.personal.id)} · ${displayPoints(p.personal.points)}${check(p.personal.points)}`,
+      `${slackText(p.personal.label === p.personal.id ? 'Your score' : p.personal.label)} · ${displayPoints(p.personal.points)}${p.personal.points >= 40 ? ' ✅' : ''}`,
     );
-  if (p.aoTotal !== undefined) section(`*AO total*: ${p.aoTotal} points`);
+  if (p.aoTotal !== undefined) section(`*AO total*: ${displayPoints(p.aoTotal)}`);
   if (p.query.type !== 'me' && p.total > 20 && p.query.type !== 'aos')
     section(p.expanded ? `_All ${p.total} PAX_` : `_Top 20 of ${p.total} PAX_`);
   if (p.query.type === 'me' && p.expanded)
@@ -65,18 +56,18 @@ export function renderCompetitionReport(p: CompetitionPage, shared = false, shar
     let plain: string;
     if (p.query.type === 'me') {
       const label = aoLabel(row.label, row.id);
-      line = `${label} · ${slackText(row.detail ?? '')} · ${row.points} points${row.url ? ` · <${slackText(row.url)}|View entry>` : ''}`;
-      plain = `${label} · ${slackText(row.detail ?? '')} · ${row.points} points`;
+      line = `${label} · ${slackText(displayDates(row.detail ?? ''))} · ${displayPoints(row.points)}${row.url ? ` · <${slackText(row.url)}|View entry>` : ''}`;
+      plain = `${label} · ${slackText(displayDates(row.detail ?? ''))} · ${displayPoints(row.points)}`;
     } else if (p.query.type === 'aos') {
-      line = `${row.rank}. ${aoLabel(row.label, row.id)} · ${row.points} points`;
+      line = `${row.rank}. ${aoLabel(row.label, row.id)} · ${displayPoints(row.points)}`;
       plain = line;
     } else {
       const score =
         p.query.type === 'cold'
-          ? `${row.cold} entries at ≤32°F${p.aoTotal !== undefined ? ` · ${row.points} AO points · ${row.regionalPoints} total points` : ''}`
+          ? `${row.cold} entries at ≤32°F${p.aoTotal !== undefined ? ` · ${displayPoints(row.points, 'AO')} · ${displayPoints(row.regionalPoints, 'total')}` : ''}`
           : p.query.type === 'ao'
-            ? `${row.points} AO points · ${row.regionalPoints} total points`
-            : `${row.points} points${check(row.points)}`;
+            ? `${displayPoints(row.points, 'AO')} · ${displayPoints(row.regionalPoints, 'total')}`
+            : `${displayPoints(row.points)}${check(row.points)}`;
       line = `${row.rank}. ${mention(row.id)} · ${score}`;
       plain = `${row.rank}. ${slackText(row.label === row.id ? 'PAX' : row.label)} · ${score.replaceAll(':white_check_mark:', '✅')}`;
     }

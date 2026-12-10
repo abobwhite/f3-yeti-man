@@ -1,5 +1,5 @@
 import type { KnownBlock } from '@slack/types';
-import { displayRegionalTimestamp } from '../../shared/date-format.ts';
+import { displayPoints, displayRegionalTimestamp } from '../../shared/date-format.ts';
 import {
   actionBlock,
   button,
@@ -14,9 +14,9 @@ import type { BrowserState } from './browser-state.ts';
 export const browserHomeBlocks = () => [
   { type: 'divider' as const },
   sectionBlock(
-    '*Competition entries*\nBrowse entries, modify individual records, or archive and restore an entry.',
+    '*Entries*\nBrowse entries, modify individual records, or archive and restore an entry.',
   ),
-  actionBlock(button('Browse entries', 'yeti_browser_open')),
+  actionBlock(button('Manage Entries', 'yeti_browser_open')),
 ];
 const option = (label: string, value: string) => ({ text: plainText(label.slice(0, 75)), value });
 function select(label: string, id: string, values: string[], current: string) {
@@ -70,10 +70,7 @@ export function browserView(state: BrowserState, list: AdminEntryList) {
     },
     select('*Status*', 'yeti_browser_status', ['active', 'archived', 'all'], q.status),
     select('*Workout order*', 'yeti_browser_sort', ['newest', 'oldest'], q.sort),
-    actionBlock(
-      button('Clear AO / PAX', 'yeti_browser_clear', state._id),
-      button('Refresh', 'yeti_browser_refresh', state._id),
-    ),
+    actionBlock(button('Clear filters', 'yeti_browser_clear', state._id)),
     sectionBlock(
       list.selectionRequired
         ? 'Select a season to browse entries.'
@@ -81,7 +78,7 @@ export function browserView(state: BrowserState, list: AdminEntryList) {
     ),
     ...list.rows.map(({ entry, season, aoName }) => ({
       ...sectionBlock(
-        `*${escapeSlackText(aoName)}* · ${displayRegionalTimestamp(entry.workoutReference.startAtUtc, entry.workoutReference.timezone)}\n${entry.temperatureSnapshot?.temperatureF ?? entry.temperatureF}°F · ${entry.pointsPerPax} points per PAX · ${entry.paxUserIds.length} PAX${
+        `*${escapeSlackText(aoName)}* · ${displayRegionalTimestamp(entry.workoutReference.startAtUtc, entry.workoutReference.timezone)}\n${entry.temperatureSnapshot?.temperatureF ?? entry.temperatureF}°F · ${displayPoints(entry.pointsPerPax)} · ${entry.paxUserIds.length} PAX${
           entry.paxUserIds.length
             ? ` · ${entry.paxUserIds
                 .slice(0, 3)
@@ -97,11 +94,7 @@ export function browserView(state: BrowserState, list: AdminEntryList) {
       ),
     })),
     ...(!list.rows.length && !list.selectionRequired
-      ? [
-          sectionBlock(
-            'No entries match these filters. Clear AO / PAX or change season and status.',
-          ),
-        ]
+      ? [sectionBlock('No entries match these filters. Clear filters or change season and status.')]
       : []),
     ...(list.nextCursor
       ? [
@@ -119,7 +112,7 @@ export function browserView(state: BrowserState, list: AdminEntryList) {
   return {
     type: 'modal' as const,
     callback_id: 'yeti_browser',
-    title: plainText('Competition entries'),
+    title: plainText('Entries'),
     close: plainText('Close'),
     private_metadata: state._id,
     blocks,
@@ -134,12 +127,13 @@ export function browserDetail(
   return {
     type: 'modal' as const,
     callback_id: 'yeti_browser_detail_view',
-    title: plainText('Competition entry'),
+    submit: plainText('Back'),
+    title: plainText('Entry'),
     close: plainText('Close'),
     private_metadata: state._id,
     blocks: [
       sectionBlock(
-        `*${escapeSlackText(aoName)}*\n${displayRegionalTimestamp(e.workoutReference.startAtUtc, e.workoutReference.timezone)}\n${e.temperatureSnapshot?.temperatureF ?? e.temperatureF}°F · ${e.pointsPerPax} points per PAX\n${escapeSlackText(season.label)} · ${e.status === 'archived' ? 'Archived — excluded from competition' : 'Active'}${season.locked ? ' · 🔒 Locked (read-only)' : ''}`,
+        `*${escapeSlackText(aoName)}*\n${displayRegionalTimestamp(e.workoutReference.startAtUtc, e.workoutReference.timezone)}\n${e.temperatureSnapshot?.temperatureF ?? e.temperatureF}°F · ${displayPoints(e.pointsPerPax)}\n${escapeSlackText(season.label)} · ${e.status === 'archived' ? 'Archived — excluded from competition' : 'Active'}${season.locked ? ' · 🔒 Locked (read-only)' : ''}`,
       ),
       ...sectionParagraphs([
         `*PAX (${e.paxUserIds.length})*: ${e.paxUserIds.map((id) => `<@${id}>`).join(', ') || 'No local attendees'}`,
@@ -165,7 +159,6 @@ export function browserDetail(
             ),
           ]
         : []),
-      actionBlock(button('Back to entries', 'yeti_browser_back', state._id)),
       ...(editable
         ? [
             actionBlock(
@@ -201,7 +194,7 @@ export function lifecycleView(
     type: 'modal' as const,
     callback_id: 'yeti_browser_confirm',
     title: plainText(action === 'archive' ? 'Archive entry' : 'Restore entry'),
-    close: plainText('Cancel'),
+    close: plainText('Back'),
     submit: plainText(action === 'archive' ? 'Confirm archive' : 'Confirm restore'),
     notify_on_close: true,
     private_metadata: JSON.stringify({
@@ -214,7 +207,7 @@ export function lifecycleView(
     blocks: [
       ...(error ? [sectionBlock(escapeSlackText(error))] : []),
       sectionBlock(
-        `*${escapeSlackText(aoName)}*\n${displayRegionalTimestamp(entry.workoutReference.startAtUtc, entry.workoutReference.timezone)}\n${entry.pointsPerPax} points per PAX · ${entry.paxUserIds.length} PAX\n${action === 'archive' ? 'This removes this entry’s competition credit. The entry and its history are retained.' : 'This restores this entry’s competition credit once.'} The F3 Nation App Backblast is unchanged.`,
+        `*${escapeSlackText(aoName)}*\n${displayRegionalTimestamp(entry.workoutReference.startAtUtc, entry.workoutReference.timezone)}\n${displayPoints(entry.pointsPerPax)} · ${entry.paxUserIds.length} PAX\n${action === 'archive' ? 'This removes this entry’s competition credit. The entry and its history are retained.' : 'This restores this entry’s competition credit once.'} The F3 Nation App Backblast is unchanged.`,
       ),
       textInputBlock('reason', 'Reason for this change'),
     ],
@@ -224,13 +217,13 @@ export function browserError(error: unknown) {
   const code = error instanceof Error ? error.message : '';
   if (/FORBIDDEN/.test(code)) return 'Current Yeti Man admin access is required.';
   if (/SCORING_UPDATE/.test(code))
-    return 'A scoring update is in progress. Refresh after it finishes.';
+    return 'A scoring update is in progress. Reopen Manage Entries after it finishes.';
   if (/LOCKED/.test(code)) return 'The season is locked. Entries remain read-only.';
   if (/VERSION|CONFLICT/.test(code))
-    return 'This entry changed. Refresh and review its current values before trying again.';
+    return 'This entry changed. Reopen Manage Entries and review its current values before trying again.';
   if (/EXPIRED/.test(code))
-    return 'This browser view expired or no longer matches. Reopen Browse entries from Home.';
+    return 'This browser view expired or no longer matches. Reopen Manage Entries from Home.';
   if (/FILTER_INVALID/.test(code))
     return 'That filter is unavailable in this workspace. Choose a retained AO or PAX.';
-  return 'The entry was not changed. Reopen Browse entries from Home and try again.';
+  return 'The entry was not changed. Reopen Manage Entries from Home and try again.';
 }

@@ -3,6 +3,11 @@ import type { App, BlockAction } from '@slack/bolt';
 import type { Block, ModalView } from '@slack/types';
 import { z } from 'zod';
 import {
+  displayPoints,
+  displayRegionalTimestamp,
+  displayWorkoutDate,
+} from '../../shared/date-format.ts';
+import {
   actionBlock,
   button,
   inputBlock,
@@ -113,7 +118,7 @@ export function parsePolicyLines(text: string) {
 }
 export function scoringPreviewView(preview: ScoringPreview, _page = 0) {
   const lines = [
-    `Proposal ${preview.policy._id} (revision ${preview.policy.revision}). Expires ${preview.expiresAt.toISOString()}.`,
+    `Proposal ${preview.policy._id} (revision ${preview.policy.revision}). Expires ${displayRegionalTimestamp(preview.expiresAt, 'UTC')}.`,
     'PROPOSED ONLY — applied policy and scores remain unchanged until explicit confirmation. Review the complete impact before confirming application.',
     `Current bands: ${preview.oldBands.map((b) => `${b.minF}..${b.maxF}=${b.points}`).join('; ')}`,
     `Proposed bands: ${preview.policy.bands.map((b) => `${b.minF}..${b.maxF}=${b.points}`).join('; ')}`,
@@ -129,7 +134,7 @@ export function scoringPreviewView(preview: ScoringPreview, _page = 0) {
       ),
       ...s.impact.entries.map(
         (e) =>
-          `${s.selector} · Entry ${e.entryId} (${e.status}): ${e.oldPoints} → ${e.newPoints} points.`,
+          `${s.selector} · Entry ${e.entryId} (${e.status}): ${e.oldPoints} → ${displayPoints(e.newPoints)}.`,
       ),
     ]),
     ...preview.excludedLockedSeasons.map(
@@ -407,7 +412,7 @@ export function registerScoringHomeRuntime(options: {
           ? {
               response_action: 'update',
               view: noticeView(
-                `Applying changes for ${preview.seasonLabel ?? 'selected season'} (${preview.seasonStartDate} → ${preview.seasonEndDate})… This view updates automatically; publication is not complete.`,
+                `Applying changes for ${preview.seasonLabel ?? 'selected season'} (${displayWorkoutDate(preview.seasonStartDate)} → ${displayWorkoutDate(preview.seasonEndDate)})… This view updates automatically; publication is not complete.`,
               ),
             }
           : { response_action: 'clear' },
@@ -477,11 +482,11 @@ export function seasonScoringPreviewView(preview: ScoringPreview, _requestedPage
   const lines = [
     ...(preview.seasonEdit
       ? [
-          `*Season details*\nBefore: ${name} · ${preview.seasonStartDate} → ${preview.seasonEndDate}\nAfter: ${escapeSlackText(preview.seasonEdit.label)} · ${preview.seasonEdit.startDate} → ${preview.seasonEdit.endDate}`,
+          `*Season details*\nBefore: ${name} · ${displayWorkoutDate(preview.seasonStartDate)} → ${displayWorkoutDate(preview.seasonEndDate)}\nAfter: ${escapeSlackText(preview.seasonEdit.label)} · ${displayWorkoutDate(preview.seasonEdit.startDate)} → ${displayWorkoutDate(preview.seasonEdit.endDate)}`,
         ]
       : []),
-    `*Before*\n${preview.oldBands.map((b) => `${b.minF} to ${b.maxF}°F · ${b.points} points`).join('\n')}`,
-    `*After*\n${preview.policy.bands.map((b) => `${b.minF} to ${b.maxF}°F · ${b.points} points`).join('\n')}`,
+    `*Before*\n${preview.oldBands.map((b) => `${b.minF} to ${b.maxF}°F · ${displayPoints(b.points)}`).join('\n')}`,
+    `*After*\n${preview.policy.bands.map((b) => `${b.minF} to ${b.maxF}°F · ${displayPoints(b.points)}`).join('\n')}`,
     ...preview.seasons.flatMap((s) => [
       `*Impact*\n${s.impact.retainedEntries} retained entries (${s.impact.activeEntries} active)\nAttendance points: *${s.impact.oldTotal} → ${s.impact.newTotal}*`,
       ...s.impact.pax.map(
@@ -514,7 +519,7 @@ export function seasonScoringPreviewView(preview: ScoringPreview, _requestedPage
     submit: plainText('Apply changes'),
     blocks: [
       sectionBlock(
-        `*${name}*\n${preview.seasonStartDate} → ${preview.seasonEndDate}\n*Temperature ranges & points*`,
+        `*${name}*\n${displayWorkoutDate(preview.seasonStartDate)} → ${displayWorkoutDate(preview.seasonEndDate)}\n*Temperature ranges & points*`,
       ),
       ...sectionParagraphs(lines),
       ...(preview.editorDraftId
@@ -539,7 +544,7 @@ export function seasonScoringProgressView(operation: Recalculation) {
     close: plainText('Close'),
     blocks: [
       sectionBlock(
-        `*${escapeSlackText(operation.seasonLabel ?? 'Selected season')}*\n${operation.seasonStartDate} → ${operation.seasonEndDate}\n*Temperature ranges & points*`,
+        `*${escapeSlackText(operation.seasonLabel ?? 'Selected season')}*\n${displayWorkoutDate(operation.seasonStartDate)} → ${displayWorkoutDate(operation.seasonEndDate)}\n*Temperature ranges & points*`,
       ),
       sectionBlock(
         result

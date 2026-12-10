@@ -393,8 +393,8 @@ test('readback handles Slack-flattened fallback text and the concise regional su
 test('collapsed UX3 summary readback uses complete fallback for audit, bold users and timezone', () => {
   const c = config();
   const id = crypto.randomUUID();
-  const body = `*Yeti Man Entry*\n*AO* · 11-28-2026 · ${c.time}\n*Temperature*: 20°F (2 points)\n*PAX*: *<@UALPHA>*, *<@UBETA>*`;
-  const text = `${body}\n    *Created by*: *<@UALPHA>* · 11-29-2026 @ 12:00:00\n    *Last modified by*: *<@UBETA>* · 11-29-2026 @ 12:00:00\n    *Entry ID*: ${id}\n    *Timezone*: UTC`;
+  const body = `*Yeti Man Entry*\n*AO* · 11-28-2026 · ${c.time} UTC\n*Temperature*: 20°F (1 point)\n*PAX*: *<@UALPHA>*, *<@UBETA>*`;
+  const text = `${body}\n    *Created by*: *<@UALPHA>* · 11-29-2026 @ 12:00 UTC\n    *Last modified by*: *<@UBETA>* · 11-29-2026 @ 12:00 UTC\n    *Entry ID*: ${id}\n    *Timezone*: UTC`;
   const entries = summaries(
     [
       {
@@ -413,7 +413,7 @@ test('collapsed UX3 summary readback uses complete fallback for audit, bold user
     entryId: id,
     time: c.time,
     temperature: 20,
-    points: 2,
+    points: 1,
     pax: ['UALPHA', 'UBETA'],
     createdBy: 'UALPHA',
     updatedBy: 'UBETA',

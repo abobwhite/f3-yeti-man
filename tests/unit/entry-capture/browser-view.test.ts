@@ -80,7 +80,7 @@ function fixture() {
 }
 test('browser keeps complete lists unified until Slack capacity and clearly labels filters/status/locks', () => {
   const { state, list } = fixture();
-  assert.ok(JSON.stringify(browserHomeBlocks()).includes('Browse entries'));
+  assert.ok(JSON.stringify(browserHomeBlocks()).includes('Manage Entries'));
   const view = browserView(state, list);
   assert.ok(!JSON.stringify(view).includes('Continue list'));
   const full = browserView(state, {
@@ -152,4 +152,19 @@ test('details hide mutations on locked/pending seasons and only allow restore fo
     'OTHER',
   ])
     assert.ok(browserError(new Error(code)).length > 20);
+});
+
+test('admin entry presentation uses requested names, concise scores and footer navigation', () => {
+  const { state, row, list } = fixture();
+  row.entry.pointsPerPax = 1;
+  assert.match(JSON.stringify(browserHomeBlocks()), /Manage Entries/);
+  assert.equal(browserView(state, list).title.text, 'Entries');
+  assert.ok(!JSON.stringify(browserView(state, list)).includes('Refresh'));
+  assert.match(JSON.stringify(browserView(state, list)), /Clear filters/);
+  const detail = browserDetail(state, row);
+  assert.equal(detail.title.text, 'Entry');
+  assert.equal(detail.submit.text, 'Back');
+  assert.match(JSON.stringify(detail), /1 point/);
+  assert.ok(!JSON.stringify(detail).includes('per PAX'));
+  assert.equal(lifecycleView(state._id, row, 'test').close.text, 'Back');
 });

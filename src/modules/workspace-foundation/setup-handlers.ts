@@ -1,6 +1,7 @@
 import type { App, BlockAction } from '@slack/bolt';
 import type { Block, ModalView } from '@slack/types';
 import { z } from 'zod';
+import { displayWorkoutDate } from '../../shared/date-format.ts';
 import { plainText, sectionBlock } from '../../shared/slack-blocks.ts';
 import type { createConfigurationProvider } from './configuration.ts';
 import { wizardNotice } from './configuration-wizard/errors.ts';
@@ -189,11 +190,18 @@ export function registerSetupHandlers(options: {
       const query = body.value.trim().toLowerCase();
       await ack({
         options: draft.content.seasons
-          .filter((s) => `${s.label} ${s.startDate} ${s.endDate}`.toLowerCase().includes(query))
+          .filter((s) =>
+            `${s.label} ${displayWorkoutDate(s.startDate)} ${displayWorkoutDate(s.endDate)}`
+              .toLowerCase()
+              .includes(query),
+          )
           .slice(0, 100)
           .map((s) => ({
             text: plainText(
-              `${s.label || 'New season'} · ${s.startDate} → ${s.endDate}`.slice(0, 75),
+              `${s.label || 'New season'} · ${displayWorkoutDate(s.startDate)} → ${displayWorkoutDate(s.endDate)}`.slice(
+                0,
+                75,
+              ),
             ),
             value: s.id,
           })),

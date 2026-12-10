@@ -536,7 +536,7 @@ test('unified season impact identifies readable context, before/after ranges, al
     JSON.stringify(seasonScoringPreviewView(p, page)),
   ).join('\n');
   assert.match(content, /Winter &amp; cold/);
-  assert.match(content, /2026-12-01.*2027-02-28/);
+  assert.match(content, /12-01-2026.*02-28-2027/);
   assert.match(content, /Before/);
   assert.match(content, /After/);
   assert.match(content, /UPAX29/);

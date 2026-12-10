@@ -82,11 +82,13 @@ test('signed Home browser, filters, private correction, Cancel and audited archi
       });
       assert.equal(response.status, 200);
       await eventually(() =>
-        action_id === 'yeti_browser_open'
+        ['yeti_browser_open', 'yeti_browser_modify', 'yeti_browser_lifecycle'].includes(action_id)
           ? [...s.views.entries()].some(
               ([id, next]) =>
                 !previousIds.has(id) &&
                 (next.callback_id === 'yeti_browser' ||
+                  next.callback_id === 'yeti_browser_confirm' ||
+                  next.callback_id === 'yeti_manual_submit' ||
                   JSON.stringify(next.blocks).includes('"type":"alert"')),
             )
           : !!v && s.views.get(String(v.id))?.hash !== previousHash,
@@ -119,10 +121,25 @@ test('signed Home browser, filters, private correction, Cancel and audited archi
     const target = JSON.stringify({ stateId: remembered, entryId: saved.entryId });
     await action('yeti_browser_detail', target);
     assert.match(JSON.stringify(current()), /PAX/);
+    const detailFooter = requireCurrent();
+    assert.deepEqual(detailFooter.submit, { type: 'plain_text', text: 'Back' });
+    const backResponse = await s.payload('view_submission', 'UADMIN', {
+      view: { ...detailFooter, state: { values: {} } },
+    });
+    assert.equal(backResponse.status, 200);
+    await eventually(() => s.views.get(String(detailFooter.id))?.callback_id === 'yeti_browser');
+    await action('yeti_browser_detail', target);
+
     await action('yeti_browser_lifecycle', target);
     const cancel = requireCurrent();
     assert.match(JSON.stringify(cancel), /Confirm archive/);
+    assert.deepEqual(cancel.close, { type: 'plain_text', text: 'Back' });
+    assert.ok(cancel.previous_view_id);
     await s.payload('view_closed', 'UADMIN', { view: cancel });
+    assert.equal(
+      s.views.get(String(cancel.previous_view_id))?.callback_id,
+      'yeti_browser_detail_view',
+    );
     assert.equal((await s.runtime.entries.getEntry(c, saved.entryId)).status, 'active');
     const missing = await s.payload('view_submission', 'UADMIN', {
       view: { ...cancel, state: { values: { reason: { value: { value: '' } } } } },

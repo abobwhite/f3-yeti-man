@@ -207,8 +207,10 @@ export function registerManualCapture(options: {
           draft.version === meta.version &&
           draft.expiresAt > new Date() &&
           body.block_id === `time_${draft.timeGeneration}`
-        )
-          choices = timeSuggestions(body.value, draft.values.localStartTime);
+        ) {
+          const config = await options.configuration.assertConfigured(context);
+          choices = timeSuggestions(body.value, draft.values.localStartTime, config.timezone);
+        }
       }
     } catch {
       /* Expired, stale and unavailable forms receive no suggestions. */

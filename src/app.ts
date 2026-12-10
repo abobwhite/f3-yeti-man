@@ -142,6 +142,7 @@ import { settingsHomeBlocks } from './modules/workspace-foundation/settings-home
 import { setupHome } from './modules/workspace-foundation/setup-home.ts';
 import { createTenantSlackClients } from './modules/workspace-foundation/tenant-slack.ts';
 import { createTokenCipher } from './modules/workspace-foundation/token-crypto.ts';
+import { displayWorkoutDate } from './shared/date-format.ts';
 import { readRuntimeConfig } from './shared/runtime-config.ts';
 import { actionBlock, button, plainText, sectionBlock } from './shared/slack-blocks.ts';
 
@@ -1035,7 +1036,7 @@ operationHandlers['manual-entry-save'] = registerManualCapture({
       const message =
         state && !matchesAdminQuery(state.query, { ...entry, aoId: entry.workoutReference.aoId })
           ? 'Entry saved. It no longer matches your browser filters. Your filters are retained.'
-          : 'Entry saved. Browse entries keeps your filters and refreshes its workout-time order; the entry’s position may have changed.';
+          : 'Entry saved. Manage Entries keeps your filters and refreshes its workout-time order; the entry’s position may have changed.';
       await publishAdminOutcome(c, message, action);
     } catch {
       /* Individual PAX edits do not publish admin Home. */
@@ -1171,7 +1172,7 @@ operationHandlers['configuration-save'] = registerConfigurationRuntime({
       close: plainText('Cancel'),
       blocks: [
         sectionBlock(
-          `*${selected?.label}* · ${selected?.startDate} → ${selected?.endDate}\nCalculating the impact of these temperature ranges and points… This view updates automatically.`,
+          `*${selected?.label}* · ${displayWorkoutDate(selected?.startDate)} → ${displayWorkoutDate(selected?.endDate)}\nCalculating the impact of these temperature ranges and points… This view updates automatically.`,
         ),
       ],
     };
