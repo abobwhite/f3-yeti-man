@@ -34,6 +34,10 @@ type Dependencies = {
   db: Db;
   foundation: {
     readScoringPolicy?: PolicyReader;
+    withAdminCommit?<T>(
+      context: WorkspaceContext,
+      action: (session: ClientSession) => Promise<T>,
+    ): Promise<T>;
     assertActive(context: WorkspaceContext, session?: ClientSession): Promise<unknown>;
     fenceActive(context: WorkspaceContext, session: ClientSession): Promise<void>;
     readConfigured?(context: WorkspaceContext, session: ClientSession): Promise<ReadyConfiguration>;
@@ -250,133 +254,135 @@ export function createEntryProvider({
       const deadline = Date.now() + 10_000;
       let attempts = 0;
       try {
-        return await session.withTransaction(
-          async () => {
-            assertSaveRetryAllowed(++attempts, deadline, Date.now());
-            // No remote calls inside this retryable transaction.
-            await foundation.fenceActive(context, session);
-            const priorReceipt = await repository.receipt(context, operationKey, session);
-            if (priorReceipt) {
-              assertReceiptMatches(priorReceipt, context.actorUserId, payloadHash);
-              return priorReceipt;
-            }
-            const config = await foundation.assertConfigured(
-              context,
-              expectedConfigurationRevision,
-              session,
-            );
-            const before = input.entryId
-              ? await repository.get(context, input.entryId, session)
-              : null;
-            assertEditableEntry(before, input, expectedVersion);
-            const facts = validateWorkoutReference(
-              input.reference,
-              new Set(
-                config.aos
-                  .filter((item) => item.active || before?.workoutReference.aoId === item.aoId)
-                  .map((item) => item.aoId),
-              ),
-              new Set(input.reference.paxUserIds),
-              now(),
-            );
-            let season = await seasons.byDate(
-              context.teamId,
-              context.regionId,
-              facts.workoutReference.localDate,
-              session,
-            );
-            assertSeasonEligibility(season, config.timezone, facts.workoutReference.timezone);
-            if (!season) throw new Error('WORKOUT_OUTSIDE_CONFIGURED_SEASONS');
-            const migratedSeason = await migrateSeasonPolicy(
-              db,
-              context,
-              season,
-              config,
-              session,
-              foundation.readScoringPolicy,
-            );
-            season = migratedSeason;
-            const seasonConfig = seasonPolicyConfiguration(config, migratedSeason.scoring);
-            await fenceOpenSeasons(
-              seasons,
-              context,
-              [season.seasonId, ...(before ? [before.seasonId] : [])],
-              session,
-              async () => {},
-            );
-            if (
-              input.reviewedScoring &&
-              (input.reviewedScoring.seasonId !== season.seasonId ||
-                input.reviewedScoring.scoringPolicyId !== seasonConfig.scoringPolicyId ||
-                input.reviewedScoring.scoringPolicyRevision !== seasonConfig.scoringPolicyRevision)
-            )
-              throw new Error('REVIEW_SCORING_POLICY_REQUIRED');
-            const collision =
-              (input.source ? await repository.bySource(context, input.source, session) : null) ??
-              (await repository.byReference(context, facts.workoutReference, session));
-            const timestamp = now();
-            const duplicate = duplicateEntry(before, collision);
-            if (duplicate) {
-              const receipt: SaveReceipt = {
-                teamId: context.teamId,
-                regionId: context.regionId,
-                operationKey,
-                actorUserId: context.actorUserId,
-                payloadHash,
-                entryId: duplicate.entryId,
-                version: duplicate.version,
-                outcome: 'duplicate',
-                committedAt: timestamp,
-              };
-              await repository.recordReceipt(context, receipt, session);
-              return receipt;
-            }
-            const after = buildSavedEntry(
-              context,
-              before,
-              facts,
-              input,
-              temperatureF,
-              seasonConfig,
-              season.seasonId,
-              timestamp,
-            );
-            if (season.publishedScoring) {
-              if (
-                season.publishedScoring.scoringPolicyId !== seasonConfig.scoringPolicyId ||
-                season.publishedScoring.scoringPolicyRevision !== seasonConfig.scoringPolicyRevision
-              )
-                throw new Error('SEASON_POLICY_CATCHUP_REQUIRED');
-              after.generationId = season.publishedScoring.generationId;
-            }
-            const entryId = after.entryId;
+        const commit = async (session: ClientSession) => {
+          assertSaveRetryAllowed(++attempts, deadline, Date.now());
+          // No remote calls inside this retryable transaction.
+          await foundation.fenceActive(context, session);
+          const priorReceipt = await repository.receipt(context, operationKey, session);
+          if (priorReceipt) {
+            assertReceiptMatches(priorReceipt, context.actorUserId, payloadHash);
+            return priorReceipt;
+          }
+          const config = await foundation.assertConfigured(
+            context,
+            expectedConfigurationRevision,
+            session,
+          );
+          const before = input.entryId
+            ? await repository.get(context, input.entryId, session)
+            : null;
+          assertEditableEntry(before, input, expectedVersion);
+          const facts = validateWorkoutReference(
+            input.reference,
+            new Set(
+              config.aos
+                .filter((item) => item.active || before?.workoutReference.aoId === item.aoId)
+                .map((item) => item.aoId),
+            ),
+            new Set(input.reference.paxUserIds),
+            now(),
+          );
+          let season = await seasons.byDate(
+            context.teamId,
+            context.regionId,
+            facts.workoutReference.localDate,
+            session,
+          );
+          assertSeasonEligibility(season, config.timezone, facts.workoutReference.timezone);
+          if (!season) throw new Error('WORKOUT_OUTSIDE_CONFIGURED_SEASONS');
+          const migratedSeason = await migrateSeasonPolicy(
+            db,
+            context,
+            season,
+            config,
+            session,
+            foundation.readScoringPolicy,
+          );
+          season = migratedSeason;
+          const seasonConfig = seasonPolicyConfiguration(config, migratedSeason.scoring);
+          await fenceOpenSeasons(
+            seasons,
+            context,
+            [season.seasonId, ...(before ? [before.seasonId] : [])],
+            session,
+            async () => {},
+          );
+          if (
+            input.reviewedScoring &&
+            (input.reviewedScoring.seasonId !== season.seasonId ||
+              input.reviewedScoring.scoringPolicyId !== seasonConfig.scoringPolicyId ||
+              input.reviewedScoring.scoringPolicyRevision !== seasonConfig.scoringPolicyRevision)
+          )
+            throw new Error('REVIEW_SCORING_POLICY_REQUIRED');
+          const collision =
+            (input.source ? await repository.bySource(context, input.source, session) : null) ??
+            (await repository.byReference(context, facts.workoutReference, session));
+          const timestamp = now();
+          const duplicate = duplicateEntry(before, collision);
+          if (duplicate) {
             const receipt: SaveReceipt = {
               teamId: context.teamId,
               regionId: context.regionId,
               operationKey,
               actorUserId: context.actorUserId,
               payloadHash,
-              entryId,
-              version: after.version,
-              outcome: 'saved',
+              entryId: duplicate.entryId,
+              version: duplicate.version,
+              outcome: 'duplicate',
               committedAt: timestamp,
             };
-            await repository.save(context, before, after, session);
-            await repository.recordEffects(
-              context,
-              before,
-              after,
-              receipt,
-              input.reason,
-              ao.channelId,
-              input.source,
-              session,
-            );
             await repository.recordReceipt(context, receipt, session);
             return receipt;
-          },
-          { maxCommitTimeMS: 5000 },
-        );
+          }
+          const after = buildSavedEntry(
+            context,
+            before,
+            facts,
+            input,
+            temperatureF,
+            seasonConfig,
+            season.seasonId,
+            timestamp,
+          );
+          if (season.publishedScoring) {
+            if (
+              season.publishedScoring.scoringPolicyId !== seasonConfig.scoringPolicyId ||
+              season.publishedScoring.scoringPolicyRevision !== seasonConfig.scoringPolicyRevision
+            )
+              throw new Error('SEASON_POLICY_CATCHUP_REQUIRED');
+            after.generationId = season.publishedScoring.generationId;
+          }
+          const entryId = after.entryId;
+          const receipt: SaveReceipt = {
+            teamId: context.teamId,
+            regionId: context.regionId,
+            operationKey,
+            actorUserId: context.actorUserId,
+            payloadHash,
+            entryId,
+            version: after.version,
+            outcome: 'saved',
+            committedAt: timestamp,
+          };
+          await repository.save(context, before, after, session);
+          await repository.recordEffects(
+            context,
+            before,
+            after,
+            receipt,
+            input.reason,
+            ao.channelId,
+            input.source,
+            session,
+          );
+          await repository.recordReceipt(context, receipt, session);
+          return receipt;
+        };
+        if (input.adminBrowser) {
+          if (!foundation.withAdminCommit) throw new Error('NOT_FOUND_OR_FORBIDDEN');
+          return await foundation.withAdminCommit(context, commit);
+        }
+        return await session.withTransaction(() => commit(session), { maxCommitTimeMS: 5000 });
       } catch (error) {
         if (error instanceof MongoServerError) throw new Error('ENTRY_SAVE_CONFLICT_RETRY');
         throw error;

@@ -1,5 +1,6 @@
 import type { App, BlockAction } from '@slack/bolt';
 import { z } from 'zod';
+import { displayPoints, displayWorkoutDate } from '../../shared/date-format.ts';
 import {
   actionBlock,
   button,
@@ -39,7 +40,7 @@ export function seasonAdminHomeBlocks(seasons: Season[], _requestedPage = 0) {
     ...(seasons.length
       ? ordered.map((s) => ({
           ...sectionBlock(
-            `*${escapeSlackText(s.label)}* | ${s.startDate} | ${s.endDate} | ${s.locked ? '🔒 Locked' : ''}`,
+            `*${escapeSlackText(s.label)}* | ${displayWorkoutDate(s.startDate)} | ${displayWorkoutDate(s.endDate)} | ${s.locked ? '🔒 Locked' : ''}`,
           ),
           accessory: button('Modify', 'yeti_settings_season', s.seasonId),
         }))
@@ -64,7 +65,7 @@ export function seasonLockView(preview: LockPreview, _page = 0) {
         ),
         ...impact.entries.map(
           (entry) =>
-            `Entry ${entry.entryId} (${entry.status}): ${entry.oldPoints} → ${entry.newPoints} points.`,
+            `Entry ${entry.entryId} (${entry.status}): ${entry.oldPoints} → ${displayPoints(entry.newPoints)}.`,
         ),
       ]
     : [];
@@ -84,7 +85,7 @@ export function seasonLockView(preview: LockPreview, _page = 0) {
     ),
     blocks: [
       sectionBlock(
-        `${escapeSlackText(season.label)} (${escapeSlackText(season.selector)})\n${season.startDate}–${season.endDate} · ${escapeSlackText(season.timezone)} · Currently ${season.locked ? 'locked' : 'open'}`,
+        `${escapeSlackText(season.label)} (${escapeSlackText(season.selector)})\n${displayWorkoutDate(season.startDate)}–${displayWorkoutDate(season.endDate)} · ${escapeSlackText(season.timezone)} · Currently ${season.locked ? 'locked' : 'open'}`,
       ),
       sectionBlock(
         `${preview.activeEntries} active entries; ${preview.archivedEntries} archived entries; ${preview.pendingDrafts} pending drafts.\n${preview.locked ? 'Locking blocks all entry changes, including pending drafts. Pending drafts do not prevent confirmation.' : 'Unlocking permits entry changes. An outdated scoring policy requires the reviewed scoring catch-up workflow before reopening.'}`,
@@ -152,7 +153,7 @@ export function registerSeasonHomeRuntime(options: {
       await ack({
         options: seasons.map((season) => ({
           text: plainText(
-            `${season.selector} · ${season.locked ? 'Locked' : 'Open'} · ${season.startDate}–${season.endDate}`.slice(
+            `${season.selector} · ${season.locked ? 'Locked' : 'Open'} · ${displayWorkoutDate(season.startDate)}–${displayWorkoutDate(season.endDate)}`.slice(
               0,
               75,
             ),

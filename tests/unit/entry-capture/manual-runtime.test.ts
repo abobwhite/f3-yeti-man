@@ -128,6 +128,10 @@ function setup() {
       },
     } as never,
     configuration: {
+      async assertConfigured() {
+        if (!ready) throw new Error('SETUP_REQUIRED');
+        return f.config;
+      },
       async getSetupStatus() {
         return { ready, missingSettings: ready ? [] : ['Competition start/end dates'] };
       },
@@ -370,6 +374,10 @@ test('time option requests return quarter hours and precise searches only for a 
   assert.equal((h.responses.at(-1) as { options: unknown[] }).options.length, 96);
   await h.invoke('options:manual_field', { body: { ...body, value: '05:31' } });
   assert.equal((h.responses.at(-1) as { options: { value: string }[] }).options[0].value, '05:31');
+  assert.equal(
+    (h.responses.at(-1) as { options: { text: { text: string } }[] }).options[0].text.text,
+    '05:31 UTC',
+  );
   for (const bad of [
     { ...body, block_id: 'time_99' },
     { ...body, view: { private_metadata: 'bad' } },

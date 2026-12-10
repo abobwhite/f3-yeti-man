@@ -72,7 +72,7 @@ test('reports are brief, mention PAX, use local time and hide implementation IDs
   assert.match(text, /\*Yeti Man Leaderboard - St. Charles\*/);
   assert.match(text, /1\. <@UA> · 40 points :white_check_mark:/);
   assert.match(text, /\*Season\*: 2026 - 2027/);
-  assert.match(text, /\*As of\*: 12-9-2026 19:06 America\/Chicago/);
+  assert.match(text, /\*As of\*: 12-09-2026 19:06 America\/Chicago/);
   for (const phrase of [
     'Scoring',
     'revision',
@@ -188,7 +188,7 @@ test('errors expose guidance without provider details and share status never inv
 test('As of uses the configured timezone including daylight saving and date rollover', () => {
   assert.equal(
     reportLocalTime(new Date('2026-07-10T01:06:00Z'), 'America/Chicago'),
-    '7-9-2026 20:06 America/Chicago',
+    '07-09-2026 20:06 America/Chicago',
   );
   assert.equal(reportLocalTime(new Date('2026-12-10T00:00:00Z'), 'UTC'), '12-10-2026 00:00 UTC');
 });
@@ -203,4 +203,19 @@ test('shared Top 20 exposes only Show All, while full and AO shared results have
       renderCompetitionReport({ ...top, query: { type: 'aos' } }, true, 'public-token'),
     ).includes('yeti_report_public_expand'),
   );
+});
+
+test('all point reports use singular counts, including AO and total qualifiers', () => {
+  for (const type of ['leaderboard', 'aos', 'ao', 'cold', 'me'] as const) {
+    const p = {
+      ...page,
+      query: { type },
+      rows: [{ ...page.rows[0], points: 1, regionalPoints: 1 }],
+      aoTotal: 1,
+      ...(type === 'me' ? { personal: { ...page.rows[0], points: 1, remaining: 39 } } : {}),
+    };
+    const result = renderCompetitionReport(p);
+    assert.doesNotMatch(JSON.stringify(result), /1 (?:AO |total )?points\b/);
+    assert.match(JSON.stringify(result), /1 (?:AO |total )?point\b/);
+  }
 });

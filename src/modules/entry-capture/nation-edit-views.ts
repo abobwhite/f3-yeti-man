@@ -1,5 +1,6 @@
 import type { Block, KnownBlock, ModalView } from '@slack/types';
 import { z } from 'zod';
+import { displayPoints, displayWorkoutDate } from '../../shared/date-format.ts';
 import {
   actionBlock,
   button,
@@ -83,7 +84,7 @@ export function nationTemperatureView(
     metadata,
     [
       sectionBlock(
-        `*${escapeSlack(aoName)}* · ${date}\nEnter the actual air temperature. Save updates the temperature in the F3 Nation App and updates Yeti Man points. Unchanged values leave the weather as it is.`,
+        `*${escapeSlack(aoName)}* · ${displayWorkoutDate(date)}\nEnter the actual air temperature. Save updates the temperature in the F3 Nation App and updates Yeti Man points. Unchanged values leave the weather as it is.`,
       ),
       {
         ...textInputBlock(
@@ -104,9 +105,9 @@ export function nationConfirmationView(
 ) {
   const { impact, workout, request } = preview;
   const body = [
-    `*${escapeSlack(workout.base.aoName)}* · ${workout.base.localDate} ${workout.base.localStartTime} ${escapeSlack(workout.base.timezone)}`,
+    `*${escapeSlack(workout.base.aoName)}* · ${displayWorkoutDate(workout.base.localDate)} ${workout.base.localStartTime} ${escapeSlack(workout.base.timezone)}`,
     `*Temperature*: ${impact.temperatureF}°F${Number.isInteger(impact.temperatureF) ? '' : ` · scored as ${impact.scoringTemperatureF}°F`}`,
-    `*Points per PAX*: ${impact.pointsPerPax}`,
+    `*Score*: ${displayPoints(impact.pointsPerPax)}`,
     `*Result channel*: <#${workout.base.destinationChannelId ?? workout.base.source.channelId}>`,
     `*Local PAX*: ${
       impact.paxUserIds.length
@@ -118,7 +119,7 @@ export function nationConfirmationView(
     }`,
     ...(impact.before
       ? [
-          `*Previously saved*: ${impact.before.workoutReference.localDate} ${impact.before.workoutReference.localStartTime} ${escapeSlack(impact.before.workoutReference.timezone)} · ${impact.before.temperatureSnapshot?.temperatureF ?? impact.before.temperatureF}°F · ${impact.before.pointsPerPax} points per PAX · ${impact.before.paxUserIds.length} PAX. The previous revision is retained.`,
+          `*Previously saved*: ${displayWorkoutDate(impact.before.workoutReference.localDate)} ${impact.before.workoutReference.localStartTime} ${escapeSlack(impact.before.workoutReference.timezone)} · ${impact.before.temperatureSnapshot?.temperatureF ?? impact.before.temperatureF}°F · ${displayPoints(impact.before.pointsPerPax)} · ${impact.before.paxUserIds.length} PAX. The previous revision is retained.`,
         ]
       : []),
     request.temperatureF !== undefined &&

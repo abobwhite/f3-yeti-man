@@ -165,7 +165,7 @@ test('draft lifecycle rejects expired, cancelled, queued and stale actions', () 
 test('editor uses private modal widgets, fixed text and finite configured options without truncating PAX', () => {
   const f = manualFixture();
   const fixed = editorView(f.draft, f.config);
-  assert.match(JSON.stringify(fixed), /2 points per PAX/);
+  assert.match(JSON.stringify(fixed), /2 points/);
   assert.equal(fixed.type, 'modal');
   assert.equal(fixed.notify_on_close, true);
   assert.equal(

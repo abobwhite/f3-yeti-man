@@ -221,3 +221,9 @@ See [the complete issue index](implementation-tasks.md) and [execution plan](../
 | [T44B #51](https://github.com/abobwhite/f3-yeti-man/issues/51) | Prepare monitored backups and a tested isolated restore procedure | COMMON-07 |
 | [C5 #52](https://github.com/abobwhite/f3-yeti-man/issues/52) | Verify the complete non-scheduled V1 feature set | COMMON-02, COMMON-06, COMMON-07 |
 | [C7 #62](https://github.com/abobwhite/f3-yeti-man/issues/62) | Verify production readiness, regional isolation and recovery on the selected host | COMMON-01, COMMON-02, COMMON-03, COMMON-04, COMMON-05, COMMON-06, COMMON-07 |
+
+## Confirmed display override — December 10, 2026
+
+App-authored calendar dates use MM-DD-YYYY; times use 24-hour HH:mm with their applicable timezone, without seconds. Exception: channel entry summaries omit timezone information in compact content, expanded audit details, archive notices and fallback text while retaining the correct local date/time conversion. Stored facts, external API data, audit instants and Slack datepicker values retain their existing ISO contracts. Slack owns the locale-dependent display of native date controls. A count of one uses “point”; other counts use “points”, including admin views and reports. Admin entry scores omit “per PAX”.
+
+Home uses Entries → Manage Entries, with Entries/Entry modal titles, Clear filters, and no Entries Refresh control. Read-only entry details use the native submit footer for Back beside Close. Archive/restore and manual-edit children use a pushed view with native close-label Back beside their confirmation/Save control, preserving discard/leave handling and the parent view. Slack permits two footer controls; an additional third Back button cannot coexist with both Cancel and Save on a root modal. Temperature instructions distinguish permitted negative bounds from nonnegative point awards.

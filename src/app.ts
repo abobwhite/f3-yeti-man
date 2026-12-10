@@ -3,6 +3,9 @@ import { defaultCallbackFailure } from '@slack/oauth';
 import { WebClient } from '@slack/web-api';
 import { config } from 'dotenv';
 import { createDevConfigurationSeed, loadDevSeed } from './dev/configuration-seed.ts';
+import { registerAdminBrowser } from './modules/entry-capture/admin-browser.ts';
+import { createBrowserState } from './modules/entry-capture/browser-state.ts';
+import { browserHomeBlocks } from './modules/entry-capture/browser-view.ts';
 import { createDraftRepository, provisionDraftIndexes } from './modules/entry-capture/drafts.ts';
 import { createManualCapture } from './modules/entry-capture/manual-command.ts';
 import { registerManualCapture } from './modules/entry-capture/manual-runtime.ts';
@@ -28,6 +31,8 @@ import {
 import { startSummaryWorker } from './modules/entry-capture/summary-delivery.ts';
 import { createSummaryRuntime } from './modules/entry-capture/summary-runtime.ts';
 import { createAdminConfiguration } from './modules/entry-ledger/admin-configuration.ts';
+import { createAdminEntries } from './modules/entry-ledger/admin-entries.ts';
+import { matchesAdminQuery } from './modules/entry-ledger/admin-entry-rules.ts';
 import { createEntryProvider } from './modules/entry-ledger/entries.ts';
 import { provisionEntryIndexes } from './modules/entry-ledger/indexes.ts';
 import { createNationEntryProvider } from './modules/entry-ledger/nation-entries.ts';
@@ -68,7 +73,7 @@ import {
 import { createSourceInbox, provisionIngestionIndexes } from './modules/f3-ingestion/inbox.ts';
 import { createManualLinkRefresh } from './modules/f3-ingestion/manual-link-refresh.ts';
 import { createManualNationWorkouts } from './modules/f3-ingestion/manual-workouts.ts';
-import { createSlackReportLabelLookup } from './modules/reporting/labels.ts';
+import { createReportLabels, createSlackReportLabelLookup } from './modules/reporting/labels.ts';
 import {
   createCompetitionReports,
   provisionCompetitionReportIndexes,
@@ -137,6 +142,7 @@ import { settingsHomeBlocks } from './modules/workspace-foundation/settings-home
 import { setupHome } from './modules/workspace-foundation/setup-home.ts';
 import { createTenantSlackClients } from './modules/workspace-foundation/tenant-slack.ts';
 import { createTokenCipher } from './modules/workspace-foundation/token-crypto.ts';
+import { displayWorkoutDate } from './shared/date-format.ts';
 import { readRuntimeConfig } from './shared/runtime-config.ts';
 import { actionBlock, button, plainText, sectionBlock } from './shared/slack-blocks.ts';
 
@@ -433,6 +439,7 @@ async function adminPanelBlocks(context: WorkspaceContext, seasonPage = 0) {
   return [
     ...(config ? settingsHomeBlocks(config, admins.adminUserIds) : adminSettingsHomeBlocks()),
     ...seasonAdminHomeBlocks(catalog, seasonPage),
+    ...(config ? browserHomeBlocks() : []),
   ];
 }
 async function publishAdminOutcome(
@@ -617,6 +624,7 @@ export const entries = createEntryProvider({
     assertConfigured: configuration.assertConfigured,
     readConfigured: configuration.readConfigured,
     readScoringPolicy: configuration.readScoringPolicy,
+    withAdminCommit: workspaceContexts.withAdminCommit,
   },
   slack: tenantSlack.channels,
 });
@@ -878,6 +886,7 @@ export const manualCapture = createManualCapture({
   assertActive: workspaceContexts.assertActive,
   enqueue: operations.enqueue,
   entryLink: summaries.delivery.currentLink,
+  requireAdmin: workspaceContexts.requireAdmin,
 });
 // Remote message outcomes are owned by the durable receipt worker, not SDK retries.
 const privateReceiptSlack = new WebClient(undefined, {
@@ -992,7 +1001,47 @@ const reportRuntime = registerReportRuntime({
   authorize: authorizeReportDestination,
   assertReady: configuration.assertConfigured,
 });
+const adminEntries = createAdminEntries({
+  db: database.db,
+  client: database.client,
+  contexts: workspaceContexts,
+  readConfigured: configuration.readConfigured,
+  authorizeMember: async (c) =>
+    requireMember(c, c.actorUserId, await tenantSlack.channels(c), workspaceContexts.assertActive),
+});
+const browserStates = createBrowserState(database.db);
+operationHandlers['entry-lifecycle'] = registerAdminBrowser({
+  app,
+  ledger: adminEntries,
+  states: browserStates,
+  capture: manualCapture,
+  resolve: resolveReportContext,
+  requireAdmin: workspaceContexts.requireAdmin,
+  openNation: nationEditor.openEntry,
+  enqueue: operations.enqueue,
+  publish: async (c, outcome) =>
+    outcome ? publishAdminOutcome(c, outcome.message, outcome.action) : queueHome(c),
+  labels: createReportLabels(database.db, createSlackReportLabelLookup(tenantSlack.channels)),
+});
 operationHandlers['manual-entry-save'] = registerManualCapture({
+  browserChanged: async (c, saved) => {
+    try {
+      await workspaceContexts.requireAdmin(c);
+      if (!saved) {
+        await queueHome(c);
+        return;
+      }
+      const { entry, action } = saved;
+      const state = await browserStates.latest(c);
+      const message =
+        state && !matchesAdminQuery(state.query, { ...entry, aoId: entry.workoutReference.aoId })
+          ? 'Entry saved. It no longer matches your browser filters. Your filters are retained.'
+          : 'Entry saved. Manage Entries keeps your filters and refreshes its workout-time order; the entry’s position may have changed.';
+      await publishAdminOutcome(c, message, action);
+    } catch {
+      /* Individual PAX edits do not publish admin Home. */
+    }
+  },
   reportCommand: reportRuntime.command,
   app,
   appId,
@@ -1123,7 +1172,7 @@ operationHandlers['configuration-save'] = registerConfigurationRuntime({
       close: plainText('Cancel'),
       blocks: [
         sectionBlock(
-          `*${selected?.label}* · ${selected?.startDate} → ${selected?.endDate}\nCalculating the impact of these temperature ranges and points… This view updates automatically.`,
+          `*${selected?.label}* · ${displayWorkoutDate(selected?.startDate)} → ${displayWorkoutDate(selected?.endDate)}\nCalculating the impact of these temperature ranges and points… This view updates automatically.`,
         ),
       ],
     };

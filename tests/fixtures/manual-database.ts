@@ -112,6 +112,7 @@ export async function manualDatabase(configured = true) {
   let clock = f.now;
   const foundation = {
     assertActive: contexts.assertActive,
+    withAdminCommit: contexts.withAdminCommit,
     fenceActive: contexts.fenceActive,
     assertConfigured: configuration.assertConfigured,
     readConfigured: configuration.readConfigured,
@@ -121,6 +122,7 @@ export async function manualDatabase(configured = true) {
   const operations = createOperationRepository(db, contexts.assertActive);
   const drafts = createDraftRepository(db, client);
   const capture = createManualCapture({
+    requireAdmin: contexts.requireAdmin,
     drafts,
     configuration,
     entries,

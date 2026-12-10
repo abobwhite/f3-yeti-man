@@ -74,18 +74,22 @@ test('compact summary starts collapsed and expands audit details without hiding 
   assert.match(summary.text, /Created by.*UORIGINAL/);
   const expanded = renderSummary(state, { expanded: true, revision: 4 });
   assert.match(JSON.stringify(expanded.blocks), /Created by/);
-  assert.match(JSON.stringify(expanded.blocks), /11-01-2026 @ 00:00:00/);
-  assert.match(JSON.stringify(expanded.blocks), /Timezone.*UTC/);
+  assert.match(JSON.stringify(expanded.blocks), /11-01-2026 @ 00:00/);
+  assert.doesNotMatch(JSON.stringify(expanded), /Timezone|UTC/);
   for (const message of [summary, expanded]) {
     assert.match(JSON.stringify(message.blocks), /yeti_entry_details/);
     assert.match(JSON.stringify(message.blocks.at(-1)), /yeti_entry_modify/);
   }
   for (const variant of [
     { ...state, locked: true },
-    { ...state, entry: { ...state.entry, status: 'archived' as const } },
+    {
+      ...state,
+      entry: { ...state.entry, status: 'archived' as const, archivedBy: 'UADMIN', archivedAt: now },
+    },
   ]) {
     assert.doesNotMatch(JSON.stringify(renderSummary(variant).blocks), /yeti_entry_modify/);
     assert.match(JSON.stringify(renderSummary(variant).blocks), /yeti_entry_details/);
+    assert.doesNotMatch(JSON.stringify(renderSummary(variant, { expanded: true })), /Timezone|UTC/);
   }
 });
 
@@ -372,9 +376,9 @@ test('summary uses concise bold labels, MM-DD-YYYY and region-local audit timest
   state.entry.updatedAt = new Date('2026-07-01T05:04:03Z');
   const result = renderSummary(state, { expanded: true });
   assert.match(result.text, /\*Colosseum\* · 11-29-2026 · 05:31/);
-  assert.match(result.text, /11-30-2026 @ 10:14:57/);
-  assert.match(result.text, /07-01-2026 @ 00:04:03/);
-  assert.match(result.text, /Timezone.*America\/Chicago/);
+  assert.match(result.text, /11-30-2026 @ 10:14/);
+  assert.match(result.text, /07-01-2026 @ 00:04/);
+  assert.doesNotMatch(JSON.stringify(result), /Timezone|America\/Chicago/);
   assert.equal(result.text.includes('Source Qs'), false);
   assert.equal(result.text.includes('/yeti edit'), false);
   assert.equal(state.entry.sourceQUserIds[0], 'UQ');
@@ -429,7 +433,8 @@ test('F3 Nation App summaries show exact and rounded weather plus original AO-lo
   };
   const message = renderSummary(state);
   assert.match(message.text, /20.5°F · scored as 21°F/);
-  assert.match(message.text, /AO local start.*2026-10-01 00:30 America\/New_York/);
+  assert.match(message.text, /AO local start.*10-01-2026 00:30\n/);
+  assert.doesNotMatch(JSON.stringify(message), /Timezone|UTC|America\/New_York/);
   assert.match(message.text, /No remaining local attendees/);
   assert.doesNotMatch(JSON.stringify(message.blocks), /yeti_entry_modify/);
 });

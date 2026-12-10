@@ -1,3 +1,4 @@
+import { displayPoints, displayWorkoutDate } from '../../shared/date-format.ts';
 import type { SetupInput } from './configuration.ts';
 import type { SettingsGroup } from './configuration-wizard/types.ts';
 /** Merge only fields owned by the invoked editor, against current committed configuration. */
@@ -84,7 +85,7 @@ export function currentSettingsSummary(current: Wizard, retained: Wizard): strin
     case 'seasons': {
       const selected = current.content.seasons.find((s) => s.id === retained.selectedSeasonId);
       return selected
-        ? `${selected.label} · ${selected.startDate} → ${selected.endDate}\n${(selected.scoringBands ?? []).map((b) => `${b.minF} to ${b.maxF}°F: ${b.points} points`).join('; ')}`
+        ? `${selected.label} · ${displayWorkoutDate(selected.startDate)} → ${displayWorkoutDate(selected.endDate)}\n${(selected.scoringBands ?? []).map((b) => `${b.minF} to ${b.maxF}°F: ${displayPoints(b.points)}`).join('; ')}`
         : 'This season is no longer configured.';
     }
     default:

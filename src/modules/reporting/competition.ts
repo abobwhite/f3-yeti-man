@@ -1,3 +1,4 @@
+import { displayWorkoutDate } from '../../shared/date-format.ts';
 import type { ReportFact } from '../entry-ledger/report-facts.ts';
 export const reportTypes = ['leaderboard', 'cold', 'aos', 'ao', 'me'] as const;
 export type ReportType = (typeof reportTypes)[number];
@@ -138,7 +139,7 @@ export function buildCompetitionReport(
         cold: f.temperatureF <= 32 ? 1 : 0,
         rank: 0,
         regionalPoints: 0,
-        detail: `${f.localDate} ${f.localStartTime} ${f.timezone} · ${f.temperatureF}°F`,
+        detail: `${displayWorkoutDate(f.localDate)} ${f.localStartTime} ${f.timezone} · ${f.temperatureF}°F`,
       }));
   } else if (type === 'aos') {
     const grouped = new Map<string, ReportRow>(

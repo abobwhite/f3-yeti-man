@@ -196,7 +196,7 @@ test('linked AO workouts display compact full weekdays in Monday-first order wit
   assert.ok('text' in rows && typeof rows.text === 'object');
   assert.deepEqual(rows.text, {
     type: 'plain_text',
-    text: 'Monday · 05:00\nMonday · 06:00\nThursday · 05:00\nSaturday · 06:00\nSunday · 06:00',
+    text: 'Monday · 05:00 America/Chicago\nMonday · 06:00 America/Chicago\nThursday · 05:00 America/Chicago\nSaturday · 06:00 America/Chicago\nSunday · 06:00 America/Chicago',
   });
   assert.equal('fields' in rows, false);
   assert.doesNotMatch(JSON.stringify(view), /```/);

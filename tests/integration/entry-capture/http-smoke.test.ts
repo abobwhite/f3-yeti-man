@@ -152,7 +152,7 @@ test('local signed HTTP flow confirms setup, private Save/Modify/Cancel and real
     assert.match(JSON.stringify(initial), /AO: Smoke AO/);
     assert.match(
       JSON.stringify(initial),
-      /"initial_option":\{"text":\{"type":"plain_text","text":"5:30 AM"\},"value":"05:30"\}/,
+      /"initial_option":\{"text":\{"type":"plain_text","text":"05:30 America\/Chicago"\},"value":"05:30"\}/,
     );
     assert.equal(s.messages.size, 0);
     const suggestions = await s.payload('block_suggestion', 'UADMIN', {

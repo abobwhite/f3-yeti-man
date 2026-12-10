@@ -1,6 +1,7 @@
 import type { App, SlackViewMiddlewareArgs, ViewSubmitAction } from '@slack/bolt';
 import { z } from 'zod';
 import { timeSuggestions } from '../../shared/clock-times.ts';
+import type { Entry } from '../entry-ledger/entries.ts';
 import type { createConfigurationProvider } from '../workspace-foundation/configuration.ts';
 import type {
   createWorkspaceContextProvider,
@@ -31,6 +32,10 @@ export function registerManualCapture(options: {
   configuration: ReturnType<typeof createConfigurationProvider>;
   tenantSlack: ReturnType<typeof createTenantSlackClients>;
   summaries: ReturnType<typeof createSummaryRuntime>;
+  browserChanged?(
+    context: WorkspaceContext,
+    saved?: { entry: Entry; action: { id: string; startedAt: Date } },
+  ): Promise<void>;
   reportCommand?(
     context: WorkspaceContext,
     text: string,
@@ -202,8 +207,10 @@ export function registerManualCapture(options: {
           draft.version === meta.version &&
           draft.expiresAt > new Date() &&
           body.block_id === `time_${draft.timeGeneration}`
-        )
-          choices = timeSuggestions(body.value, draft.values.localStartTime);
+        ) {
+          const config = await options.configuration.assertConfigured(context);
+          choices = timeSuggestions(body.value, draft.values.localStartTime, config.timezone);
+        }
       }
     } catch {
       /* Expired, stale and unavailable forms receive no suggestions. */
@@ -375,6 +382,7 @@ export function registerManualCapture(options: {
       const context = await resolve(body.team?.id ?? '', body.user.id);
       const metadata = readMetadata(view.private_metadata);
       await capture.cancel(context, metadata.id, metadata.version);
+      await options.browserChanged?.(context);
     });
   }
   async function update(
@@ -422,6 +430,14 @@ export function registerManualCapture(options: {
         job.operationKey,
         await options.tenantSlack.channels(context),
       );
+      if (result.draft.originChannelId === 'admin-browser')
+        await options.browserChanged?.(context, {
+          entry: result.entry,
+          action: {
+            id: result.draft.operationKey ?? result.draft._id,
+            startedAt: result.draft.submittedAt ?? result.draft.createdAt,
+          },
+        });
       if (!result.duplicate) await options.summaries.delivery.deliver(context, job.operationKey);
       const confirmation = await options.summaries.delivery.confirmation(
         context,

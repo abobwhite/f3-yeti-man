@@ -1,4 +1,5 @@
 import type { Block, InputBlock, ModalView } from '@slack/types';
+import { displayPoints, displayTime, displayWorkoutDate } from '../../../shared/date-format.ts';
 import {
   actionBlock,
   button,
@@ -34,12 +35,12 @@ const find = <T extends { id: string }>(items: T[], id: string | undefined): T =
   if (!v) throw new Error('ITEM_NOT_FOUND');
   return v;
 };
-function workoutRows(workouts: Wizard['content']['aos'][number]['workouts']) {
+function workoutRows(workouts: Wizard['content']['aos'][number]['workouts'], timezone: string) {
   return days.flatMap(([day, label]) =>
     workouts
       .filter((w) => w.day === day)
       .sort((left, right) => left.time.localeCompare(right.time))
-      .map((w) => [label, w.time] as const),
+      .map((w) => [label, displayTime(w.time, timezone)] as const),
   );
 }
 /** Shared field blocks for first setup, standalone edits and read-only season views. */
@@ -121,7 +122,7 @@ export function settingsEditorBlocks(d: ConfigurationDraft): Block[] {
   }
   if (r.step === 'ao-editor') {
     const a = find(c.aos, r.id);
-    const rows = workoutRows(a.workouts);
+    const rows = workoutRows(a.workouts, c.timezone);
     blocks.push(
       sectionBlock(`*${text(a.name)}* · F3 Nation App AO #${a.f3NationAoId}`),
       ...(d.scoringReadOnly && a.persisted
@@ -160,7 +161,7 @@ export function settingsEditorBlocks(d: ConfigurationDraft): Block[] {
     for (const season of c.seasons)
       blocks.push(
         sectionBlock(
-          `*${text(season.label || 'New season')}*${season.locked ? ' · Locked' : ''}\n${text(season.startDate || 'Choose start')} → ${text(season.endDate || 'Choose end')}`,
+          `*${text(season.label || 'New season')}*${season.locked ? ' · Locked' : ''}\n${text(displayWorkoutDate(season.startDate || 'Choose start'))} → ${text(displayWorkoutDate(season.endDate || 'Choose end'))}`,
         ),
         actionBlock(
           btn('Edit season', 'edit_season', season.id),
@@ -175,7 +176,7 @@ export function settingsEditorBlocks(d: ConfigurationDraft): Block[] {
     if (s.locked)
       blocks.push(
         sectionBlock(
-          `*${text(s.label)}*\n${s.startDate} → ${s.endDate}\nThis season is locked; its saved values are read-only.`,
+          `*${text(s.label)}*\n${displayWorkoutDate(s.startDate)} → ${displayWorkoutDate(s.endDate)}\nThis season is locked; its saved values are read-only.`,
         ),
       );
     else
@@ -199,7 +200,7 @@ export function settingsEditorBlocks(d: ConfigurationDraft): Block[] {
     if (selected)
       blocks.push(
         sectionBlock(
-          `*${text(selected.label)}* · ${selected.startDate} → ${selected.endDate}${selected.locked ? ' · Locked (read-only)' : ''}`,
+          `*${text(selected.label)}* · ${displayWorkoutDate(selected.startDate)} → ${displayWorkoutDate(selected.endDate)}${selected.locked ? ' · Locked (read-only)' : ''}`,
         ),
       );
     if (c.seasons.length > 1)
@@ -228,12 +229,12 @@ export function settingsEditorBlocks(d: ConfigurationDraft): Block[] {
     else
       blocks.push(
         sectionBlock(
-          'Ranges must cover every whole temperature from −40°F to 120°F exactly once. Points must be nonnegative whole numbers.',
+          'Temperature bounds may be negative whole numbers (−40°F to 120°F). Ranges must cover each whole temperature exactly once. Points must be whole numbers of 0 or more.',
         ),
       );
     const bands = c.bands;
     const rangeText = (b: (typeof bands)[number]) =>
-      `${b.minF || '…'} to ${b.maxF || '…'}°F · ${b.points || '…'} points`;
+      `${b.minF || '…'} to ${b.maxF || '…'}°F · ${displayPoints(b.points || '…')}`;
     if (d.scoringReadOnly) blocks.push(...sectionParagraphs(bands.map(rangeText)));
     else {
       for (const b of bands) {
@@ -306,20 +307,21 @@ export function settingsEditorBlocks(d: ConfigurationDraft): Block[] {
         (a) =>
           `*${text(a.name)}*${a.active ? '' : ' · Inactive'} · <#${a.channelId}>\n${workoutRows(
             a.workouts,
+            c.timezone,
           )
             .map((row) => row.join(' · '))
             .join('\n')}`,
       ),
       ...c.seasons.map(
         (s) =>
-          `*${text(s.label)}*${s.locked ? ' · Locked' : ''}\n${s.startDate} → ${s.endDate}\n${(s.scoringBands ?? []).map((b) => `${b.minF} to ${b.maxF}°F · ${b.points} points`).join('\n')}`,
+          `*${text(s.label)}*${s.locked ? ' · Locked' : ''}\n${displayWorkoutDate(s.startDate)} → ${displayWorkoutDate(s.endDate)}\n${(s.scoringBands ?? []).map((b) => `${b.minF} to ${b.maxF}°F · ${displayPoints(b.points)}`).join('\n')}`,
       ),
       ...(d.admins
         ? [
             `*Designated administrators*\n${d.admins.adminUserIds.map((id) => `<@${id}>`).join(', ')}`,
           ]
         : []),
-      ...c.bands.map((b) => `${b.minF}°F to ${b.maxF}°F · ${b.points} points`),
+      ...c.bands.map((b) => `${b.minF}°F to ${b.maxF}°F · ${displayPoints(b.points)}`),
     ].flatMap((detail) =>
       Array.from({ length: Math.ceil(detail.length / 2500) }, (_, i) =>
         detail.slice(i * 2500, (i + 1) * 2500),

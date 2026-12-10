@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { displayWorkoutDate } from '../../shared/date-format.ts';
 import type { Entry } from '../entry-ledger/entries.ts';
 import type { ReadyConfiguration } from '../workspace-foundation/configuration.ts';
 import type { EditorValues, EntryDraft } from './drafts.ts';
@@ -93,7 +94,7 @@ export function reviewModification(
     reviewTarget: {
       entryVersion: entry.version,
       configurationRevision: config.revision,
-      summary: `Current saved entry v${entry.version}: ${ref.localDate} ${ref.localStartTime} ${ref.timezone}, AO ${ref.aoId}, ${entry.temperatureF}°F; PAX: ${entry.paxUserIds.map((id) => `<@${id}>`).join(', ')}. Current configuration v${config.revision}. Your proposed form values below will replace this entry only after Save.`,
+      summary: `Current saved entry v${entry.version}: ${displayWorkoutDate(ref.localDate)} ${ref.localStartTime} ${ref.timezone}, AO ${ref.aoId}, ${entry.temperatureF}°F; PAX: ${entry.paxUserIds.map((id) => `<@${id}>`).join(', ')}. Current configuration v${config.revision}. Your proposed form values below will replace this entry only after Save.`,
     },
   };
 }

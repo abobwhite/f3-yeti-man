@@ -2,6 +2,10 @@
 
 Status: confirmed product scope from the focused interview; implementation details remain part of the proposed V1 specification. Owned by `entry-capture` for Slack UI and `entry-ledger` for authorized queries/mutations. This is an **implementation priority 5** capability, not a new module or report type.
 
+## Confirmed list policy (December 10, 2026)
+
+The user's unified admin-list preference supersedes the older default-pagination wording below. Home's Entries panel opens the actor-private browser modal. Display the entire matching list in one view whenever Slack permits it. Only at the explicit 100-block surface limit may the interface split the list, with visible capacity context and tenant/admin/query-bound chronological cursors so every row remains reachable. The implemented capacity is 93 entry sections plus controls, with continuation reserving one row for its button. Filtering and sorting happen in the ledger before this boundary. Private edits return to Home; reopening Manage Entries retains that admin's controls and valid capacity cursor, and reloads committed values. Expired or emptied capacity positions reset to a valid segment while retaining the query. A successful correction's Home notice explains that the row may have moved or no longer match the filters.
+
 ## Objective and access
 
 BROWSE-01: Designated Yeti Man admins can privately browse their region's retained entries in Slack App Home and open an entry's existing private editor. “Bulk” means viewing/searching many entries and editing **one at a time**; no multi-row selection or shared update operation. Non-admins cannot open or query this browser. Existing PAX permissions to modify an individual entry through other authorized paths remain unchanged.

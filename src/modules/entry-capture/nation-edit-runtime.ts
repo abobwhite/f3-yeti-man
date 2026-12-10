@@ -1,6 +1,7 @@
 import type { App } from '@slack/bolt';
 import type { ModalView } from '@slack/types';
 import { z } from 'zod';
+import { displayTime } from '../../shared/date-format.ts';
 import type { createEntryProvider } from '../entry-ledger/entries.ts';
 import type { createConfigurationProvider } from '../workspace-foundation/configuration.ts';
 import type { WorkspaceContext } from '../workspace-foundation/context.ts';
@@ -220,7 +221,10 @@ export function registerNationEditRuntime(options: {
                     `${e.name ?? ''} ${e.startTime}`.toLocaleLowerCase().includes(query),
                   )
                   .map((e) =>
-                    nationOption(`${e.startTime} · ${e.name ?? 'Backblast'}`, String(e.id)),
+                    nationOption(
+                      `${displayTime(e.startTime)} · ${e.name ?? 'Backblast'}`,
+                      String(e.id),
+                    ),
                   )
               : [];
       await ack({ options: values.slice(0, 100) });
