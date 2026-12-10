@@ -23,15 +23,17 @@ export function renderSummary(
   details: { expanded?: boolean; revision?: number } = {},
 ) {
   const reference = entry.workoutReference;
+  const timestamp = (date: Date) =>
+    displayRegionalTimestamp(date, reference.timezone).replace(` ${reference.timezone}`, '');
   const body = [
     '*Yeti Man Entry*',
-    `*${escapeSlackText(aoName)}* · ${displayWorkoutDate(reference.localDate)} · ${displayTime(reference.localStartTime, reference.timezone)}`,
+    `*${escapeSlackText(aoName)}* · ${displayWorkoutDate(reference.localDate)} · ${displayTime(reference.localStartTime)}`,
     entry.temperatureSnapshot?.origin === 'f3-nation'
       ? `*Temperature*: ${entry.temperatureSnapshot.temperatureF}°F${Number.isInteger(entry.temperatureSnapshot.temperatureF) ? '' : ` · scored as ${entry.temperatureF}°F`} (${displayPoints(entry.pointsPerPax)}) · F3 Nation App`
       : `*Temperature*: ${entry.temperatureF}°F (${displayPoints(entry.pointsPerPax)}) · Not linked to F3 Nation App`,
     ...(entry.nationReference && entry.nationReference.timezone !== reference.timezone
       ? [
-          `*AO local start*: ${displayWorkoutDate(entry.nationReference.localDate)} ${entry.nationReference.localStartTime} ${escapeSlackText(entry.nationReference.timezone)}`,
+          `*AO local start*: ${displayWorkoutDate(entry.nationReference.localDate)} ${displayTime(entry.nationReference.localStartTime)}`,
         ]
       : []),
     `*PAX*: ${entry.paxUserIds.length ? entry.paxUserIds.map((id) => `*<@${id}>*`).join(', ') : 'No remaining local attendees — no competition credit'}`,
@@ -46,19 +48,17 @@ export function renderSummary(
           'Archived — excluded from competition credit.',
           ...(entry.archivedBy
             ? [
-                `Archived by <@${entry.archivedBy}>${entry.archivedAt ? ` · ${displayRegionalTimestamp(entry.archivedAt, reference.timezone)}` : ''} · ${escapeSlackText(entry.archiveReason ?? '')}`,
+                `Archived by <@${entry.archivedBy}>${entry.archivedAt ? ` · ${timestamp(entry.archivedAt)}` : ''} · ${escapeSlackText(entry.archiveReason ?? '')}`,
               ]
             : []),
         ]
       : []),
     ...(locked ? ['Season locked — modifications unavailable.'] : []),
   ];
-  const timestamp = (date: Date) => displayRegionalTimestamp(date, reference.timezone);
   const audit = [
     `    *Created by*: *<@${entry.createdBy}>* · ${timestamp(entry.createdAt)}`,
     `    *Last modified by*: *<@${entry.updatedBy}>* · ${timestamp(entry.updatedAt)}`,
     `    *Entry ID*: ${entry.entryId}`,
-    `    *Timezone*: ${escapeSlackText(reference.timezone)}`,
   ];
   const sections = (text: string) => {
     const chunks: string[] = [];
