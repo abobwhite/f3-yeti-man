@@ -170,3 +170,27 @@ test('the reusable report registry includes all nonpersonal metrics and excludes
   assert.deepEqual(Object.values(reportDefinitions).filter((r) => r.schedulable).length, 4);
   assert.equal(reportDefinitions.me.schedulable, false);
 });
+test('visible PAX leaderboards include positive-point participants and recompute cold ranks after filtering', async () => {
+  const { visibleReportRows } = await import('../../../src/modules/reporting/competition.ts');
+  const rows = buildCompetitionReport('cold', facts, labels, 'UA').rows;
+  const visible = visibleReportRows('cold', [
+    { ...rows[0], id: 'UZERO', points: 0, cold: 99 },
+    ...rows,
+  ]);
+  assert.deepEqual(
+    visible.map((r) => [r.id, r.rank]),
+    [
+      ['UA', 1],
+      ['UB', 2],
+    ],
+  );
+  const all = buildCompetitionReport(
+    'aos',
+    facts,
+    labels,
+    'UA',
+    undefined,
+    new Map([['empty', 'Empty AO']]),
+  );
+  assert.equal(all.rows.find((r) => r.id === 'empty')?.points, 0);
+});

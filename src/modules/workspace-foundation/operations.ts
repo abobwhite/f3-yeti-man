@@ -46,6 +46,19 @@ export function createOperationRepository(
   const jobs = db.collection<Operation>('operationalJobs');
   const slots = db.collection<z.infer<typeof slotSchema>>('slackDeliverySlots');
   return {
+    async getOutcome(context: WorkspaceContext, operationKey: string) {
+      assertWorkspaceContext(context);
+      jobSchema.shape.operationKey.parse(operationKey);
+      await assertActive(context);
+      const raw = await jobs.findOne({
+        teamId: context.teamId,
+        regionId: context.regionId,
+        operationKey,
+      });
+      if (!raw) return undefined;
+      const job = jobSchema.parse(raw);
+      return { status: job.status, ...(job.resultRef ? { resultRef: job.resultRef } : {}) };
+    },
     async reserveDeliverySlot(
       job: Pick<Operation, 'teamId' | 'regionId'>,
       now: Date,

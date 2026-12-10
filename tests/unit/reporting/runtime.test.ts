@@ -17,6 +17,7 @@ function fixture() {
     ready = true,
     creates = 0,
     gets = 0;
+  let publicExpands = 0;
   const c = { teamId: 'TONE', actorUserId: 'UA' } as WorkspaceContext;
   const responses: unknown[] = [];
   const app = {
@@ -31,12 +32,20 @@ function fixture() {
       gets++;
       throw new Error('REPORT_REFRESH_REQUIRED');
     },
+    expand: async () => {
+      gets++;
+      throw new Error('REPORT_REFRESH_REQUIRED');
+    },
     refresh: async () => {
       gets++;
       throw new Error('REPORT_REFRESH_REQUIRED');
     },
   } as unknown as CompetitionReports;
   const sharing = {
+    expandShared: async () => {
+      publicExpands++;
+      throw new Error('REPORT_SHARED_VIEW_UNAVAILABLE');
+    },
     request: async () => {
       throw new Error('REPORT_REFRESH_REQUIRED');
     },
@@ -64,6 +73,7 @@ function fixture() {
     respond,
     creates: () => creates,
     gets: () => gets,
+    publicExpands: () => publicExpands,
     revoke() {
       authorized = false;
     },
@@ -96,7 +106,13 @@ test('report actions acknowledge before reading and reject malformed, expired or
     user: { id: 'UA' },
     actions: [{ value: '00000000-0000-4000-8000-000000000001' }],
   };
-  for (const name of ['yeti_report_page', 'yeti_report_refresh', 'yeti_report_share']) {
+  for (const name of [
+    'yeti_report_page',
+    'yeti_report_refresh',
+    'yeti_report_share',
+    'yeti_report_expand',
+    'yeti_report_public_expand',
+  ]) {
     let acked = false;
     const handler = s.handlers.get(name);
     assert.ok(handler);
@@ -126,4 +142,26 @@ test('report actions acknowledge before reading and reject malformed, expired or
     respond: s.respond,
   });
   assert.equal(acked, true);
+});
+
+test('public report expansion rejects a mismatched channel before opening results', async () => {
+  const s = fixture();
+  const handler = s.handlers.get('yeti_report_public_expand');
+  assert.ok(handler);
+  const body = {
+    type: 'block_actions',
+    team: { id: 'TONE' },
+    user: { id: 'UA' },
+    actions: [{ value: '00000000-0000-4000-8000-000000000001' }],
+    container: { type: 'message', channel_id: 'CAO', message_ts: '123.0001' },
+    channel: { id: 'COTHER' },
+  };
+  await handler({ ack: async () => {}, body, respond: s.respond });
+  assert.equal(s.publicExpands(), 0);
+  await handler({
+    ack: async () => {},
+    body: { ...body, channel: { id: 'CAO' } },
+    respond: s.respond,
+  });
+  assert.equal(s.publicExpands(), 1);
 });

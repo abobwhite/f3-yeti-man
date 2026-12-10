@@ -3,12 +3,17 @@ import type { Db } from 'mongodb';
 import { z } from 'zod';
 import type { LedgerReportReads } from '../entry-ledger/report-reads.ts';
 import { assertWorkspaceContext, type WorkspaceContext } from '../workspace-foundation/context.ts';
-import { buildCompetitionReport, type ReportQuery, type ReportRow } from './competition.ts';
+import {
+  buildCompetitionReport,
+  type ReportQuery,
+  type ReportRow,
+  visibleReportRows,
+} from './competition.ts';
 import { createReportLabels, type LabelLookup, safeReportLabel } from './labels.ts';
 import { regionLocalDate, selectReportSeason } from './season-selector.ts';
 import { contextSchema } from './snapshots.ts';
 
-const querySchema = z.object({
+export const reportQuerySchema = z.object({
   type: z.enum(['leaderboard', 'cold', 'aos', 'ao', 'me']),
   selector: z.string().optional(),
   aoSelector: z.string().optional(),
@@ -30,9 +35,10 @@ const snapshotSchema = z.object({
   teamId: z.string(),
   regionId: z.uuid(),
   actorUserId: z.string(),
+  presentationVersion: z.number().int().default(1),
   readId: z.uuid(),
   expiresAt: z.date(),
-  query: querySchema,
+  query: reportQuerySchema,
   context: contextSchema,
   channelId: z.string().optional(),
   rows: z.array(rowSchema).max(10000),
@@ -49,6 +55,7 @@ const pageSchema = z.object({
   reportId: z.uuid(),
   offset: z.number().int().nonnegative(),
   expiresAt: z.date(),
+  expanded: z.boolean().default(false),
   links: z.record(z.string(), z.url()).optional(),
 });
 export type CompetitionPage = {
@@ -66,6 +73,8 @@ export type CompetitionPage = {
   entryCount: number;
   shareable: boolean;
   channelId?: string;
+  expanded?: boolean;
+  showAll?: string;
   previous?: string;
   next?: string;
 };
@@ -98,15 +107,22 @@ export function createCompetitionReports(options: {
     });
     if (!raw) throw new Error('REPORT_REFRESH_REQUIRED');
     const s = snapshotSchema.parse(raw);
+    if (!refresh && s.presentationVersion !== 2) throw new Error('REPORT_REFRESH_REQUIRED');
     if (!refresh) await options.ledger.assertCurrent(c, s.readId, share);
     return s;
   }
-  async function reference(c: WorkspaceContext, s: z.infer<typeof snapshotSchema>, offset: number) {
+  async function reference(
+    c: WorkspaceContext,
+    s: z.infer<typeof snapshotSchema>,
+    offset: number,
+    expanded = false,
+  ) {
     const p = pageSchema.parse({
       _id: randomUUID(),
       ...scope(c),
       reportId: s._id,
       offset,
+      expanded,
       expiresAt: s.expiresAt,
     });
     await pages.insertOne(p);
@@ -117,8 +133,16 @@ export function createCompetitionReports(options: {
     s: z.infer<typeof snapshotSchema>,
     p: z.infer<typeof pageSchema>,
   ): Promise<CompetitionPage> {
-    const rows = s.rows.slice(p.offset, p.offset + 20);
-    if (s.query.type === 'me') {
+    const all = visibleReportRows(s.query.type, s.rows);
+    const history = s.query.type === 'me';
+    const rows: (ReportRow & { url?: string })[] = history
+      ? p.expanded
+        ? all.slice(p.offset, p.offset + 20)
+        : []
+      : s.query.type === 'aos' || p.expanded
+        ? all
+        : all.slice(0, 20);
+    if (history && p.expanded) {
       if (!p.links) {
         const links: Record<string, string> = {};
         if (options.entryLink)
@@ -151,18 +175,26 @@ export function createCompetitionReports(options: {
       aoLabel: s.aoLabel,
       start: rows.length ? p.offset + 1 : 0,
       end: p.offset + rows.length,
-      total: s.rows.length,
+      total: all.length,
+      expanded: p.expanded,
       entryCount: s.entryCount,
       channelId: s.channelId,
       shareable: !!s.channelId && !s.context.pending,
-      ...(p.offset > 0 ? { previous: await reference(c, s, Math.max(0, p.offset - 20)) } : {}),
-      ...(p.offset + 20 < s.rows.length ? { next: await reference(c, s, p.offset + 20) } : {}),
+      ...(!p.expanded && s.query.type !== 'aos' && (history ? all.length > 0 : all.length > 20)
+        ? { showAll: p._id }
+        : {}),
+      ...(history && p.expanded && p.offset > 0
+        ? { previous: await reference(c, s, Math.max(0, p.offset - 20), true) }
+        : {}),
+      ...(history && p.expanded && p.offset + 20 < all.length
+        ? { next: await reference(c, s, p.offset + 20, true) }
+        : {}),
     };
   }
   return {
-    async create(c: WorkspaceContext, query: ReportQuery, channelId?: string) {
+    async create(c: WorkspaceContext, query: ReportQuery, channelId?: string, expanded = false) {
       scope(c);
-      query = querySchema.parse(query);
+      query = reportQuerySchema.parse(query);
       if (channelId)
         z.string()
           .regex(/^C[A-Z0-9]+$/)
@@ -198,9 +230,14 @@ export function createCompetitionReports(options: {
       const s = snapshotSchema.parse({
         _id: randomUUID(),
         ...scope(c),
+        presentationVersion: 2,
         readId: source.readId,
         expiresAt: source.expiresAt,
-        query: { ...query, selector: source.context.season.selector },
+        query: {
+          ...query,
+          selector: source.context.season.selector,
+          ...(ao ? { aoSelector: ao.aoId } : {}),
+        },
         context: source.context,
         ...built,
         ...(ao ? { aoLabel: aoLabels.get(ao.aoId) } : {}),
@@ -208,7 +245,7 @@ export function createCompetitionReports(options: {
         entryCount: source.entryCount,
       });
       await snapshots.insertOne(s);
-      const id = await reference(c, s, 0);
+      const id = await reference(c, s, 0, expanded);
       return this.get(c, id);
     },
     async get(c: WorkspaceContext, pageId: string, share = false): Promise<CompetitionPage> {
@@ -222,6 +259,12 @@ export function createCompetitionReports(options: {
       const s = await current(c, p.reportId, share);
       return show(c, s, p);
     },
+    async expand(c: WorkspaceContext, pageId: string) {
+      const page = await this.get(c, pageId);
+      const s = await current(c, page.reportId);
+      const id = await reference(c, s, 0, true);
+      return this.get(c, id);
+    },
     async refresh(c: WorkspaceContext, pageId: string) {
       const raw = await pages.findOne({
         _id: z.uuid().parse(pageId),
@@ -232,7 +275,7 @@ export function createCompetitionReports(options: {
       const p = pageSchema.parse(raw);
       // Refresh reads only the old actor-bound query, then generates a new consistent snapshot.
       const s = await current(c, p.reportId, false, true);
-      return this.create(c, s.query, s.channelId);
+      return this.create(c, s.query, s.channelId, p.expanded);
     },
   };
 }

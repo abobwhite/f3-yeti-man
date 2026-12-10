@@ -2,11 +2,11 @@ import type { ReportFact } from '../entry-ledger/report-facts.ts';
 export const reportTypes = ['leaderboard', 'cold', 'aos', 'ao', 'me'] as const;
 export type ReportType = (typeof reportTypes)[number];
 export const reportDefinitions = {
-  leaderboard: { id: 'pax-leaderboard', title: 'PAX points standings', schedulable: true },
-  cold: { id: 'cold-entry-leaderboard', title: 'Entries at ≤32°F', schedulable: true },
-  aos: { id: 'ao-leaderboard', title: 'AO points standings', schedulable: true },
-  ao: { id: 'ao-results', title: 'AO results', schedulable: true },
-  me: { id: 'personal-results', title: 'My Yeti Man results', schedulable: false },
+  leaderboard: { id: 'pax-leaderboard', title: 'Yeti Man Leaderboard', schedulable: true },
+  cold: { id: 'cold-entry-leaderboard', title: 'Yeti Man Cold Leaderboard', schedulable: true },
+  aos: { id: 'ao-leaderboard', title: 'Yeti Man AO Leaderboard', schedulable: true },
+  ao: { id: 'ao-results', title: 'Yeti Man AO Leaders', schedulable: true },
+  me: { id: 'personal-results', title: 'My Yeti Man Score', schedulable: false },
 } as const;
 
 export type ReportQuery = { type: ReportType; selector?: string; aoSelector?: string };
@@ -59,6 +59,15 @@ function ranked(rows: ReportRow[], type: ReportType): ReportRow[] {
     if (!before || value(before) !== value(r) || days(before) !== days(r)) rank = i + 1;
     return { ...r, rank };
   });
+}
+/** Display eligibility never removes attendance from personal history or source metrics. */
+export function visibleReportRows(type: ReportType, rows: ReportRow[]) {
+  return type === 'me' || type === 'aos'
+    ? rows
+    : ranked(
+        rows.filter((row) => row.points >= 1),
+        type,
+      );
 }
 function pax(facts: readonly ReportFact[], labels: ReadonlyMap<string, string>): ReportRow[] {
   const people = new Map<string, { row: ReportRow; dates: Set<string> }>();
@@ -122,7 +131,7 @@ export function buildCompetitionReport(
       )
       .map((f) => ({
         id: f.entryId,
-        label: aoLabels.get(f.aoId) ?? f.aoId,
+        label: aoLabels.get(f.aoId) ?? 'Former AO',
         points: f.points,
         days: 0,
         attendanceCount: 1,
@@ -132,11 +141,16 @@ export function buildCompetitionReport(
         detail: `${f.localDate} ${f.localStartTime} ${f.timezone} · ${f.temperatureF}°F`,
       }));
   } else if (type === 'aos') {
-    const grouped = new Map<string, ReportRow>();
+    const grouped = new Map<string, ReportRow>(
+      [...aoLabels].map(([id, label]) => [
+        id,
+        { id, label, points: 0, days: 0, attendanceCount: 0, cold: 0, rank: 0, regionalPoints: 0 },
+      ]),
+    );
     for (const f of facts) {
       const r = grouped.get(f.aoId) ?? {
         id: f.aoId,
-        label: aoLabels.get(f.aoId) ?? f.aoId,
+        label: aoLabels.get(f.aoId) ?? 'Former AO',
         points: 0,
         days: 0,
         attendanceCount: 0,

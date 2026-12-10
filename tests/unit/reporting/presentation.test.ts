@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { renderCompetitionReport } from '../../../src/modules/reporting/report-view.ts';
+import {
+  renderCompetitionReport,
+  reportLocalTime,
+} from '../../../src/modules/reporting/report-view.ts';
 import type { CompetitionPage } from '../../../src/modules/reporting/reports.ts';
 import { reportError } from '../../../src/modules/reporting/runtime.ts';
 import { SeasonSelectionRequired } from '../../../src/modules/reporting/season-selector.ts';
@@ -49,39 +52,110 @@ const page: CompetitionPage = {
   next: 'next',
   previous: 'previous',
 };
-test('report layouts have safe fallback, private navigation, exact shared page context and no shared controls', () => {
-  const privateView = renderCompetitionReport(page);
-  assert.equal(privateView.blocks.length < 50, true);
-  assert.ok(JSON.stringify(privateView.blocks).includes('yeti_report_share'));
-  assert.ok(!privateView.text.includes('<@UFAKE>'));
-  const shared = renderCompetitionReport(page, true);
-  assert.ok(shared.text.includes('Shared snapshot'));
-  assert.ok(!JSON.stringify(shared).includes('yeti_report_share'));
-  assert.ok(shared.text.includes('Rows 1–1 of 1'));
-  for (const type of ['aos', 'ao', 'cold', 'me'] as const) {
-    const output = renderCompetitionReport({
+const content = (p: CompetitionPage, shared = false) =>
+  renderCompetitionReport(p, shared)
+    .blocks.filter((b) => b.type === 'section')
+    .map((b) => b.text?.text ?? '')
+    .join('\n');
+test('reports are brief, mention PAX, use local time and hide implementation IDs and patch language', () => {
+  const p = {
+    ...page,
+    context: {
+      ...page.context,
+      regionName: 'St. Charles',
+      timezone: 'America/Chicago',
+      season: { ...page.context.season, label: '2026–2027' },
+      generatedAt: new Date('2026-12-10T01:06:00Z'),
+    },
+  };
+  const text = content(p);
+  assert.match(text, /\*Yeti Man Leaderboard - St. Charles\*/);
+  assert.match(text, /1\. <@UA> · 40 points :white_check_mark:/);
+  assert.match(text, /\*Season\*: 2026 - 2027/);
+  assert.match(text, /\*As of\*: 12-9-2026 19:06 America\/Chicago/);
+  for (const phrase of [
+    'Scoring',
+    'revision',
+    'season:test',
+    'regional patch',
+    'Shared snapshot',
+    '(UA)',
+    'Entry UA',
+    'legacy',
+  ])
+    assert.ok(!text.includes(phrase));
+  assert.ok(
+    !content({ ...page, rows: [{ ...page.rows[0], points: 39 }] }).includes(':white_check_mark:'),
+  );
+  assert.ok(!renderCompetitionReport(p).text.includes('UA'));
+  assert.ok(!JSON.stringify(renderCompetitionReport(p, true)).includes('yeti_report_share'));
+  assert.ok(
+    !content({ ...page, context: { ...page.context, regionName: '<@UFAKE>' } }).includes(
+      '<@UFAKE>',
+    ),
+  );
+});
+test('footers link only the other report commands; completion checks appear only on points and personal results', () => {
+  for (const type of ['leaderboard', 'aos', 'ao', 'cold', 'me'] as const) {
+    const p = {
       ...page,
       query: { type },
       personal: type === 'me' ? { ...page.rows[0], remaining: 0 } : undefined,
-      aoTotal: 4,
-      aoLabel: 'Test AO',
-    });
-    assert.ok(output.text.length > 0);
+      aoTotal: type === 'ao' ? 4 : undefined,
+      aoLabel: type === 'ao' ? 'Test AO' : undefined,
+    };
+    const text = content(p);
+    const footer = text.split('To see more Yeti Man results, run:')[1];
+    assert.ok(footer);
+    const command = type === 'ao' ? '/yeti ao &lt;ao name&gt;' : `/yeti ${type}`;
+    assert.ok(!footer.includes(`\`${command}\``));
+    assert.equal(text.includes(':white_check_mark:'), type === 'leaderboard' || type === 'me');
   }
-  const empty = renderCompetitionReport({
+  const personal = {
+    ...page,
+    query: { type: 'me' as const },
+    showAll: 'all',
+    personal: { ...page.rows[0], remaining: 0 },
+  };
+  assert.ok(!content(personal).includes('Entry history'));
+  assert.ok(JSON.stringify(renderCompetitionReport(personal)).includes('Show entries'));
+  assert.match(content({ ...personal, expanded: true }), /Same/);
+  assert.ok(!content({ ...personal, expanded: true }).includes('Entry UA'));
+});
+test('Show All has no leaderboard paging; all rows fit into bounded Slack sections', () => {
+  const rows = Array.from({ length: 500 }, (_, i) => ({
+    ...page.rows[0],
+    id: `U${i}`,
+    rank: i + 1,
+  }));
+  const top = { ...page, rows: rows.slice(0, 20), total: 500, showAll: 'all' };
+  assert.ok(JSON.stringify(renderCompetitionReport(top)).includes('Show All'));
+  assert.ok(!JSON.stringify(renderCompetitionReport(top)).includes('yeti_report_page'));
+  const full = { ...page, rows, total: 500, end: 500, expanded: true };
+  const result = renderCompetitionReport(full);
+  assert.ok(content(full).includes('<@U499>'));
+  assert.ok(result.blocks.length <= 50);
+  for (const b of result.blocks)
+    if (b.type === 'section') assert.ok((b.text?.text.length ?? 0) <= 3000);
+  assert.throws(
+    () =>
+      renderCompetitionReport({
+        ...full,
+        rows: Array.from({ length: 10000 }, (_, i) => ({ ...rows[0], id: `U${i}`, rank: i + 1 })),
+        total: 10000,
+      }),
+    /REPORT_TOO_LARGE/,
+  );
+  const aos = { ...full, query: { type: 'aos' as const } };
+  assert.ok(!JSON.stringify(renderCompetitionReport(aos)).includes('Show All'));
+  const empty = content({
     ...page,
     rows: [],
-    start: 0,
-    end: 0,
     total: 0,
-    channelId: undefined,
-    shareable: false,
-    context: { ...page.context, pending: true, season: { ...page.context.season, locked: true } },
+    context: { ...page.context, pending: true },
   });
-  assert.match(empty.text, /No saved/);
-  assert.match(empty.text, /Locked/);
-  assert.match(empty.text, /Scoring update/);
-  assert.ok(!JSON.stringify(empty).includes('yeti_report_share'));
+  assert.match(empty, /No scores yet/);
+  assert.match(empty, /Scoring update/);
 });
 test('errors expose guidance without provider details and share status never invites duplicate unknown posts', () => {
   for (const code of [
@@ -109,4 +183,24 @@ test('errors expose guidance without provider details and share status never inv
   ] as const)
     assert.ok(reportShareMessage(status));
   assert.match(reportShareMessage('uncertain'), /will not post again/);
+});
+
+test('As of uses the configured timezone including daylight saving and date rollover', () => {
+  assert.equal(
+    reportLocalTime(new Date('2026-07-10T01:06:00Z'), 'America/Chicago'),
+    '7-9-2026 20:06 America/Chicago',
+  );
+  assert.equal(reportLocalTime(new Date('2026-12-10T00:00:00Z'), 'UTC'), '12-10-2026 00:00 UTC');
+});
+
+test('shared Top 20 exposes only Show All, while full and AO shared results have no report controls', () => {
+  const top = { ...page, total: 30, showAll: 'all' };
+  const result = renderCompetitionReport(top, true, 'public-token');
+  assert.ok(JSON.stringify(result).includes('yeti_report_public_expand'));
+  assert.ok(!JSON.stringify(result).includes('yeti_report_share'));
+  assert.ok(
+    !JSON.stringify(
+      renderCompetitionReport({ ...top, query: { type: 'aos' } }, true, 'public-token'),
+    ).includes('yeti_report_public_expand'),
+  );
 });

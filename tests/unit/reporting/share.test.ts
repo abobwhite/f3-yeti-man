@@ -3,7 +3,10 @@ import { randomUUID } from 'node:crypto';
 import test from 'node:test';
 import type { Db } from 'mongodb';
 import type { CompetitionPage } from '../../../src/modules/reporting/reports.ts';
-import { createReportSharing } from '../../../src/modules/reporting/share.ts';
+import {
+  confirmedSharedOrigin,
+  createReportSharing,
+} from '../../../src/modules/reporting/share.ts';
 import type { WorkspaceContext } from '../../../src/modules/workspace-foundation/context.ts';
 import type { Operation } from '../../../src/modules/workspace-foundation/operations.ts';
 
@@ -148,4 +151,19 @@ test('Share defers safe slot/rate-limit waits but quarantines unknown post outco
   const success = fixture();
   assert.equal((await success.sharing.deliver(success.job)).status, 'succeeded');
   assert.equal(success.posts(), 1);
+});
+
+test('public expansion requires a confirmed successful post and its exact timestamp', () => {
+  for (const status of ['pending', 'leased', 'sending', 'uncertain', 'failed'] as const)
+    assert.equal(confirmedSharedOrigin({ status, resultRef: '123.0001' }, '123.0001'), false);
+  assert.equal(confirmedSharedOrigin(undefined, '123.0001'), false);
+  assert.equal(confirmedSharedOrigin({ status: 'succeeded' }, '123.0001'), false);
+  assert.equal(
+    confirmedSharedOrigin({ status: 'succeeded', resultRef: '999.0001' }, '123.0001'),
+    false,
+  );
+  assert.equal(
+    confirmedSharedOrigin({ status: 'succeeded', resultRef: '123.0001' }, '123.0001'),
+    true,
+  );
 });

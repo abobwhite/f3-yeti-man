@@ -32,7 +32,13 @@ export function registerReportRuntime(options: {
   assertReady(c: WorkspaceContext): Promise<unknown>;
 }) {
   const { app } = options;
-  for (const action of ['yeti_report_page', 'yeti_report_refresh', 'yeti_report_share'])
+  for (const action of [
+    'yeti_report_page',
+    'yeti_report_refresh',
+    'yeti_report_share',
+    'yeti_report_expand',
+    'yeti_report_public_expand',
+  ])
     app.action(action, async ({ ack, body, respond }) => {
       await ack();
       try {
@@ -47,6 +53,30 @@ export function registerReportRuntime(options: {
         const c = await options.resolve(parsed.team.id, parsed.user.id);
         await options.assertReady(c);
         const id = parsed.actions[0].value;
+        if (action === 'yeti_report_public_expand') {
+          const source = z
+            .object({
+              container: z.object({
+                type: z.literal('message'),
+                channel_id: z.string(),
+                message_ts: z.string().regex(/^\d+\.\d+$/),
+              }),
+              channel: z.object({ id: z.string() }),
+            })
+            .parse(body);
+          if (source.container.channel_id !== source.channel.id)
+            throw new Error('REPORT_SHARED_VIEW_UNAVAILABLE');
+          const page = await options.sharing.expandShared(c, id, {
+            channelId: source.channel.id,
+            messageTs: source.container.message_ts,
+          });
+          await respond({
+            response_type: 'ephemeral',
+            replace_original: false,
+            ...renderCompetitionReport(page),
+          });
+          return;
+        }
         if (action === 'yeti_report_share') {
           const receipt = await options.sharing.request(c, id);
           await respond({
@@ -59,7 +89,9 @@ export function registerReportRuntime(options: {
         const page =
           action === 'yeti_report_refresh'
             ? await options.reports.refresh(c, id)
-            : await options.reports.get(c, id);
+            : action === 'yeti_report_expand'
+              ? await options.reports.expand(c, id)
+              : await options.reports.get(c, id);
         await respond({
           response_type: 'ephemeral',
           replace_original: true,

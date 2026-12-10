@@ -1,65 +1,102 @@
 import type { KnownBlock } from '@slack/types';
-import { reportDefinitions } from './competition.ts';
+import { type ReportType, reportDefinitions } from './competition.ts';
 import type { CompetitionPage } from './reports.ts';
 
-export function renderCompetitionReport(p: CompetitionPage, shared = false) {
-  const plain = (text: string): KnownBlock => ({
-    type: 'section',
-    text: { type: 'plain_text', text },
-  });
-  const s = p.context.season;
-  const title = `${reportDefinitions[p.query.type].title}${p.aoLabel ? ` · ${p.aoLabel}` : ''}`;
-  const blocks: KnownBlock[] = [
-    plain(title),
-    plain(
-      `${p.context.regionName} · ${s.label} (season:${s.selector})\n${s.startDate} → ${s.endDate} · ${p.context.timezone} · ${s.locked ? 'Locked' : 'Open'}\nGenerated ${p.context.generatedAt.toISOString()}\nScoring ${p.context.generationId} · ${
-        p.context.policies
-          .slice(0, 5)
-          .map((x) => `revision ${x.scoringPolicyRevision}`)
-          .join(', ') +
-        (p.context.policies.length > 5 ? ` (+${p.context.policies.length - 5} policies)` : '')
-      }`,
-    ),
-  ];
+const commands: Record<ReportType, string> = {
+  leaderboard: '`/yeti leaderboard` - leaderboard based on points',
+  me: '`/yeti me` - personal score',
+  aos: '`/yeti aos` - leaderboard based on points at AOs',
+  ao: '`/yeti ao &lt;ao name&gt;` - leaders for a specific AO',
+  cold: '`/yeti cold` - leaderboard for most entries at or below freezing',
+};
+const slackText = (text: string) =>
+  text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+export function reportLocalTime(date: Date, timezone: string) {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone: timezone,
+    month: 'numeric',
+    day: 'numeric',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+  }).formatToParts(date);
+  const get = (type: string) => parts.find((p) => p.type === type)?.value;
+  return `${get('month')}-${get('day')}-${get('year')} ${get('hour')}:${get('minute')} ${timezone}`;
+}
+export function renderCompetitionReport(p: CompetitionPage, shared = false, sharedExpand?: string) {
+  const blocks: KnownBlock[] = [];
+  const fallback: string[] = [];
+  function section(text: string, accessible = text) {
+    blocks.push({ type: 'section', text: { type: 'mrkdwn', text, verbatim: true } });
+    fallback.push(accessible);
+  }
+  const mention = (id: string) => (/^[A-Z][A-Z0-9]+$/.test(id) ? `<@${id}>` : 'PAX');
+  const check = (points: number) => (points >= 40 ? ' :white_check_mark:' : '');
+  const aoLabel = (label: string, id: string) => slackText(label === id ? 'Former AO' : label);
+  const title = `${reportDefinitions[p.query.type].title} - ${slackText(p.context.regionName)}${p.aoLabel ? ` - ${slackText(p.aoLabel)}` : ''}`;
+  section(`*${title}*`);
   if (p.context.pending)
-    blocks.push(
-      plain(
-        'Scoring update in progress. Showing the last complete scoring generation; refresh and review before sharing.',
-      ),
+    section(
+      '_Scoring update in progress. Showing the last complete scores; refresh before sharing._',
     );
-  if (p.aoTotal !== undefined)
-    blocks.push(plain(`AO total: ${p.aoTotal} points across all credited PAX.`));
-  if (p.personal) {
-    const r = p.personal;
-    blocks.push(
-      plain(
-        `${r.label}: ${r.points} points · ${r.days} qualifying days · ${r.attendanceCount} entries\nRank ${r.rank || '—'} · ${r.points >= 40 ? 'Patch earned' : `${r.remaining} points to patch`}`,
-      ),
+  if (p.personal)
+    section(
+      `${mention(p.personal.id)} · ${p.personal.points} points${check(p.personal.points)}`,
+      `${slackText(p.personal.label === p.personal.id ? 'Your score' : p.personal.label)} · ${p.personal.points} points${p.personal.points >= 40 ? ' ✅' : ''}`,
     );
+  if (p.aoTotal !== undefined) section(`*AO total*: ${p.aoTotal} points`);
+  if (p.query.type !== 'me' && p.total > 20 && p.query.type !== 'aos')
+    section(p.expanded ? `_All ${p.total} PAX_` : `_Top 20 of ${p.total} PAX_`);
+  if (p.query.type === 'me' && p.expanded)
+    section(`*Entry history* · ${p.start}–${p.end} of ${p.total}`);
+  let lines: string[] = [],
+    plainLines: string[] = [];
+  const flush = () => {
+    if (lines.length) {
+      section(lines.join('\n'), plainLines.join('\n'));
+      lines = [];
+      plainLines = [];
+    }
+  };
+  const shownRows = p.query.type === 'me' && !p.expanded ? [] : p.rows;
+  for (const row of shownRows) {
+    let line: string;
+    let plain: string;
+    if (p.query.type === 'me') {
+      const label = aoLabel(row.label, row.id);
+      line = `${label} · ${slackText(row.detail ?? '')} · ${row.points} points${row.url ? ` · <${slackText(row.url)}|View entry>` : ''}`;
+      plain = `${label} · ${slackText(row.detail ?? '')} · ${row.points} points`;
+    } else if (p.query.type === 'aos') {
+      line = `${row.rank}. ${aoLabel(row.label, row.id)} · ${row.points} points`;
+      plain = line;
+    } else {
+      const score =
+        p.query.type === 'cold'
+          ? `${row.cold} entries at ≤32°F${p.aoTotal !== undefined ? ` · ${row.points} AO points · ${row.regionalPoints} total points` : ''}`
+          : p.query.type === 'ao'
+            ? `${row.points} AO points · ${row.regionalPoints} total points`
+            : `${row.points} points${check(row.points)}`;
+      line = `${row.rank}. ${mention(row.id)} · ${score}`;
+      plain = `${row.rank}. ${slackText(row.label === row.id ? 'PAX' : row.label)} · ${score.replaceAll(':white_check_mark:', '✅')}`;
+    }
+    if (lines.join('\n').length + line.length + 1 > 2800) flush();
+    if (line.length > 2800) throw new Error('REPORT_TOO_LARGE');
+    lines.push(line);
+    plainLines.push(plain);
   }
-  blocks.push(
-    plain(
-      `${shared ? 'Shared snapshot · ' : ''}${p.query.type === 'me' ? 'Entry history' : 'Rows'} ${p.start}–${p.end} of ${p.total} · ${p.entryCount} active competition entries in season`,
-    ),
+  flush();
+  if (p.query.type !== 'me' && !p.rows.length) section('No scores yet.');
+  section(
+    `*Season*: ${slackText(p.context.season.label.replace(/[–—]/g, ' - '))}\n*As of*: ${reportLocalTime(p.context.generatedAt, p.context.timezone)}`,
   );
-  for (const r of p.rows) {
-    const text =
-      p.query.type === 'me'
-        ? `${r.label} · ${r.detail}\n${r.points} points · Entry ${r.id}`
-        : p.query.type === 'aos'
-          ? `${r.rank}. ${r.label} · ${r.points} points\n${r.days} competition entries · ${r.attendanceCount} attendance instances`
-          : `${r.rank}. ${r.label}${r.label === r.id ? '' : ` (${r.id})`} · ${p.query.type === 'cold' ? `${r.cold} entries at ≤32°F · ` : ''}${p.aoTotal !== undefined ? `${r.points} AO points · ${r.regionalPoints} regional points` : `${r.points} points`}\n${r.days} qualifying days · ${r.attendanceCount} entries · ${r.regionalPoints >= 40 ? 'Regional patch earned' : 'Regional patch pending'}`;
-    const block = plain(text);
-    if (r.url && block.type === 'section')
-      block.accessory = {
-        type: 'button',
-        action_id: 'yeti_report_entry_link',
-        text: { type: 'plain_text', text: 'View entry' },
-        url: r.url,
-      };
-    blocks.push(block);
-  }
-  if (!p.rows.length) blocks.push(plain('No saved competition entries match this report.'));
+  section(
+    'To see more Yeti Man results, run:\n' +
+      (Object.keys(commands) as ReportType[])
+        .filter((type) => type !== p.query.type)
+        .map((type) => `• ${commands[type]}`)
+        .join('\n'),
+  );
   if (!shared) {
     const button = (text: string, action_id: string, value: string) => ({
       type: 'button' as const,
@@ -70,25 +107,37 @@ export function renderCompetitionReport(p: CompetitionPage, shared = false) {
     blocks.push({
       type: 'actions',
       elements: [
-        ...(p.previous ? [button('Previous', 'yeti_report_page', p.previous)] : []),
-        ...(p.next ? [button('Next', 'yeti_report_page', p.next)] : []),
+        ...(p.query.type !== 'aos' && p.showAll
+          ? [
+              button(
+                p.query.type === 'me' ? 'Show entries' : 'Show All',
+                'yeti_report_expand',
+                p.showAll,
+              ),
+            ]
+          : []),
+        ...(p.query.type === 'me' && p.previous
+          ? [button('Previous', 'yeti_report_page', p.previous)]
+          : []),
+        ...(p.query.type === 'me' && p.next ? [button('Next', 'yeti_report_page', p.next)] : []),
         button('Refresh', 'yeti_report_refresh', p.pageId),
         ...(p.shareable ? [button('Share to channel', 'yeti_report_share', p.pageId)] : []),
       ],
     });
-    if (!p.channelId)
-      blocks.push(
-        plain(
-          'To share, run this command in a local public channel where you and the app are members.',
-        ),
-      );
   }
-  return {
-    text: [title, ...blocks.filter((b) => b.type === 'section').map((b) => b.text?.text ?? '')]
-      .join('\n')
-      .replaceAll('&', '&amp;')
-      .replaceAll('<', '&lt;')
-      .replaceAll('>', '&gt;'),
-    blocks,
-  };
+  if (shared && sharedExpand && p.showAll && p.query.type !== 'me' && p.query.type !== 'aos')
+    blocks.push({
+      type: 'actions',
+      elements: [
+        {
+          type: 'button',
+          action_id: 'yeti_report_public_expand',
+          text: { type: 'plain_text', text: 'Show All' },
+          value: sharedExpand,
+        },
+      ],
+    });
+  // Full lists are packed into sections. Fail explicitly rather than silently omit PAX at Slack's ceiling.
+  if (blocks.length > 50) throw new Error('REPORT_TOO_LARGE');
+  return { text: fallback.join('\n\n'), blocks };
 }

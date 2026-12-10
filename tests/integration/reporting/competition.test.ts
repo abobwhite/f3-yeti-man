@@ -83,6 +83,10 @@ async function fixture() {
 test('all report types use consistent active local facts, published points, exact thresholds, personal actor and AO context', async () => {
   const s = await fixture();
   try {
+    const emptyAos = await s.reports.create(s.context, { type: 'aos' });
+    assert.equal(emptyAos.rows.length, 2);
+    assert.ok(emptyAos.rows.every((row) => row.points === 0));
+    assert.equal(emptyAos.showAll, undefined);
     await s.save(['UADMIN', 'UTWO']);
     await s.save(['UTWO'], s.otherAoId, '33');
     const zero = await s.save(['UZERO'], s.aoId, '32');
@@ -99,7 +103,6 @@ test('all report types use consistent active local facts, published points, exac
       [
         ['UTWO', 4, 1],
         ['UADMIN', 2, 1],
-        ['UZERO', 0, 0],
       ],
     );
     assert.equal(points.shareable, true);
@@ -107,11 +110,11 @@ test('all report types use consistent active local facts, published points, exac
     const cold = await s.reports.create(s.context, { type: 'cold' });
     assert.deepEqual(
       cold.rows.map((r) => r.cold),
-      [1, 1, 1],
+      [1, 1],
     );
     assert.deepEqual(
       cold.rows.map((r) => r.rank),
-      [1, 1, 1],
+      [1, 1],
     );
     const ao = await s.reports.create(s.context, { type: 'ao', aoSelector: 'Test AO' });
     assert.equal(ao.aoTotal, 4);
@@ -127,14 +130,17 @@ test('all report types use consistent active local facts, published points, exac
     assert.equal(me.personal?.id, 'UADMIN');
     assert.equal(me.personal?.points, 2);
     assert.equal(me.total, 1);
+    assert.equal(me.rows.length, 0);
+    assert.ok(me.showAll);
+    assert.equal((await s.reports.expand(s.context, me.pageId)).rows.length, 1);
     await assert.rejects(s.reports.get(s.other, me.pageId), /REPORT_REFRESH_REQUIRED/);
     await assert.rejects(
       s.reports.create(s.context, { type: 'ao', aoSelector: 'foreign' }),
       /REPORT_AO_UNKNOWN/,
     );
     const rendered = renderCompetitionReport(ao);
-    assert.ok(rendered.text.includes('regional points'));
-    assert.ok(rendered.text.includes('AO total: 4'));
+    assert.ok(rendered.text.includes('total points'));
+    assert.ok(rendered.text.includes('AO total*: 4'));
     assert.ok(!rendered.text.includes('<@'));
     await assert.rejects(s.sharing.request(s.context, me.pageId), /REPORT_SHARE_UNAVAILABLE/);
   } finally {
@@ -147,21 +153,33 @@ test('stable opaque pages retain ranks, reject foreign access, expire and invali
     await s.save(Array.from({ length: 25 }, (_, i) => `U${i}`));
     const first = await s.reports.create(s.context, { type: 'leaderboard' }, 'CAO');
     assert.equal(first.rows.length, 20);
-    assert.ok(first.next);
-    const second = await s.reports.get(s.context, first.next);
-    assert.equal(second.start, 21);
+    assert.ok(first.showAll);
+    assert.equal(first.next, undefined);
+    const second = await s.reports.expand(s.context, first.pageId);
+    assert.equal(second.start, 1);
     assert.equal(second.end, 25);
-    assert.equal(second.rows[0].rank, 1);
-    assert.ok(second.previous);
-    assert.equal((await s.reports.get(s.context, second.previous)).start, 1);
-    await assert.rejects(s.reports.get(s.other, first.next), /REPORT_REFRESH_REQUIRED/);
+    assert.equal(second.rows.length, 25);
+    assert.equal(second.rows[20].rank, 1);
+    assert.equal(second.previous, undefined);
+    assert.equal(second.next, undefined);
+    assert.equal(second.showAll, undefined);
+    assert.equal((await s.reports.get(s.context, first.pageId)).rows.length, 20);
+    await assert.rejects(s.reports.expand(s.other, first.pageId), /REPORT_REFRESH_REQUIRED/);
+    await s.db
+      .collection('competitionReportSnapshots')
+      .updateOne({ _id: first.reportId }, { $unset: { presentationVersion: '' } });
+    await assert.rejects(s.reports.get(s.context, first.pageId), /REPORT_REFRESH_REQUIRED/);
+    const upgraded = await s.reports.refresh(s.context, first.pageId);
+    assert.equal(upgraded.rows.length, 20);
     await s.db
       .collection('seasons')
       .updateOne({ seasonId: s.seasonId }, { $inc: { mutationFence: 1 } });
-    await assert.rejects(s.reports.get(s.context, first.pageId), /READ_REFRESH_REQUIRED/);
-    const fresh = await s.reports.refresh(s.context, first.pageId);
+    await assert.rejects(s.reports.get(s.context, upgraded.pageId), /READ_REFRESH_REQUIRED/);
+    const fresh = await s.reports.refresh(s.context, second.pageId);
     assert.equal(fresh.query.selector, 'test');
     assert.equal(fresh.channelId, 'CAO');
+    assert.equal(fresh.rows.length, 25);
+    assert.equal(fresh.expanded, true);
     await s.db
       .collection('competitionReportPages')
       .updateOne({ _id: fresh.pageId }, { $set: { expiresAt: new Date(0) } });
@@ -214,6 +232,78 @@ test('Share is durable and deduplicated, rechecks freshness/access and quarantin
     assert.equal(s.postCount(), 2);
     s.deny();
     await assert.rejects(s.sharing.request(s.context, uncertain.pageId), /ACCESS_DENIED/);
+  } finally {
+    await s.harness.close();
+  }
+});
+test('shared Show All opens fresh full results privately for an eligible viewer and verifies the published origin', async () => {
+  const s = await fixture();
+  try {
+    await s.save(Array.from({ length: 25 }, (_, i) => `USHARE${i}`));
+    const top = await s.reports.create(s.context, { type: 'leaderboard' }, 'CAO');
+    await s.sharing.request(s.context, top.pageId);
+    const job = await s.operations.claim(new Date());
+    assert.ok(job);
+    await assert.rejects(
+      s.sharing.expandShared(s.other, top.pageId, { channelId: 'CAO', messageTs: '123.0001' }),
+      /REPORT_SHARED_VIEW_UNAVAILABLE/,
+    );
+    const result = await s.sharing.deliver(job);
+    assert.equal(result.status, 'succeeded');
+    await s.operations.finish(job, result);
+    const all = await s.sharing.expandShared(s.other, top.pageId, {
+      channelId: 'CAO',
+      messageTs: '123.0001',
+    });
+    assert.equal(all.rows.length, 25);
+    assert.equal(all.expanded, true);
+    assert.notEqual(all.pageId, top.pageId);
+    await assert.rejects(s.reports.get(s.context, all.pageId), /REPORT_REFRESH_REQUIRED/);
+    assert.equal(s.postCount(), 1);
+    for (const origin of [
+      { channelId: 'COTHER', messageTs: '123.0001' },
+      { channelId: 'CAO', messageTs: '999.0001' },
+    ])
+      await assert.rejects(
+        s.sharing.expandShared(s.other, top.pageId, origin),
+        /REPORT_SHARED_VIEW_UNAVAILABLE/,
+      );
+    // Public query links survive short-lived private views, and regenerate with a new As of time.
+    await s.db.collection('competitionReportSnapshots').deleteOne({ _id: top.reportId });
+    await s.db.collection('competitionReportPages').deleteOne({ _id: top.pageId });
+    assert.equal(
+      (
+        await s.sharing.expandShared(s.other, top.pageId, {
+          channelId: 'CAO',
+          messageTs: '123.0001',
+        })
+      ).rows.length,
+      25,
+    );
+    assert.equal(await s.operations.getOutcome(s.context, 'missing-report'), undefined);
+    await s.db.collection('installations').insertOne({
+      _id: 'TFOREIGN',
+      teamId: 'TFOREIGN',
+      appId: 'AAPP',
+      installerUserId: 'UADMIN',
+      active: true,
+      botToken: {},
+    });
+    const foreign = await s.contexts.resolveWorkspaceContext({
+      teamId: 'TFOREIGN',
+      actorUserId: 'UADMIN',
+      appId: 'AAPP',
+    });
+    assert.equal(await s.operations.getOutcome(foreign, job.operationKey), undefined);
+    await assert.rejects(
+      s.sharing.expandShared(foreign, top.pageId, { channelId: 'CAO', messageTs: '123.0001' }),
+      /REPORT_SHARED_VIEW_UNAVAILABLE/,
+    );
+    s.deny();
+    await assert.rejects(
+      s.sharing.expandShared(s.other, top.pageId, { channelId: 'CAO', messageTs: '123.0001' }),
+      /ACCESS_DENIED/,
+    );
   } finally {
     await s.harness.close();
   }

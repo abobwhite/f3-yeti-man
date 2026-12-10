@@ -1,10 +1,10 @@
 import type { ClientSession, Db } from 'mongodb';
 import { z } from 'zod';
-import type { WorkspaceContext } from '../workspace-foundation/context.ts';
+import { assertWorkspaceContext, type WorkspaceContext } from '../workspace-foundation/context.ts';
 import type { HandlerResult } from '../workspace-foundation/dispatcher.ts';
 import type { Operation, OperationReceipt } from '../workspace-foundation/operations.ts';
 import { renderCompetitionReport } from './report-view.ts';
-import type { CompetitionReports } from './reports.ts';
+import { type CompetitionReports, reportQuerySchema } from './reports.ts';
 
 const intentSchema = z.object({
   _id: z.string(),
@@ -15,9 +15,23 @@ const intentSchema = z.object({
   channelId: z.string().regex(/^C[A-Z0-9]+$/),
   expiresAt: z.date(),
 });
+const sharedLinkSchema = z.object({
+  _id: z.uuid(),
+  teamId: z.string(),
+  regionId: z.uuid(),
+  channelId: z.string(),
+  operationKey: z.string(),
+  query: reportQuerySchema,
+});
+export function confirmedSharedOrigin(
+  outcome: { status: Operation['status']; resultRef?: string } | undefined,
+  messageTs: string,
+) {
+  return outcome?.status === 'succeeded' && outcome.resultRef === messageTs;
+}
 export function createReportSharing(options: {
   db: Db;
-  reports: Pick<CompetitionReports, 'get'>;
+  reports: Pick<CompetitionReports, 'get' | 'create'>;
   resolve(teamId: string, actorUserId: string): Promise<WorkspaceContext>;
   authorize(c: WorkspaceContext, channelId: string): Promise<unknown>;
   operations: {
@@ -26,6 +40,10 @@ export function createReportSharing(options: {
       input: { operationKey: string; type: string; payloadRef: string },
       session?: ClientSession,
     ): Promise<OperationReceipt>;
+    getOutcome(
+      c: WorkspaceContext,
+      key: string,
+    ): Promise<{ status: Operation['status']; resultRef?: string } | undefined>;
     markSending(job: Operation): Promise<boolean>;
     reserveDeliverySlot(job: Operation, now: Date, spacingMs: number): Promise<number>;
     deferDeliverySlot(job: Operation, until: Date): Promise<void>;
@@ -38,6 +56,7 @@ export function createReportSharing(options: {
   now?: () => Date;
 }) {
   const intents = options.db.collection<z.infer<typeof intentSchema>>('reportShareIntents');
+  const links = options.db.collection<z.infer<typeof sharedLinkSchema>>('reportSharedLinks');
   const now = options.now ?? (() => new Date());
   return {
     async request(c: WorkspaceContext, pageId: string) {
@@ -55,11 +74,53 @@ export function createReportSharing(options: {
         expiresAt: new Date(page.context.generatedAt.getTime() + 15 * 60000),
       });
       await intents.updateOne({ _id: id }, { $setOnInsert: intent }, { upsert: true });
+      if (page.showAll && page.query.type !== 'me') {
+        const link = sharedLinkSchema.parse({
+          _id: pageId,
+          teamId: c.teamId,
+          regionId: c.regionId,
+          channelId: page.channelId,
+          operationKey: `report-share:${pageId}`,
+          query: page.query,
+        });
+        await links.updateOne(
+          { _id: pageId, teamId: c.teamId, regionId: c.regionId },
+          { $setOnInsert: link },
+          { upsert: true },
+        );
+      }
       return options.operations.enqueue(c, {
         operationKey: `report-share:${pageId}`,
         type: 'report-share',
         payloadRef: id,
       });
+    },
+    async expandShared(
+      c: WorkspaceContext,
+      token: string,
+      origin: { channelId: string; messageTs: string },
+    ) {
+      assertWorkspaceContext(c);
+      origin = z
+        .object({
+          channelId: z.string().regex(/^C[A-Z0-9]+$/),
+          messageTs: z.string().regex(/^\d+\.\d+$/),
+        })
+        .parse(origin);
+      const raw = await links.findOne({
+        _id: z.uuid().parse(token),
+        teamId: c.teamId,
+        regionId: c.regionId,
+        channelId: origin.channelId,
+      });
+      if (!raw) throw new Error('REPORT_SHARED_VIEW_UNAVAILABLE');
+      const link = sharedLinkSchema.parse(raw);
+      const outcome = await options.operations.getOutcome(c, link.operationKey);
+      if (!confirmedSharedOrigin(outcome, origin.messageTs))
+        throw new Error('REPORT_SHARED_VIEW_UNAVAILABLE');
+      await options.authorize(c, link.channelId);
+      // A public post remains historical; the viewer receives a new private, season-pinned full report.
+      return options.reports.create(c, link.query, link.channelId, true);
     },
     async deliver(job: Operation): Promise<HandlerResult> {
       let initiated = false;
@@ -81,7 +142,11 @@ export function createReportSharing(options: {
         const page = await options.reports.get(c, intent.pageId, true);
         if (!page.shareable || page.channelId !== intent.channelId)
           throw new Error('REPORT_SHARE_UNAVAILABLE');
-        const message = renderCompetitionReport(page, true);
+        const message = renderCompetitionReport(
+          page,
+          true,
+          page.showAll && page.query.type !== 'me' ? page.pageId : undefined,
+        );
         if (!(await options.operations.markSending(job)))
           return { status: 'failed', resultCode: 'REPORT_LEASE_LOST' };
         initiated = true;
