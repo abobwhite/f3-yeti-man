@@ -158,19 +158,18 @@ export function registerAdminBrowser(options: {
       }
     },
   );
-  app.view('yeti_browser_detail_view', async ({ ack, body, view, client }) => {
-    await ack({ response_action: 'update', view: privateStatusView('Loading entries…') });
+  app.view('yeti_browser_detail_view', async ({ ack, body, view }) => {
+    let restored: ModalView;
     try {
       const c = await resolve(body.team?.id ?? '', body.user.id);
       const state = await states.get(c, view.private_metadata);
-      const restored = await reopenBrowser(state, (query, cursor) => render(c, query, cursor));
-      await client.views.update({ view_id: view.id, view: restored });
+      restored = await reopenBrowser(state, (query, cursor) => render(c, query, cursor));
     } catch (error) {
-      await client.views.update({
-        view_id: view.id,
-        view: privateStatusView(browserError(error), 'error'),
-      });
+      restored = privateStatusView(browserError(error), 'error');
     }
+    // With processBeforeResponse, a placeholder ack would arrive after views.update
+    // and overwrite the finished list. Return one authoritative view instead.
+    await ack({ response_action: 'update', view: restored });
   });
   app.options(/^yeti_browser_(?:season|ao|pax)$/, async ({ ack, body, options: query }) => {
     try {

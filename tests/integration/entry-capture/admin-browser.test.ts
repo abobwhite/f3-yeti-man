@@ -127,7 +127,18 @@ test('signed Home browser, filters, private correction, Cancel and audited archi
       view: { ...detailFooter, state: { values: {} } },
     });
     assert.equal(backResponse.status, 200);
+    const backAck = await backResponse.json();
+    assert.equal(backAck.response_action, 'update');
+    // Slack applies the HTTP response after processBeforeResponse completes the listener,
+    // so it must not overwrite an earlier API update with a loading placeholder.
+    s.views.set(String(detailFooter.id), { ...detailFooter, ...backAck.view });
     await eventually(() => s.views.get(String(detailFooter.id))?.callback_id === 'yeti_browser');
+    assert.doesNotMatch(JSON.stringify(current()), /Loading entries/);
+    assert.equal(
+      (await db.collection('adminBrowserStates').findOne({ _id: current()?.private_metadata }))
+        ?.query.status,
+      'all',
+    );
     await action('yeti_browser_detail', target);
 
     await action('yeti_browser_lifecycle', target);
