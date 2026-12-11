@@ -365,7 +365,11 @@ export function automationManageView(
           : []),
         ...(r.input.state === 'paused' ? [button('Resume', 'yeti_automation_resume', r._id)] : []),
         ...(r.input.state !== 'archived'
-          ? [button('Archive', 'yeti_automation_archive', `${r._id}:${r.version}`)]
+          ? [
+              Object.assign(button('Archive', 'yeti_automation_archive', `${r._id}:${r.version}`), {
+                style: 'danger' as const,
+              }),
+            ]
           : []),
       ),
       sectionBlock(
