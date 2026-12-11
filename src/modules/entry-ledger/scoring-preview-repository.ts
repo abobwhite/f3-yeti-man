@@ -48,6 +48,7 @@ export const scoringPreviewSchema = z.object({
   expiresAt: z.date(),
   policy: proposedPolicySchema,
   seasonEdit: seasonInputSchema.optional(),
+  schedulingImpact: z.string().max(12000).optional(),
   editorDraftId: z.uuid().optional(),
   editorDraftVersion: z.number().int().positive().optional(),
   seasonId: z.uuid().optional(),

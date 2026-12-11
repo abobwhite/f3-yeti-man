@@ -480,6 +480,9 @@ export function seasonScoringPreviewView(preview: ScoringPreview, _requestedPage
     preview.seasonLabel ?? preview.seasons[0]?.selector ?? 'Selected season',
   );
   const lines = [
+    ...(preview.schedulingImpact
+      ? [`*Scheduled reports*\n${escapeSlackText(preview.schedulingImpact)}`]
+      : []),
     ...(preview.seasonEdit
       ? [
           `*Season details*\nBefore: ${name} · ${displayWorkoutDate(preview.seasonStartDate)} → ${displayWorkoutDate(preview.seasonEndDate)}\nAfter: ${escapeSlackText(preview.seasonEdit.label)} · ${displayWorkoutDate(preview.seasonEdit.startDate)} → ${displayWorkoutDate(preview.seasonEdit.endDate)}`,
