@@ -82,6 +82,39 @@ export function createLedgerReportReads({
     now,
   );
   return {
+    /** Serialize report request initiation with season edits and score publication. */
+    async fenceRead(c: WorkspaceContext, readId: string, session: ClientSession) {
+      assertWorkspaceContext(c);
+      const raw = await db.collection<z.infer<typeof receiptSchema>>('ledgerReadCursors').findOne(
+        {
+          _id: z.uuid().parse(readId),
+          teamId: c.teamId,
+          regionId: c.regionId,
+          actorUserId: c.actorUserId,
+          expiresAt: { $gt: now() },
+        },
+        { session },
+      );
+      if (!raw) throw new Error('READ_REFRESH_REQUIRED');
+      const receipt = receiptSchema.parse(raw);
+      if (receipt.pendingOperationId) throw new Error('SCORING_UPDATE_IN_PROGRESS');
+      const result = await db.collection('seasons').updateOne(
+        {
+          teamId: c.teamId,
+          regionId: c.regionId,
+          seasonId: receipt.seasonId,
+          version: receipt.seasonVersion,
+          mutationFence: receipt.mutationFence,
+          ...(receipt.generationId === 'legacy'
+            ? { publishedScoring: { $exists: false } }
+            : { 'publishedScoring.generationId': receipt.generationId }),
+          pendingScoringOperationId: { $exists: false },
+        },
+        { $inc: { reportFence: 1 } },
+        { session },
+      );
+      if (result.matchedCount !== 1) throw new Error('READ_REFRESH_REQUIRED');
+    },
     async read(c: WorkspaceContext, resolveSeason: SeasonResolver) {
       assertWorkspaceContext(c);
       await authorize(c);

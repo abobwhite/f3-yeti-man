@@ -1,0 +1,290 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { renderAutomation } from '../../../src/modules/reporting/automation-render.ts';
+import {
+  automationEligibility,
+  automationSectionSchema,
+} from '../../../src/modules/reporting/automation-rules.ts';
+import {
+  automationError,
+  collectAutomationSettings,
+} from '../../../src/modules/reporting/automation-runtime.ts';
+import { validateAutomation } from '../../../src/modules/reporting/automation-store.ts';
+import {
+  automationEditorView,
+  automationListView,
+  automationManageView,
+  automationPreviewView,
+  automationRunDescription,
+  automationRunStatus,
+  automationRunTime,
+  automationSectionView,
+} from '../../../src/modules/reporting/automation-views.ts';
+import { reportDefinitions } from '../../../src/modules/reporting/competition.ts';
+import { automatedReportFixture as fixture } from '../../fixtures/report-automations.ts';
+
+test('scheduled composites reuse cold/points metrics, full AO totals, optional details, all AOs and quiet names', () => {
+  const f = fixture();
+  const message = renderAutomation(f.input, f.source, f.labels, {
+    at: f.f.now,
+    late: true,
+    runId: crypto.randomUUID(),
+  });
+  assert.match(message.text, /@Other · 41 points :white_check_mark:/);
+  assert.match(message.text, /Top 1 of 2 PAX/);
+  assert.match(message.text, /AO total\*: 3 points/);
+  assert.match(
+    message.text,
+    /@Toot · 2 entries at ≤32°F · 2 AO points · 2 total points · 1 qualifying day/,
+  );
+  assert.match(message.text, /Other AO · 40 points/);
+  assert.match(message.text, /1 AO point · 41 total points/);
+  assert.match(message.text, /11-23-2026 12:00 UTC/);
+  assert.match(message.text, /earlier missed runs coalesced/);
+  assert.doesNotMatch(message.text, /UPAX|UOTHER|patch|generation|scoringPolicy|<@/i);
+  assert.equal(message.blocks.filter((b) => b.type === 'actions').length, 1);
+  assert.equal(f.source.context.generationId, 'fixed');
+  assert.doesNotMatch(
+    renderAutomation(
+      f.input,
+      f.source,
+      new Map([
+        ['UPAX', 'UPAX'],
+        ['UOTHER', 'UOTHER'],
+      ]),
+    ).text,
+    /UPAX|UOTHER/,
+  );
+  assert.throws(
+    () =>
+      renderAutomation(
+        { ...f.input, sections: [{ ...f.input.sections[0], aoId: crypto.randomUUID() }] },
+        f.source,
+        f.labels,
+      ),
+    /AO_UNKNOWN/,
+  );
+  assert.throws(
+    () => renderAutomation({ ...f.input, name: 'X'.repeat(40000) }, f.source, f.labels),
+    /TOO_LARGE/,
+  );
+  assert.deepEqual(
+    automationSectionSchema.shape.type.options.slice().sort(),
+    Object.entries(reportDefinitions)
+      .filter(([, d]) => d.schedulable)
+      .map(([k]) => k)
+      .sort(),
+  );
+});
+
+test('explicit future/custom season selection is stable and foreign scope, timezone and ended activation fail closed', () => {
+  const f = fixture();
+  const future = { ...f.season, startDate: '2027-01-01', endDate: '2027-04-01' };
+  assert.equal(
+    validateAutomation(f.input, f.f.config, [future], f.f.now).season.seasonId,
+    f.season.seasonId,
+  );
+  assert.throws(
+    () => validateAutomation(f.input, f.f.config, [f.season], new Date('2027-03-01Z')),
+    /SEASON_ENDED/,
+  );
+  assert.doesNotThrow(() =>
+    validateAutomation(
+      { ...f.input, state: 'paused' },
+      f.f.config,
+      [f.season],
+      new Date('2027-03-01Z'),
+    ),
+  );
+  assert.throws(
+    () =>
+      validateAutomation(
+        { ...f.input, seasonId: crypto.randomUUID() },
+        f.f.config,
+        [f.season],
+        f.f.now,
+      ),
+    /SEASON_OR_TIMEZONE/,
+  );
+  assert.throws(
+    () =>
+      validateAutomation(
+        { ...f.input, timezone: 'America/Chicago' },
+        f.f.config,
+        [f.season],
+        f.f.now,
+      ),
+    /SEASON_OR_TIMEZONE/,
+  );
+  assert.throws(
+    () =>
+      validateAutomation(
+        { ...f.input, sections: [{ ...f.input.sections[0], aoId: crypto.randomUUID() }] },
+        f.f.config,
+        [f.season],
+        f.f.now,
+      ),
+    /AO_UNKNOWN/,
+  );
+});
+test('admin layouts remain complete and use footer navigation with immutable preview context', () => {
+  const f = fixture();
+  const catalog = { config: f.f.config, seasons: [f.season] };
+  const editor = automationEditorView(f.draft, catalog, 'Review settings.');
+  assert.equal(editor.close?.text, 'Back');
+  assert.equal(editor.submit?.text, 'Save report');
+  assert.equal(editor.blocks.filter((b) => b.type === 'input').length, 7);
+  const section = automationSectionView(f.draft, 0, 'VROOT', f.f.config);
+  assert.equal(section.close?.text, 'Back');
+  assert.equal(section.submit?.text, 'Use section');
+  assert.doesNotMatch(JSON.stringify(section), /personal-results|regional patch/i);
+  const preview = automationPreviewView(
+    f.draft,
+    renderAutomation(f.input, f.source, f.labels),
+    'Next run',
+  );
+  assert.equal(preview.close?.text, 'Back');
+  const list = automationListView(
+    Array.from({ length: 40 }, () => f.row),
+    [f.season],
+    f.f.now,
+  );
+  assert.ok(list.blocks.length <= 100);
+  assert.doesNotMatch(JSON.stringify(list), /Previous|Next page/);
+  assert.match(
+    JSON.stringify(automationManageView({ ...f.row, input: { ...f.input, state: 'paused' } }, [])),
+    /Resume/,
+  );
+  assert.doesNotMatch(
+    JSON.stringify(
+      automationManageView({ ...f.row, input: { ...f.input, state: 'archived' } }, []),
+    ),
+    /yeti_automation_pause|yeti_automation_edit/,
+  );
+});
+test('form collection preserves untouched values and incomplete edits, clears optional inputs and rejects forged enums', () => {
+  const f = fixture();
+  const collected = collectAutomationSettings(
+    f.input,
+    {
+      name: { value: { value: '' } },
+      channel: { value: { selected_conversation: null } },
+      weekday: { value: { selected_option: null } },
+      time: { value: { value: 'bad time' } },
+    },
+    'UTC',
+  );
+  assert.equal(collected.name, '');
+  assert.equal(collected.localTime, 'bad time');
+  assert.equal(collected.channelId, undefined);
+  assert.equal(collected.weekday, undefined);
+  assert.equal(collected.seasonId, f.input.seasonId);
+  assert.throws(() =>
+    collectAutomationSettings(
+      f.input,
+      { frequency: { value: { selected_option: { value: 'hourly' } } } },
+      'UTC',
+    ),
+  );
+  for (const code of [
+    'AUTOMATION_VERSION_CONFLICT',
+    'AUTOMATION_SEASON_ENDED',
+    'REPORT_AO_UNKNOWN',
+    'SCORING_UPDATE_IN_PROGRESS',
+    'REPORT_TOO_LARGE',
+    'NOT_FOUND_OR_FORBIDDEN',
+    'UNKNOWN',
+  ])
+    assert.ok(automationError(new Error(code)).length > 20);
+  for (const code of [
+    'AUTOMATION_SENT',
+    'AUTOMATION_PAUSED',
+    'AUTOMATION_CHANGED',
+    'AUTOMATION_SUPERSEDED',
+    'AUTOMATION_SEASON_ENDED',
+    'AUTOMATION_POST_UNKNOWN',
+    'REMOTE_LEASE_EXPIRED',
+    'RETRY_EXHAUSTED',
+    'OTHER',
+  ])
+    assert.ok(automationRunDescription(code).length > 10);
+});
+test('eligibility separates pauses, revisions, coalescing and revised season cutoffs', () => {
+  const f = fixture();
+  const def = { ...f.row, notBefore: new Date('2026-11-01Z') };
+  const run = {
+    version: 1,
+    scheduledAt: new Date('2026-11-23T08:00Z'),
+    occurrence: '2026-11-23T08:00',
+  };
+  assert.equal(automationEligibility(def, run, f.season, f.f.now), undefined);
+  assert.equal(
+    automationEligibility(
+      def,
+      { ...run, scheduledAt: new Date('2026-11-24T08:00Z') },
+      f.season,
+      f.f.now,
+    ),
+    'AUTOMATION_NOT_DUE',
+  );
+  assert.equal(
+    automationEligibility(
+      { ...def, input: { ...def.input, state: 'paused' } },
+      run,
+      f.season,
+      f.f.now,
+    ),
+    'AUTOMATION_PAUSED',
+  );
+  assert.equal(
+    automationEligibility({ ...def, version: 2 }, run, f.season, f.f.now),
+    'AUTOMATION_CHANGED',
+  );
+  assert.equal(
+    automationEligibility({ ...def, lastDueAt: new Date('2026-11-24Z') }, run, f.season, f.f.now),
+    'AUTOMATION_SUPERSEDED',
+  );
+  assert.equal(
+    automationEligibility(def, run, f.season, new Date('2027-03-01Z')),
+    'AUTOMATION_SEASON_ENDED',
+  );
+  assert.equal(
+    automationEligibility(def, run, { ...f.season, startDate: '2026-11-24' }, f.f.now),
+    'AUTOMATION_SEASON_NOT_STARTED',
+  );
+  assert.equal(
+    automationEligibility(
+      def,
+      run,
+      { ...f.season, startDate: '2026-11-24' },
+      new Date('2026-11-25Z'),
+    ),
+    'AUTOMATION_OUTSIDE_REVISED_SEASON',
+  );
+});
+test('history explains intended versus resolved DST time and distinguishes skipped, unknown and in-progress runs', () => {
+  const f = fixture();
+  const run = {
+    _id: crypto.randomUUID(),
+    teamId: 'TONE',
+    regionId: f.f.config.regionId,
+    automationId: f.row._id,
+    version: 1,
+    occurrence: '2026-03-08T02:30',
+    scheduledAt: new Date('2026-03-08T08:00Z'),
+    operationKey: 'test',
+    createdAt: f.f.now,
+    input: { ...f.input, timezone: 'America/Chicago' },
+    late: false,
+    status: 'skipped' as const,
+  };
+  assert.equal(
+    automationRunTime(run),
+    '03-08-2026 @ 02:30 America/Chicago → 03-08-2026 @ 03:00 America/Chicago',
+  );
+  assert.equal(automationRunStatus(run, 'failed'), 'skipped');
+  assert.equal(automationRunStatus(run, 'uncertain'), 'unknown');
+  assert.equal(automationRunStatus(run, 'leased'), 'preparing');
+  assert.equal(automationRunStatus(run, 'succeeded'), 'sent');
+  assert.equal(automationRunStatus({ ...run, status: 'deferred' }, 'pending'), 'deferred');
+});
