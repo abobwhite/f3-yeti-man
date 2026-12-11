@@ -62,7 +62,10 @@ test('signed scheduled-report UI previews ordered sections, saves paused explici
     const premature = await s.payload('view_submission', 'UADMIN', {
       view: { ...current('yeti_automation_save'), state: { values: {} } },
     });
-    assert.match(JSON.stringify(await premature.json()), /Preview the current settings/);
+    const required = await premature.json();
+    assert.match(JSON.stringify(required), /Complete the required fields/);
+    const initialEditor = current('yeti_automation_save');
+    s.views.set(String(initialEditor.id), { ...initialEditor, ...required.view });
     assert.equal(await db.collection('reportAutomations').countDocuments(), 0);
     const fields = {
       name: { value: { value: 'Weekly results' } },
@@ -73,6 +76,48 @@ test('signed scheduled-report UI previews ordered sections, saves paused explici
       time: { value: { value: '08:00' } },
       state: { value: { selected_option: { value: 'paused' } } },
     };
+    await s.payload('block_actions', 'UADMIN', {
+      view: {
+        ...current('yeti_automation_save'),
+        state: {
+          values: {
+            ...fields,
+            frequency: { yeti_automation_frequency: { selected_option: { value: 'daily' } } },
+          },
+        },
+      },
+      container: { type: 'view' },
+      actions: [
+        {
+          type: 'static_select',
+          action_id: 'yeti_automation_frequency',
+          selected_option: { value: 'daily' },
+        },
+      ],
+    });
+    const daily = current('yeti_automation_save');
+    assert.doesNotMatch(JSON.stringify(daily), /Weekday|"block_id":"weekday"/);
+    assert.match(JSON.stringify(daily), /Weekly results/);
+    await s.payload('block_actions', 'UADMIN', {
+      view: {
+        ...daily,
+        state: {
+          values: {
+            ...fields,
+            frequency: { yeti_automation_frequency: { selected_option: { value: 'weekly' } } },
+          },
+        },
+      },
+      container: { type: 'view' },
+      actions: [
+        {
+          type: 'static_select',
+          action_id: 'yeti_automation_frequency',
+          selected_option: { value: 'weekly' },
+        },
+      ],
+    });
+    assert.match(JSON.stringify(current('yeti_automation_save')), /"text":"Day"/);
     await action(
       'yeti_automation_section',
       { ...current('yeti_automation_save'), state: { values: fields } },
@@ -105,6 +150,28 @@ test('signed scheduled-report UI previews ordered sections, saves paused explici
       JSON.parse(String(s.views.get(parentId)?.private_metadata)).version,
       JSON.parse(String(preview.private_metadata)).version,
     );
+    const normalSave = s.runtime.reportAutomations.save;
+    try {
+      s.runtime.reportAutomations.save = async () => {
+        throw new Error('REPORT_AO_UNKNOWN');
+      };
+      const rejectedPreview = await s.payload('view_submission', 'UADMIN', {
+        view: { ...preview, state: { values: {} } },
+      });
+      const rejection = await rejectedPreview.json();
+      assert.equal(rejection.response_action, 'update');
+      assert.equal(rejection.view.title.text, 'Report preview');
+      assert.equal(rejection.view.blocks[0].type, 'alert');
+      assert.match(JSON.stringify(rejection.view), /Use Back to change settings/);
+      assert.equal(
+        JSON.parse(String(s.views.get(parentId)?.private_metadata)).version,
+        JSON.parse(String(rejection.view.private_metadata)).version,
+      );
+      preview = { ...preview, ...rejection.view };
+      s.views.set(String(preview.id), preview);
+    } finally {
+      s.runtime.reportAutomations.save = normalSave;
+    }
     // Native Back pops only the preview; the retained editor has the current server revision.
     s.views.delete(String(preview.id));
     preview = await previewSettings(fields);
@@ -163,10 +230,8 @@ test('signed scheduled-report UI previews ordered sections, saves paused explici
       state: { value: { selected_option: { value: 'enabled' } } },
       time: { value: { value: new Date(Date.now() - 60000).toISOString().slice(11, 16) } },
     };
-    const activePreview = await previewSettings(activeFields);
-    assert.equal(activePreview.close && (activePreview.close as { text: string }).text, 'Back');
     const activeSaved = await s.payload('view_submission', 'UADMIN', {
-      view: { ...activePreview, state: { values: {} } },
+      view: { ...current('yeti_automation_save'), state: { values: activeFields } },
     });
     assert.equal((await activeSaved.json()).response_action, 'clear');
     await eventually(
@@ -190,7 +255,7 @@ test('signed scheduled-report UI previews ordered sections, saves paused explici
       JSON.stringify(message.blocks).includes('yeti_automation_expand'),
     );
     assert.ok(posted);
-    assert.doesNotMatch(posted.text, /<@|UADMIN|UPAX/);
+    assert.doesNotMatch(posted.text, /<@|UADMIN|UPAX|Scheduled:/);
     const expand = (posted.blocks as { elements?: { action_id: string; value: string }[] }[])
       .flatMap((b) => b.elements ?? [])
       .find((b) => b.action_id === 'yeti_automation_expand');
@@ -208,6 +273,92 @@ test('signed scheduled-report UI previews ordered sections, saves paused explici
     assert.match(String(s.responses.at(-1)?.text), /Yeti Man Cold Leaderboard/);
     assert.match(JSON.stringify(s.responses.at(-1)?.blocks), /<@UADMIN>|<@UPAX>/);
     assert.equal(JSON.stringify(posted.blocks), before);
+    // Real signed submissions exercise fast error/retry and slow Home outcomes without preview.
+    const save = s.runtime.reportAutomations.save;
+    const homeContains = (text: string) => {
+      const home = [...s.views.values()].findLast((v) => v.type === 'home');
+      return JSON.stringify(home).includes(text);
+    };
+    async function edit() {
+      await action('yeti_automation_open');
+      await action('yeti_automation_edit', current('yeti_automation_list'), String(saved._id));
+      return current('yeti_automation_save');
+    }
+    try {
+      s.runtime.reportAutomations.save = async () => {
+        throw new Error('REPORT_AO_UNKNOWN');
+      };
+      const oldEditor = await edit();
+      const fastStart = Date.now();
+      const fastError = await s.payload('view_submission', 'UADMIN', {
+        view: { ...oldEditor, state: { values: fields } },
+      });
+      const failed = await fastError.json();
+      assert.ok(Date.now() - fastStart < 3000);
+      assert.equal(failed.response_action, 'update');
+      assert.equal(failed.view.blocks[0].type, 'alert');
+      assert.equal(failed.view.blocks[0].level, 'error');
+      assert.match(JSON.stringify(failed.view), /Choose a local AO/);
+      assert.match(JSON.stringify(failed.view), /Weekly results/);
+      assert.equal((await db.collection('reportAutomations').findOne())?.version, 2);
+      const retryEditor = { ...oldEditor, ...failed.view };
+      s.views.set(String(oldEditor.id), retryEditor);
+      s.runtime.reportAutomations.save = save;
+      const retried = await s.payload('view_submission', 'UADMIN', {
+        view: { ...retryEditor, state: { values: fields } },
+      });
+      assert.equal((await retried.json()).response_action, 'clear');
+      await eventually(
+        async () => (await db.collection('reportAutomations').findOne())?.version === 3,
+      );
+      await eventually(() => homeContains('Scheduled report saved.'));
+      const retryId = JSON.parse(String(retryEditor.private_metadata)).id;
+      await eventually(
+        async () =>
+          (await db.collection('operationalJobs').countDocuments({
+            type: 'automation-save',
+            payloadRef: retryId,
+            status: 'succeeded',
+          })) === 1,
+      );
+      const attempts = await db
+        .collection('operationalJobs')
+        .find({
+          type: 'automation-save',
+          payloadRef: retryId,
+        })
+        .sort({ createdAt: 1 })
+        .toArray();
+      assert.equal(attempts.length, 2);
+      assert.deepEqual(
+        attempts.map((a) => a.status),
+        ['failed', 'succeeded'],
+      );
+      assert.notEqual(attempts[0].operationKey, attempts[1].operationKey);
+
+      for (const fail of [true, false]) {
+        s.runtime.reportAutomations.save = async (...args) => {
+          await new Promise<void>((resolve) => setTimeout(resolve, 2500));
+          if (fail) throw new Error('REPORT_AO_UNKNOWN');
+          return save(...args);
+        };
+        const slowEditor = await edit();
+        const slowStart = Date.now();
+        const slow = await s.payload('view_submission', 'UADMIN', {
+          view: { ...slowEditor, state: { values: fields } },
+        });
+        assert.equal((await slow.json()).response_action, 'clear');
+        assert.ok(Date.now() - slowStart < 3000, 'slow work must not hold the Slack response');
+        await eventually(() =>
+          homeContains(fail ? 'Scheduled report not saved.' : 'Scheduled report saved.'),
+        );
+        // Closing the old modal is final: completion never sends it a view update.
+        assert.equal(s.views.get(String(slowEditor.id)), slowEditor);
+      }
+      assert.equal((await db.collection('reportAutomations').findOne())?.version, 4);
+    } finally {
+      s.runtime.reportAutomations.save = save;
+    }
   } finally {
     await s.close();
   }

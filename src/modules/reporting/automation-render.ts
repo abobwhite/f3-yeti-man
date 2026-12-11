@@ -30,7 +30,7 @@ export function renderAutomation(
   const season = source.context.season;
   append([
     `*${escapeSlackText(input.name)}*`,
-    `*Season*: ${escapeSlackText(season.label.replace(/[–—]/g, ' - '))} · ${displayWorkoutDate(season.startDate)} → ${displayWorkoutDate(season.endDate)}\n*As of*: ${reportLocalTime(source.context.generatedAt, source.context.timezone)}${timing ? `\n*Scheduled*: ${reportLocalTime(timing.at, input.timezone)}${timing.late ? ' · Late; earlier missed runs coalesced' : ''}` : ''}`,
+    `*Season*: ${escapeSlackText(season.label.replace(/[–—]/g, ' - '))} · ${displayWorkoutDate(season.startDate)} → ${displayWorkoutDate(season.endDate)}\n*As of*: ${reportLocalTime(source.context.generatedAt, source.context.timezone)}${timing?.late ? '\n_Late report; earlier missed runs coalesced._' : ''}`,
   ]);
   const aos = new Map(
     source.aos.map((a) => [a.aoId, safeReportLabel(a.name) + (a.active ? '' : ' (inactive)')]),

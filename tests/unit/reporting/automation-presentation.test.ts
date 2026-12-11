@@ -41,6 +41,7 @@ test('scheduled composites reuse cold/points metrics, full AO totals, optional d
   assert.match(message.text, /1 AO point · 41 total points/);
   assert.match(message.text, /11-23-2026 12:00 UTC/);
   assert.match(message.text, /earlier missed runs coalesced/);
+  assert.doesNotMatch(message.text, /Scheduled/);
   assert.doesNotMatch(message.text, /UPAX|UOTHER|patch|generation|scoringPolicy|<@/i);
   assert.equal(message.blocks.filter((b) => b.type === 'actions').length, 1);
   assert.equal(f.source.context.generationId, 'fixed');
@@ -134,6 +135,34 @@ test('admin layouts remain complete and use footer navigation with immutable pre
   assert.equal(editor.close?.text, 'Back');
   assert.equal(editor.submit?.text, 'Save report');
   assert.equal(editor.blocks.filter((b) => b.type === 'input').length, 7);
+  const seasonInput = editor.blocks.find((b) => b.type === 'input' && b.block_id === 'season');
+  assert.equal(
+    seasonInput?.type === 'input' &&
+      'initial_option' in seasonInput.element &&
+      seasonInput.element.initial_option?.text.text,
+    f.season.label,
+  );
+  const daily = automationEditorView(
+    { ...f.draft, input: { ...f.input, frequency: 'daily' } },
+    catalog,
+  );
+  assert.equal(
+    daily.blocks.some((b) => b.type === 'input' && b.block_id === 'weekday'),
+    false,
+  );
+  const day = editor.blocks.find((b) => b.type === 'input' && b.block_id === 'weekday');
+  assert.equal(day?.type === 'input' && day.label.text, 'Day');
+  const frequency = editor.blocks.find((b) => b.type === 'input' && b.block_id === 'frequency');
+  assert.equal(frequency?.type === 'input' && frequency.dispatch_action, true);
+  const removes = editor.blocks
+    .flatMap((b) => (b.type === 'actions' ? b.elements : []))
+    .filter((e) => e.type === 'button' && e.action_id === 'yeti_automation_remove');
+  assert.ok(removes.length > 0);
+  assert.ok(removes.every((e) => 'style' in e && e.style === 'danger'));
+  assert.doesNotMatch(
+    JSON.stringify(editor),
+    /Preview before saving|Save closes|Back discards|daylight-saving/,
+  );
   const section = automationSectionView(f.draft, 0, 'VROOT', f.f.config);
   assert.equal(section.close?.text, 'Back');
   assert.equal(section.submit?.text, 'Use section');
@@ -144,6 +173,13 @@ test('admin layouts remain complete and use footer navigation with immutable pre
     'Next run',
   );
   assert.equal(preview.close?.text, 'Back');
+  const start = preview.blocks.findIndex((b) => b.type === 'divider');
+  const end = preview.blocks.findLastIndex((b) => b.type === 'divider');
+  assert.ok(start >= 0 && end > start);
+  assert.deepEqual(
+    preview.blocks.slice(start + 1, end),
+    renderAutomation(f.input, f.source, f.labels).blocks,
+  );
   const list = automationListView(
     Array.from({ length: 40 }, () => f.row),
     [f.season],

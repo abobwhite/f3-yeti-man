@@ -146,9 +146,7 @@ export function automationEditorView(
     notify_on_close: true,
     blocks: [
       ...(error ? [modalErrorBlock(error)] : []),
-      sectionBlock(
-        'Preview before saving. Enabling authorizes recurring posts through the selected season’s end date. On daylight-saving changes, skipped times run at the first valid time and repeated times run once. Save closes this form after acceptance; Home shows the result. Back discards changes.',
-      ),
+      sectionBlock('Enabling authorizes recurring posts through the selected season’s end date.'),
       inputBlock('name', 'Name', {
         type: 'plain_text_input',
         action_id: 'value',
@@ -161,10 +159,7 @@ export function automationEditorView(
         min_query_length: 0,
         ...(season
           ? {
-              initial_option: automationOption(
-                `${season.label} · ${displayWorkoutDate(season.startDate)} → ${displayWorkoutDate(season.endDate)}`,
-                season.seasonId,
-              ),
+              initial_option: automationOption(season.label, season.seasonId),
             }
           : {}),
       }),
@@ -174,21 +169,26 @@ export function automationEditorView(
         filter: { include: ['public'], exclude_external_shared_channels: true },
         ...(v.channelId ? { initial_conversation: v.channelId } : {}),
       }),
-      select(
-        'frequency',
-        'Frequency',
-        ['daily', 'weekly'].map((s) => automationOption(s === 'daily' ? 'Daily' : 'Weekly', s)),
-        v.frequency,
-      ),
       {
         ...select(
-          'weekday',
-          'Weekday (weekly only)',
-          days.map((s, i) => automationOption(s, String(i))),
-          v.weekday === undefined ? undefined : String(v.weekday),
+          'frequency',
+          'Frequency',
+          ['daily', 'weekly'].map((s) => automationOption(s === 'daily' ? 'Daily' : 'Weekly', s)),
+          v.frequency,
+          'yeti_automation_frequency',
         ),
-        optional: true,
+        dispatch_action: true,
       },
+      ...(v.frequency === 'weekly'
+        ? [
+            select(
+              'weekday',
+              'Day',
+              days.map((s, i) => automationOption(s, String(i))),
+              v.weekday === undefined ? undefined : String(v.weekday),
+            ),
+          ]
+        : []),
       inputBlock('time', `Time (HH:mm, ${catalog.config.timezone})`, {
         type: 'plain_text_input',
         action_id: 'value',
@@ -214,7 +214,13 @@ export function automationEditorView(
           ...(i + 1 < sections.length
             ? [button('Move down', 'yeti_automation_down', String(i))]
             : []),
-          ...(sections.length > 1 ? [button('Remove', 'yeti_automation_remove', String(i))] : []),
+          ...(sections.length > 1
+            ? [
+                Object.assign(button('Remove', 'yeti_automation_remove', String(i)), {
+                  style: 'danger' as const,
+                }),
+              ]
+            : []),
         ),
       ]),
       actionBlock(
@@ -300,8 +306,9 @@ export function automationSectionView(
 }
 export function automationPreviewView(
   d: AutomationDraft,
-  message: { blocks: KnownBlock[] },
+  message: { blocks: ModalView['blocks'] },
   next: string,
+  error?: string,
 ): ModalView {
   return {
     type: 'modal',
@@ -312,10 +319,15 @@ export function automationPreviewView(
     close: plainText('Back'),
     notify_on_close: false,
     blocks: [
+      ...(error ? [modalErrorBlock(error)] : []),
       sectionBlock(
         `*Destination*: <#${d.input.channelId}>\n*Schedule*: ${d.input.frequency === 'weekly' ? days[d.input.weekday ?? 0] : 'Daily'} at ${d.input.localTime} ${d.input.timezone}\n*State*: ${d.input.state}\n${next}`,
       ),
+      sectionBlock('*Report content*'),
+      { type: 'divider' },
       ...message.blocks,
+      { type: 'divider' },
+      sectionBlock('*End of report*'),
     ],
   };
 }

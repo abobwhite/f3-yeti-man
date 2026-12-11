@@ -1,4 +1,4 @@
-import type { App, BlockAction } from '@slack/bolt';
+import type { App, BlockAction, ViewSubmitAction } from '@slack/bolt';
 import type { ModalView } from '@slack/types';
 import type { MongoClient } from 'mongodb';
 import { z } from 'zod';
@@ -14,6 +14,10 @@ import {
   localDate,
   nextOccurrence,
 } from './automation-rules.ts';
+import {
+  type AutomationSaveOutcome,
+  acknowledgeAutomationSave,
+} from './automation-save-controller.ts';
 import type { AutomationStore } from './automation-store.ts';
 import {
   automationEditorView,
@@ -60,7 +64,10 @@ export function collectAutomationSettings(
   if (values.frequency)
     result.frequency = z
       .enum(['daily', 'weekly'])
-      .parse(values.frequency.value?.selected_option?.value);
+      .parse(
+        (values.frequency.yeti_automation_frequency ?? values.frequency.value)?.selected_option
+          ?.value,
+      );
   if (values.weekday) {
     const day = values.weekday.value?.selected_option?.value;
     if (day !== undefined) result.weekday = Number(day);
@@ -74,7 +81,7 @@ export function collectAutomationSettings(
 export function automationError(error: unknown) {
   const code = error instanceof Error ? error.message : '';
   if (error instanceof z.ZodError)
-    return 'Complete the required fields. Use HH:mm (24-hour time), choose a weekday for weekly reports, and select supported section details and AO scope.';
+    return 'Complete the required fields. Use HH:mm (24-hour time), choose a day for weekly reports, and select supported section details and AO scope.';
   if (/VERSION|DRAFT_EXPIRED/.test(code))
     return 'This editor expired or the report changed. Reopen Manage reports to review current settings.';
   if (/SEASON_ENDED/.test(code))
@@ -84,12 +91,12 @@ export function automationError(error: unknown) {
   if (/AO_UNKNOWN/.test(code))
     return 'Choose a local AO. AO Leaders requires an AO; AO standings uses the whole region.';
   if (/SCORING_UPDATE|READ_REFRESH/.test(code))
-    return 'Scoring is changing. Wait for it to finish, then preview again.';
+    return 'Scoring is changing. Wait for it to finish, then try again.';
   if (/TOO_LARGE|LIST_FULL/.test(code))
     return 'This complete report or list exceeds Slack’s capacity. Reduce its sections or row limits, or archive unused schedules.';
   if (/FORBIDDEN|eligible local|active installation/.test(code))
     return 'Current local Yeti Man admin access is required.';
-  return 'The report was not saved. Check setup and the destination channel, invite Yeti Man if needed, then preview and try again.';
+  return 'The report was not saved. Check setup and the destination channel, invite Yeti Man if needed, then try again.';
 }
 export function registerAutomationRuntime(options: {
   app: App;
@@ -165,7 +172,7 @@ export function registerAutomationRuntime(options: {
     return automationManageView(row, history);
   }
   app.action<BlockAction>(
-    /^yeti_automation_(?:open|new|manage|edit|duplicate|resume|pause|archive|section|add|up|down|remove|preview|back|type)$/,
+    /^yeti_automation_(?:open|new|manage|edit|duplicate|resume|pause|archive|section|add|up|down|remove|preview|back|type|frequency)$/,
     async ({ ack, body, client }) => {
       await ack();
       if (!body.team?.id || !body.trigger_id) return;
@@ -407,62 +414,120 @@ export function registerAutomationRuntime(options: {
       await ack({ response_action: 'errors', errors: { report: automationError(error) } });
     }
   });
-  app.view('yeti_automation_save', async ({ ack, body, view }) => {
-    try {
-      const c = await context(body.team?.id ?? '', body.user.id);
-      const meta = metaSchema.parse(JSON.parse(view.private_metadata));
-      const draft = await drafts.get(c, meta.id, meta.version);
-      if (view.id !== draft.viewId && view.id !== draft.previewViewId)
-        throw new Error('AUTOMATION_DRAFT_EXPIRED');
-      const catalog = await store.catalog(c);
-      const collected = collectAutomationSettings(
-        draft.input,
-        view.state.values,
-        catalog.config.timezone,
-      );
-      if (JSON.stringify(collected) !== JSON.stringify(draft.input)) {
-        await drafts.put(c, draft, { input: collected, reviewed: false });
-        throw new Error('PREVIEW_REQUIRED');
-      }
-      if (!draft.reviewed || view.id !== draft.previewViewId) throw new Error('PREVIEW_REQUIRED');
-      automationInputSchema.parse(collected);
-      // The saved draft is the durable job payload; repeated submission has one key.
-      const session = options.client.startSession();
+  app.view<ViewSubmitAction>('yeti_automation_save', async ({ ack, body, view }) => {
+    const startedAt = new Date();
+    let actionId: string = crypto.randomUUID();
+    let c: WorkspaceContext | undefined;
+    let draft: AutomationDraft | undefined;
+    const work = (async (): Promise<AutomationSaveOutcome> => {
       try {
-        await session.withTransaction(async () => {
-          await options.operations.enqueue(
-            c,
-            {
-              operationKey: `automation-save:${draft._id}`,
-              type: 'automation-save',
-              payloadRef: draft._id,
-            },
-            session,
-          );
-          await drafts.put(c, draft, { status: 'queued' }, session);
-        });
-      } finally {
-        await session.endSession();
-      }
-      await ack({ response_action: 'clear' });
-    } catch (error) {
-      if (error instanceof Error && error.message === 'PREVIEW_REQUIRED') {
-        const c = await context(body.team?.id ?? '', body.user.id);
+        c = await context(body.team?.id ?? '', body.user.id);
         const meta = metaSchema.parse(JSON.parse(view.private_metadata));
-        await ack({
-          response_action: 'update',
-          view: automationEditorView(
-            await drafts.get(c, meta.id),
-            await store.catalog(c),
-            'Preview the current settings before saving.',
-          ),
-        });
-      } else
-        await ack({
-          response_action: 'update',
-          view: automationStatusView(automationError(error), 'error'),
-        });
-    }
+        draft = await drafts.get(c, meta.id, meta.version);
+        if (view.id !== draft.viewId && view.id !== draft.previewViewId)
+          throw new Error('AUTOMATION_DRAFT_EXPIRED');
+        const catalog = await store.catalog(c);
+        const input = collectAutomationSettings(
+          draft.input,
+          view.state.values,
+          catalog.config.timezone,
+        );
+        // Retain the submitted proposal even when validation fails; preview is optional.
+        draft = await drafts.put(c, draft, { input, reviewed: false });
+        automationInputSchema.parse(input);
+        actionId = `automation-save:${draft._id}:${draft.version}`;
+        const before = draft;
+        const actor = c;
+        const session = options.client.startSession();
+        try {
+          draft = await session.withTransaction(async () => {
+            await options.operations.enqueue(
+              actor,
+              {
+                operationKey: actionId,
+                type: 'automation-save',
+                payloadRef: before._id,
+              },
+              session,
+            );
+            return drafts.put(
+              actor,
+              before,
+              {
+                status: 'queued',
+                saveOperationKey: actionId,
+                submittedAt: startedAt,
+              },
+              session,
+            );
+          });
+        } finally {
+          await session.endSession();
+        }
+        const until = Date.now() + 180000;
+        while (Date.now() < until) {
+          const outcome = await options.operations.getOutcome(c, actionId);
+          const current = await drafts.result(c, draft._id, actionId);
+          if (current.status === 'complete') return { async notify() {} };
+          if (current.status === 'editing' && current.lastError) {
+            draft = current;
+            throw new Error(current.lastError ?? 'AUTOMATION_NOT_SAVED');
+          }
+          if (outcome && ['failed', 'uncertain'].includes(outcome.status)) break;
+          await new Promise<void>((resolve) => setTimeout(resolve, 50));
+        }
+        const message =
+          'The save result could not be confirmed. Reopen Manage reports to check the current settings. Home will show any confirmed outcome.';
+        return {
+          view: automationStatusView(message, 'error'),
+          notify: () => options.publish(actor, message, { id: actionId, startedAt }),
+        };
+      } catch (error) {
+        const message = draft?.lastError ?? automationError(error);
+        let errorView: ModalView = automationStatusView(message, 'error');
+        if (c && draft) {
+          try {
+            draft = await drafts.get(c, draft._id);
+            const catalog = await store.catalog(c);
+            errorView = automationEditorView(draft, catalog, message);
+            if (view.id === draft.previewViewId && draft.viewId) {
+              await options.updateView(c, draft.viewId, errorView);
+              const start = view.blocks.findIndex((b) => b.type === 'divider');
+              const end = view.blocks.reduce((last, b, i) => (b.type === 'divider' ? i : last), -1);
+              if (start < 0 || end <= start) throw new Error('AUTOMATION_DRAFT_EXPIRED');
+              errorView = automationPreviewView(
+                draft,
+                { blocks: view.blocks.slice(start + 1, end) },
+                'Use Back to change settings, or retry saving.',
+                message,
+              );
+            }
+          } catch {
+            /* Expired or no longer editable; offer a safe terminal error. */
+          }
+        }
+        const actor = c;
+        return {
+          view: errorView,
+          notify: actor
+            ? () =>
+                options.publish(actor, `Scheduled report not saved. ${message}`, {
+                  id: actionId,
+                  startedAt,
+                })
+            : async () => {
+                const resolved = await options.resolve(body.team?.id ?? '', body.user.id);
+                await options.publish(resolved, `Scheduled report not saved. ${message}`, {
+                  id: actionId,
+                  startedAt,
+                });
+              },
+        };
+      }
+    })();
+    await acknowledgeAutomationSave(work, ack, () =>
+      app.logger.info('Scheduled report outcome retained for Home recovery.'),
+    );
   });
   app.view(
     { callback_id: /^yeti_automation_(?:list|manage_view)$/, type: 'view_closed' },
@@ -560,12 +625,31 @@ export function registerAutomationRuntime(options: {
     }
   });
   const save = async (job: Operation) => {
+    const renewal = setInterval(() => {
+      void options.operations.renew(job).catch(() => {});
+    }, 10000);
+    renewal.unref();
+    async function updateDraft(
+      actor: WorkspaceContext,
+      before: AutomationDraft,
+      patch: Parameters<typeof drafts.put>[2],
+    ) {
+      const session = options.client.startSession();
+      try {
+        return await session.withTransaction(async () => {
+          await options.operations.fenceClaim(job, session);
+          return drafts.put(actor, before, patch, session);
+        });
+      } finally {
+        await session.endSession();
+      }
+    }
     let c: WorkspaceContext | undefined;
     let draft: AutomationDraft | undefined;
     let saved = false;
     try {
       draft = await drafts.queued(job);
-      if (job.operationKey !== `automation-save:${draft._id}`)
+      if (job.operationKey !== (draft.saveOperationKey ?? `automation-save:${draft._id}`))
         throw new Error('AUTOMATION_DRAFT_EXPIRED');
       c = await context(job.teamId, draft.actorUserId);
       if (c.regionId !== job.regionId) throw new Error('AUTOMATION_DRAFT_EXPIRED');
@@ -578,11 +662,11 @@ export function registerAutomationRuntime(options: {
           job.operationKey,
         );
         saved = true;
-        await drafts.put(c, draft, { status: 'complete' });
+        await updateDraft(c, draft, { status: 'complete' });
       } else saved = true;
       await options.publish(c, 'Scheduled report saved.', {
         id: job.operationKey,
-        startedAt: draft.createdAt,
+        startedAt: draft.submittedAt ?? draft.createdAt,
       });
       return {
         status: 'succeeded' as const,
@@ -599,12 +683,27 @@ export function registerAutomationRuntime(options: {
           resultCode: 'AUTOMATION_SAVE_RETRY',
           retryAfterMs: 1000,
         };
-      if (c && draft)
+      if (c && draft) {
+        if (draft.status === 'queued') {
+          try {
+            await updateDraft(c, draft, {
+              status: 'editing',
+              reviewed: false,
+              lastError: automationError(error),
+            });
+          } catch {
+            // An expired worker cannot reopen an active submission or publish a false failure.
+            return { status: 'failed' as const, resultCode: 'AUTOMATION_SAVE_SUPERSEDED' };
+          }
+        }
         await options.publish(c, `Scheduled report not saved. ${automationError(error)}`, {
           id: job.operationKey,
-          startedAt: draft.createdAt,
+          startedAt: draft.submittedAt ?? draft.createdAt,
         });
+      }
       return { status: 'failed' as const, resultCode: 'AUTOMATION_NOT_SAVED' };
+    } finally {
+      clearInterval(renewal);
     }
   };
   const preview = async (job: Operation) => {
@@ -622,6 +721,8 @@ export function registerAutomationRuntime(options: {
       if (c.regionId !== job.regionId) throw new Error('AUTOMATION_DRAFT_EXPIRED');
       await options.requireAdmin(c);
       if (!draft.viewId || !draft.previewViewId) throw new Error('AUTOMATION_DRAFT_EXPIRED');
+      const editorId = draft.viewId;
+      const previewId = draft.previewViewId;
       const input = automationInputSchema.parse(draft.input);
       await options.authorizeViewer(c, input.channelId);
       const built = await options.engine.preview(c, input);
@@ -638,13 +739,13 @@ export function registerAutomationRuntime(options: {
       }
       const catalog = await store.catalog(c);
       await drafts.get(c, draft._id, draft.version);
-      await options.updateView(c, draft.viewId!, automationEditorView(draft, catalog));
+      await options.updateView(c, editorId, automationEditorView(draft, catalog));
       const season = catalog.seasons.find((s) => s.seasonId === input.seasonId);
       const next =
         season && input.state === 'enabled' ? nextOccurrence(input, season, new Date()) : undefined;
       await options.updateView(
         c,
-        draft.previewViewId!,
+        previewId,
         automationPreviewView(
           draft,
           built.message,

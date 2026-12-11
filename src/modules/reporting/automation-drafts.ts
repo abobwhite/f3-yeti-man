@@ -24,6 +24,9 @@ export const automationDraftSchema = z.object({
   input: draftInput,
   status: z.enum(['editing', 'queued', 'complete']),
   reviewed: z.boolean(),
+  saveOperationKey: z.string().max(200).optional(),
+  submittedAt: z.date().optional(),
+  lastError: z.string().max(500).optional(),
   viewId: z.string().optional(),
   previewViewId: z.string().optional(),
   modalRootId: z.string().optional(),
@@ -46,6 +49,15 @@ export function createAutomationDrafts(db: Db, now = () => new Date()) {
         regionId: job.regionId,
         status: 'editing',
         expiresAt: { $gt: now() },
+      });
+      if (!row) throw new Error('AUTOMATION_DRAFT_EXPIRED');
+      return automationDraftSchema.parse(row);
+    },
+    async result(c: WorkspaceContext, id: string, operationKey: string) {
+      const row = await drafts.findOne({
+        ...scope(c),
+        _id: z.uuid().parse(id),
+        saveOperationKey: operationKey,
       });
       if (!row) throw new Error('AUTOMATION_DRAFT_EXPIRED');
       return automationDraftSchema.parse(row);
@@ -104,7 +116,18 @@ export function createAutomationDrafts(db: Db, now = () => new Date()) {
     async put(
       c: WorkspaceContext,
       before: AutomationDraft,
-      patch: Partial<Pick<AutomationDraft, 'input' | 'reviewed' | 'status' | 'previewViewId'>>,
+      patch: Partial<
+        Pick<
+          AutomationDraft,
+          | 'input'
+          | 'reviewed'
+          | 'status'
+          | 'previewViewId'
+          | 'saveOperationKey'
+          | 'submittedAt'
+          | 'lastError'
+        >
+      >,
       session?: ClientSession,
     ) {
       const row = automationDraftSchema.parse({
@@ -113,8 +136,13 @@ export function createAutomationDrafts(db: Db, now = () => new Date()) {
         input: JSON.parse(JSON.stringify(patch.input ?? before.input)),
         version: before.version + 1,
       });
+      if (patch.input) delete row.lastError;
       // Accepted save payloads are durable; only abandoned editing state has a TTL.
-      if (row.status !== 'editing') delete row.expiresAt;
+      if (row.status !== 'editing') {
+        delete row.expiresAt;
+        delete row.lastError;
+      } else if (before.status !== 'editing')
+        row.expiresAt = new Date(now().getTime() + 30 * 60000);
       const result = await drafts.replaceOne(
         { ...scope(c), _id: before._id, version: before.version, status: before.status },
         row,
