@@ -23,9 +23,9 @@ export function renderAutomation(
 ) {
   const blocks: KnownBlock[] = [];
   const fallback: string[] = [];
-  function append(paragraphs: string[]) {
+  function append(paragraphs: string[], accessible = paragraphs) {
     blocks.push(...sectionParagraphs(paragraphs));
-    fallback.push(...paragraphs);
+    fallback.push(...accessible);
   }
   const season = source.context.season;
   append([
@@ -45,12 +45,19 @@ export function renderAutomation(
       ...(built.aoTotal !== undefined ? [`*AO total*: ${displayPoints(built.aoTotal)}`] : []),
       ...(selected.length < rows.length ? [`_Top ${selected.length} of ${rows.length} PAX_`] : []),
     ];
+    const accessible = [...content];
     for (const row of selected) {
-      const name = escapeSlackText(
+      const plainName = escapeSlackText(
         section.type === 'aos'
           ? (aos.get(row.id) ?? 'Former AO')
           : `@${safeReportLabel(labels.get(row.id) === row.id ? 'PAX' : (labels.get(row.id) ?? 'PAX'))}`,
       );
+      const name =
+        section.type === 'aos'
+          ? plainName
+          : /^[A-Z][A-Z0-9]+$/.test(row.id)
+            ? `<@${row.id}>`
+            : 'PAX';
       const score =
         section.type === 'cold'
           ? `${row.cold} ${row.cold === 1 ? 'entry' : 'entries'} at ≤32°F`
@@ -75,9 +82,13 @@ export function renderAutomation(
         if (detail === 'points' && !section.aoId) values.push(displayPoints(row.points));
       }
       content.push(`${row.rank}. ${name} · ${values.join(' · ')}`);
+      accessible.push(`${row.rank}. ${plainName} · ${values.join(' · ')}`);
     }
-    if (!selected.length) content.push('No scores yet.');
-    append(content);
+    if (!selected.length) {
+      content.push('No scores yet.');
+      accessible.push('No scores yet.');
+    }
+    append(content, accessible);
     if (timing?.runId && rows.length > selected.length && section.type !== 'aos')
       blocks.push(
         actionBlock(
@@ -98,6 +109,10 @@ export function renderAutomation(
         .join('\n'),
   ]);
   const text = fallback.join('\n\n');
-  if (blocks.length > 50 || text.length > 39000) throw new Error('REPORT_TOO_LARGE');
+  const formatted = blocks
+    .map((b) => (b.type === 'section' ? (b.text?.text ?? '') : ''))
+    .join('\n\n');
+  if (blocks.length > 50 || text.length > 39000 || formatted.length > 39000)
+    throw new Error('REPORT_TOO_LARGE');
   return { text, blocks };
 }

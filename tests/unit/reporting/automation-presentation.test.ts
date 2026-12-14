@@ -23,7 +23,7 @@ import {
 import { reportDefinitions } from '../../../src/modules/reporting/competition.ts';
 import { automatedReportFixture as fixture } from '../../fixtures/report-automations.ts';
 
-test('scheduled composites reuse cold/points metrics, full AO totals, optional details, all AOs and quiet names', () => {
+test('scheduled composites reuse cold/points metrics, full AO totals, optional details, all AOs and actual PAX mentions with readable fallback', () => {
   const f = fixture();
   const message = renderAutomation(f.input, f.source, f.labels, {
     at: f.f.now,
@@ -43,6 +43,10 @@ test('scheduled composites reuse cold/points metrics, full AO totals, optional d
   assert.match(message.text, /earlier missed runs coalesced/);
   assert.doesNotMatch(message.text, /Scheduled/);
   assert.doesNotMatch(message.text, /UPAX|UOTHER|patch|generation|scoringPolicy|<@/i);
+  const formatted = JSON.stringify(message.blocks);
+  assert.match(formatted, /<@UPAX>/);
+  assert.match(formatted, /<@UOTHER>/);
+  assert.doesNotMatch(formatted, /&lt;@|@Toot|@Other/);
   assert.equal(message.blocks.filter((b) => b.type === 'actions').length, 1);
   assert.equal(f.source.context.generationId, 'fixed');
   assert.doesNotMatch(
@@ -75,6 +79,32 @@ test('scheduled composites reuse cold/points metrics, full AO totals, optional d
       .filter(([, d]) => d.schedulable)
       .map(([k]) => k)
       .sort(),
+  );
+});
+
+test('scheduled mentions work without display-name lookup, reject injected identities and bound formatted payload size', () => {
+  const f = fixture();
+  const empty = renderAutomation(f.input, { ...f.source, facts: [] }, new Map());
+  assert.match(empty.text, /No scores yet/);
+  assert.match(JSON.stringify(empty.blocks), /No scores yet/);
+  assert.doesNotMatch(JSON.stringify(empty.blocks), /<@/);
+  const missing = renderAutomation(f.input, f.source, new Map());
+  assert.match(JSON.stringify(missing.blocks), /<@UPAX>/);
+  assert.match(JSON.stringify(missing.blocks), /<@UOTHER>/);
+  assert.doesNotMatch(missing.text, /UPAX|UOTHER/);
+  const forged = {
+    ...f.source,
+    facts: f.source.facts.map((fact) => ({ ...fact, userIds: ['UPAX><!channel>'] })),
+  };
+  const safe = renderAutomation(f.input, forged, new Map());
+  assert.doesNotMatch(JSON.stringify(safe.blocks), /<!channel>|<@|UPAX/);
+  const huge = {
+    ...f.source,
+    facts: f.source.facts.map((fact) => ({ ...fact, userIds: ['U' + 'A'.repeat(40000)] })),
+  };
+  assert.throws(
+    () => renderAutomation({ ...f.input, sections: [f.input.sections[0]] }, huge, new Map()),
+    /REPORT_TOO_LARGE/,
   );
 });
 

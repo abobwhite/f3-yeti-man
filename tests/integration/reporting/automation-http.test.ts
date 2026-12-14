@@ -256,6 +256,9 @@ test('signed scheduled-report UI previews ordered sections, saves paused explici
     );
     assert.ok(posted);
     assert.doesNotMatch(posted.text, /<@|UADMIN|UPAX|Scheduled:/);
+    assert.match(JSON.stringify(posted.blocks), /<@UADMIN>/);
+    assert.doesNotMatch(JSON.stringify(posted.blocks), /<@UPAX>/); // Top 1 excludes the other PAX.
+    assert.doesNotMatch(JSON.stringify(posted.blocks), /&lt;@/);
     const expand = (posted.blocks as { elements?: { action_id: string; value: string }[] }[])
       .flatMap((b) => b.elements ?? [])
       .find((b) => b.action_id === 'yeti_automation_expand');
@@ -271,7 +274,8 @@ test('signed scheduled-report UI previews ordered sections, saves paused explici
     await eventually(() => s.responses.length > responses);
     assert.equal(s.responses.at(-1)?.response_type, 'ephemeral');
     assert.match(String(s.responses.at(-1)?.text), /Yeti Man Cold Leaderboard/);
-    assert.match(JSON.stringify(s.responses.at(-1)?.blocks), /<@UADMIN>|<@UPAX>/);
+    assert.match(JSON.stringify(s.responses.at(-1)?.blocks), /<@UADMIN>/);
+    assert.match(JSON.stringify(s.responses.at(-1)?.blocks), /<@UPAX>/);
     assert.equal(JSON.stringify(posted.blocks), before);
     // Real signed submissions exercise fast error/retry and slow Home outcomes without preview.
     const save = s.runtime.reportAutomations.save;
