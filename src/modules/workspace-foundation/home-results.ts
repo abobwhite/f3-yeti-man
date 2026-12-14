@@ -9,7 +9,7 @@ export function homeResultBlocks(result?: HomeResult) {
     ? [
         sectionBlock(`*${result.status === 'success' ? '🟢 Success' : '🔴 Failed'}*`),
         ...plainTextSections(result.message),
-        actionBlock(button('Dismiss result', 'yeti_home_result_dismiss', result.id)),
+        actionBlock(button('Clear', 'yeti_home_result_dismiss', result.id)),
         { type: 'divider' },
       ]
     : [];

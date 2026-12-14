@@ -103,6 +103,15 @@ export function validateAutomation(
       throw new Error('REPORT_AO_UNKNOWN');
   return { value, season };
 }
+export function reactivatedAutomationState(
+  state: ReportAutomation['input']['state'],
+  action: 'resume' | 'unarchive',
+): 'enabled' | 'paused' {
+  if (state !== (action === 'resume' ? 'paused' : 'archived'))
+    throw new Error('AUTOMATION_VERSION_CONFLICT');
+  return action === 'resume' ? 'enabled' : 'paused';
+}
+
 export function createAutomationStore(options: {
   db: Db;
   contexts: Pick<
@@ -156,7 +165,8 @@ export function createAutomationStore(options: {
       const old = await definitions.findOne({ ...scope, _id: id }, { session });
       if ((old?.version ?? 0) !== version) throw new Error('AUTOMATION_VERSION_CONFLICT');
       if (
-        !old &&
+        value.state !== 'archived' &&
+        (!old || old.input.state === 'archived') &&
         (await definitions.countDocuments(
           { ...scope, 'input.state': { $ne: 'archived' } },
           { session },
@@ -191,6 +201,46 @@ export function createAutomationStore(options: {
       if (operationKey) await receipts.insertOne({ _id: receiptId, fingerprint, row }, { session });
       return row;
     });
+  }
+  async function save(
+    c: WorkspaceContext,
+    id: string,
+    raw: unknown,
+    version: number,
+    operationKey?: string,
+  ) {
+    await options.contexts.requireAdmin(c);
+    id = z.uuid().parse(id);
+    if (operationKey) {
+      const prior = await options.db
+        .collection<{ _id: string; fingerprint: string; row: ReportAutomation }>(
+          'reportAutomationSaves',
+        )
+        .findOne({ _id: `${c.teamId}:${c.regionId}:${operationKey}` });
+      if (prior) {
+        if (
+          prior.fingerprint !==
+          JSON.stringify({ id, value: automationInputSchema.parse(raw), version })
+        )
+          throw new Error('AUTOMATION_VERSION_CONFLICT');
+        return { row: automationSchema.parse(prior.row), next: undefined };
+      }
+    }
+    const { config, seasons } = await options.catalog(c);
+    const { value, season } = validateAutomation(raw, config, seasons, now());
+    if (!version && localDate(now(), value.timezone) > season.endDate)
+      throw new Error('AUTOMATION_SEASON_ENDED');
+    await options.authorize(c, value.channelId);
+    const preview = await options.validatePreview(c, value);
+    const row = await commit(
+      c,
+      id,
+      value,
+      version,
+      (session) => options.fence(c, preview.readId, config.revision, session),
+      operationKey,
+    );
+    return { row, next: nextOccurrence(value, season, now()) };
   }
   return {
     get,
@@ -253,54 +303,33 @@ export function createAutomationStore(options: {
           .join('\n')
       );
     },
-    async list(c: WorkspaceContext) {
+    async list(c: WorkspaceContext, showArchived = false) {
       await options.contexts.requireAdmin(c);
       return (
-        await definitions.find(automationScope(c)).sort({ createdAt: 1, _id: 1 }).toArray()
+        await definitions
+          .find({
+            ...automationScope(c),
+            ...(showArchived ? {} : { 'input.state': { $ne: 'archived' } }),
+          })
+          .sort({ createdAt: 1, _id: 1 })
+          .toArray()
       ).map((x) => automationSchema.parse(x));
     },
-    async save(
-      c: WorkspaceContext,
-      id: string,
-      raw: unknown,
-      version: number,
-      operationKey?: string,
-    ) {
-      await options.contexts.requireAdmin(c);
-      id = z.uuid().parse(id);
-      if (operationKey) {
-        const prior = await options.db
-          .collection<{ _id: string; fingerprint: string; row: ReportAutomation }>(
-            'reportAutomationSaves',
-          )
-          .findOne({ _id: `${c.teamId}:${c.regionId}:${operationKey}` });
-        if (prior) {
-          if (
-            prior.fingerprint !==
-            JSON.stringify({ id, value: automationInputSchema.parse(raw), version })
-          )
-            throw new Error('AUTOMATION_VERSION_CONFLICT');
-          return { row: automationSchema.parse(prior.row), next: undefined };
-        }
-      }
-      const { config, seasons } = await options.catalog(c);
-      const { value, season } = validateAutomation(raw, config, seasons, now());
-      if (!version && localDate(now(), value.timezone) > season.endDate)
-        throw new Error('AUTOMATION_SEASON_ENDED');
-      await options.authorize(c, value.channelId);
-      const preview = await options.validatePreview(c, value);
-      const row = await commit(
-        c,
-        id,
-        value,
-        version,
-        (session) => options.fence(c, preview.readId, config.revision, session),
-        operationKey,
-      );
-      return { row, next: nextOccurrence(value, season, now()) };
-    },
+    save,
     async stop(c: WorkspaceContext, id: string, version: number, state: 'paused' | 'archived') {
       const old = await get(c, id);
+      return commit(c, id, { ...old.input, state }, version);
+    },
+    async reactivate(
+      c: WorkspaceContext,
+      id: string,
+      version: number,
+      action: 'resume' | 'unarchive',
+    ) {
+      const old = await get(c, id);
+      const state = reactivatedAutomationState(old.input.state, action);
+      if (action === 'resume') return (await save(c, id, { ...old.input, state }, version)).row;
+      // Restoring never enables delivery, and remains possible when setup/channel access is broken.
       return commit(c, id, { ...old.input, state }, version);
     },
     async history(c: WorkspaceContext, id: string) {

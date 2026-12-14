@@ -122,6 +122,8 @@ test('signed reports stay private, acknowledge promptly, select seasons and shar
       config.revision,
       randomUUID(),
     );
+    // The fixture entry posts its summary asynchronously; settle it before counting shared reports.
+    await eventually(() => s.messages.size === before + 2);
     const top = await command('leaderboard');
     const expand = (top.blocks as { elements?: { action_id: string; value: string }[] }[])
       .flatMap((b) => b.elements ?? [])
