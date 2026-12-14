@@ -3,7 +3,7 @@ import { displayDates, displayPoints, displayRegionalTimestamp } from '../../sha
 import { type ReportType, reportDefinitions } from './competition.ts';
 import type { CompetitionPage } from './reports.ts';
 
-const commands: Record<ReportType, string> = {
+export const reportCommands: Record<ReportType, string> = {
   leaderboard: '`/yeti leaderboard` - leaderboard based on points',
   me: '`/yeti me` - personal score',
   aos: '`/yeti aos` - leaderboard based on points at AOs',
@@ -65,7 +65,7 @@ export function renderCompetitionReport(p: CompetitionPage, shared = false, shar
       const score =
         p.query.type === 'cold'
           ? `${row.cold} entries at ≤32°F${p.aoTotal !== undefined ? ` · ${displayPoints(row.points, 'AO')} · ${displayPoints(row.regionalPoints, 'total')}` : ''}`
-          : p.query.type === 'ao'
+          : p.query.type === 'ao' || p.aoTotal !== undefined
             ? `${displayPoints(row.points, 'AO')} · ${displayPoints(row.regionalPoints, 'total')}`
             : `${displayPoints(row.points)}${check(row.points)}`;
       line = `${row.rank}. ${mention(row.id)} · ${score}`;
@@ -83,9 +83,9 @@ export function renderCompetitionReport(p: CompetitionPage, shared = false, shar
   );
   section(
     'To see more Yeti Man results, run:\n' +
-      (Object.keys(commands) as ReportType[])
+      (Object.keys(reportCommands) as ReportType[])
         .filter((type) => type !== p.query.type)
-        .map((type) => `• ${commands[type]}`)
+        .map((type) => `• ${reportCommands[type]}`)
         .join('\n'),
   );
   if (!shared) {

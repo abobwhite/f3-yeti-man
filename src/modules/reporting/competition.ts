@@ -3,11 +3,31 @@ import type { ReportFact } from '../entry-ledger/report-facts.ts';
 export const reportTypes = ['leaderboard', 'cold', 'aos', 'ao', 'me'] as const;
 export type ReportType = (typeof reportTypes)[number];
 export const reportDefinitions = {
-  leaderboard: { id: 'pax-leaderboard', title: 'Yeti Man Leaderboard', schedulable: true },
-  cold: { id: 'cold-entry-leaderboard', title: 'Yeti Man Cold Leaderboard', schedulable: true },
-  aos: { id: 'ao-leaderboard', title: 'Yeti Man AO Leaderboard', schedulable: true },
-  ao: { id: 'ao-results', title: 'Yeti Man AO Leaders', schedulable: true },
-  me: { id: 'personal-results', title: 'My Yeti Man Score', schedulable: false },
+  leaderboard: {
+    id: 'pax-leaderboard',
+    title: 'Yeti Man Leaderboard',
+    schedulable: true,
+    details: ['days', 'attendanceCount'],
+  },
+  cold: {
+    id: 'cold-entry-leaderboard',
+    title: 'Yeti Man Cold Leaderboard',
+    schedulable: true,
+    details: ['points', 'days'],
+  },
+  aos: {
+    id: 'ao-leaderboard',
+    title: 'Yeti Man AO Leaderboard',
+    schedulable: true,
+    details: ['entries', 'attendanceCount'],
+  },
+  ao: {
+    id: 'ao-results',
+    title: 'Yeti Man AO Leaders',
+    schedulable: true,
+    details: ['days', 'attendanceCount'],
+  },
+  me: { id: 'personal-results', title: 'My Yeti Man Score', schedulable: false, details: [] },
 } as const;
 
 export type ReportQuery = { type: ReportType; selector?: string; aoSelector?: string };

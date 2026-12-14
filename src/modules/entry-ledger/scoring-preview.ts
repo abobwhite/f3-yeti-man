@@ -28,6 +28,12 @@ export function createScoringPreviewProvider(options: {
     'rawConfiguration' | 'readScoringPolicy'
   >;
   now?: () => Date;
+  seasonDateEffects?(
+    c: WorkspaceContext,
+    seasonId: string,
+    bounds: { startDate: string; endDate: string },
+    session: ClientSession,
+  ): Promise<string>;
 }) {
   const { contexts, configuration } = options,
     now = options.now ?? (() => new Date());
@@ -175,6 +181,11 @@ export function createScoringPreviewProvider(options: {
           expiresAt: new Date(timestamp.getTime() + 15 * 60_000),
           policy,
           ...(seasonEdit ? { seasonEdit } : {}),
+          ...(seasonEdit && seasonId && options.seasonDateEffects
+            ? {
+                schedulingImpact: await options.seasonDateEffects(c, seasonId, seasonEdit, session),
+              }
+            : {}),
           ...(seasonId
             ? {
                 seasonId,

@@ -57,6 +57,17 @@ const content = (p: CompetitionPage, shared = false) =>
     .blocks.filter((b) => b.type === 'section')
     .map((b) => b.text?.text ?? '')
     .join('\n');
+test('AO-scoped private expansion preserves the required AO and regional point comparison', () => {
+  const text = content({
+    ...page,
+    aoTotal: 12,
+    aoLabel: 'AO',
+    query: { type: 'leaderboard', aoSelector: 'ao' },
+    rows: [{ ...page.rows[0], points: 1, regionalPoints: 40 }],
+  });
+  assert.match(text, /AO total\*: 12 points/);
+  assert.match(text, /1 AO point · 40 total points/);
+});
 test('reports are brief, mention PAX, use local time and hide implementation IDs and patch language', () => {
   const p = {
     ...page,

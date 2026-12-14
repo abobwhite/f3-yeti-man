@@ -45,7 +45,63 @@ export function createOperationRepository(
 ) {
   const jobs = db.collection<Operation>('operationalJobs');
   const slots = db.collection<z.infer<typeof slotSchema>>('slackDeliverySlots');
+  async function fenceClaim(job: Operation, session: ClientSession, sendingOnly = false) {
+    if (!job.leaseId) throw new Error('OPERATION_LEASE_LOST');
+    const result = await jobs.updateOne(
+      {
+        _id: job._id,
+        teamId: job.teamId,
+        regionId: job.regionId,
+        status: sendingOnly ? 'sending' : { $in: ['leased', 'sending'] },
+        leaseId: job.leaseId,
+        leaseUntil: { $gt: new Date() },
+      },
+      { $set: { updatedAt: new Date() } },
+      { session },
+    );
+    if (result.matchedCount !== 1) throw new Error('OPERATION_LEASE_LOST');
+  }
   return {
+    fenceClaim,
+    async renew(job: Operation) {
+      if (!job.leaseId) return false;
+      const now = new Date();
+      const result = await jobs.updateOne(
+        {
+          _id: job._id,
+          teamId: job.teamId,
+          regionId: job.regionId,
+          status: 'leased',
+          leaseId: job.leaseId,
+          leaseUntil: { $gt: now },
+        },
+        { $set: { leaseUntil: new Date(now.getTime() + 30000), updatedAt: now } },
+      );
+      return result.matchedCount === 1;
+    },
+    async getOutcomes(context: WorkspaceContext, operationKeys: readonly string[]) {
+      assertWorkspaceContext(context);
+      await assertActive(context);
+      z.array(jobSchema.shape.operationKey).max(5000).parse(operationKeys);
+      const rows = await jobs
+        .find({
+          teamId: context.teamId,
+          regionId: context.regionId,
+          operationKey: { $in: [...operationKeys] },
+        })
+        .toArray();
+      return rows.map((r) => {
+        const job = jobSchema.parse(r);
+        return {
+          operationKey: job.operationKey,
+          status: job.status,
+          resultRef: job.resultRef,
+          resultCode: job.resultCode,
+        };
+      });
+    },
+    /** Hold the already durable send intent until a single external request starts. */
+    fenceSending: (job: Operation, session: ClientSession) => fenceClaim(job, session, true),
     async getOutcome(context: WorkspaceContext, operationKey: string) {
       assertWorkspaceContext(context);
       jobSchema.shape.operationKey.parse(operationKey);

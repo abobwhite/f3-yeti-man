@@ -73,6 +73,14 @@ import {
 import { createSourceInbox, provisionIngestionIndexes } from './modules/f3-ingestion/inbox.ts';
 import { createManualLinkRefresh } from './modules/f3-ingestion/manual-link-refresh.ts';
 import { createManualNationWorkouts } from './modules/f3-ingestion/manual-workouts.ts';
+import { createAutomationDrafts } from './modules/reporting/automation-drafts.ts';
+import { createAutomationEngine } from './modules/reporting/automation-engine.ts';
+import { registerAutomationRuntime } from './modules/reporting/automation-runtime.ts';
+import {
+  createAutomationStore,
+  provisionAutomationIndexes,
+} from './modules/reporting/automation-store.ts';
+import { automationHomeBlocks } from './modules/reporting/automation-views.ts';
 import { createReportLabels, createSlackReportLabelLookup } from './modules/reporting/labels.ts';
 import {
   createCompetitionReports,
@@ -103,7 +111,10 @@ import { wizardProposal } from './modules/workspace-foundation/configuration-wiz
 import { createWizardRepository } from './modules/workspace-foundation/configuration-wizard/repository.ts';
 import { wizardView } from './modules/workspace-foundation/configuration-wizard/views.ts';
 import type { WorkspaceContext } from './modules/workspace-foundation/context.ts';
-import { createWorkspaceContextProvider } from './modules/workspace-foundation/context.ts';
+import {
+  createWorkspaceContextProvider,
+  isAutomationContext,
+} from './modules/workspace-foundation/context.ts';
 import {
   connectDatabase,
   databaseMode,
@@ -195,6 +206,10 @@ try {
   await provisionScoringActivationJobIndexes(database.db);
   await provisionReportIndexes(database.db);
   await provisionCompetitionReportIndexes(database.db);
+  await provisionAutomationIndexes(database.db);
+  await database.db
+    .collection('reportAutomationDrafts')
+    .createIndexes([{ key: { expiresAt: 1 }, expireAfterSeconds: 0 }]);
   await provisionEntryIndexes(database.db);
   await provisionIngestionIndexes(database.db);
   await provisionSourceResultIndexes(database.db);
@@ -309,6 +324,8 @@ const scoring = createScoringPreviewProvider({
   db: database.db,
   contexts: workspaceContexts,
   configuration,
+  seasonDateEffects: (c, id, bounds, session) =>
+    reportAutomations.seasonImpact(c, id, bounds, session),
 });
 export const generationPublication = createGenerationPublication({
   db: database.db,
@@ -440,6 +457,7 @@ async function adminPanelBlocks(context: WorkspaceContext, seasonPage = 0) {
     ...(config ? settingsHomeBlocks(config, admins.adminUserIds) : adminSettingsHomeBlocks()),
     ...seasonAdminHomeBlocks(catalog, seasonPage),
     ...(config ? browserHomeBlocks() : []),
+    ...(config ? automationHomeBlocks() : []),
   ];
 }
 async function publishAdminOutcome(
@@ -600,6 +618,10 @@ const ledgerReports = createLedgerReportReads({
   db: database.db,
   client: database.client,
   async authorize(context) {
+    if (isAutomationContext(context)) {
+      await workspaceContexts.assertActive(context);
+      return;
+    }
     await requireMember(
       context,
       context.actorUserId,
@@ -993,6 +1015,97 @@ const reportSharing = createReportSharing({
   },
 });
 operationHandlers['report-share'] = reportSharing.deliver;
+async function automationCatalog(c: WorkspaceContext) {
+  const config = await configuration.rawConfiguration(c);
+  if (!config) throw new Error('SETUP_REQUIRED');
+  return { config, seasons: await seasons.listSeasons(c) };
+}
+export const reportAutomationEngine = createAutomationEngine({
+  db: database.db,
+  client: database.client,
+  contexts: workspaceContexts,
+  configuration,
+  catalog: automationCatalog,
+  ledger: ledgerReports,
+  operations,
+  lookupLabels: createSlackReportLabelLookup(tenantSlack.channels),
+  async authorize(c, channelId) {
+    await requirePublicLocalChannel(
+      c,
+      channelId,
+      await tenantSlack.channels(c),
+      workspaceContexts.assertActive,
+    );
+  },
+  async preparePost(c, channelId, message, run) {
+    const token = await tenantSlack.token(c.teamId);
+    return () =>
+      reportDeliverySlack.chat
+        .postMessage({
+          token,
+          channel: channelId,
+          ...message,
+          metadata: { event_type: 'yeti_scheduled_report', event_payload: { run_id: run._id } },
+          unfurl_links: false,
+          unfurl_media: false,
+          parse: 'none',
+        })
+        .then((result) => {
+          if (
+            !result.ok ||
+            !result.ts ||
+            !/^\d+\.\d+$/.test(result.ts) ||
+            result.channel !== channelId
+          )
+            throw new Error('AUTOMATION_POST_UNKNOWN');
+          return { ts: result.ts };
+        });
+  },
+});
+export const reportAutomations = createAutomationStore({
+  db: database.db,
+  contexts: workspaceContexts,
+  catalog: automationCatalog,
+  authorize: authorizeReportDestination,
+  validatePreview: reportAutomationEngine.preview,
+  async fence(c, readId, revision, session) {
+    await configuration.assertConfigured(c, revision, session);
+    await ledgerReports.fenceRead(c, readId, session);
+  },
+});
+const automationDrafts = createAutomationDrafts(database.db);
+operationHandlers['scheduled-report'] = reportAutomationEngine.deliver;
+const automationRuntime = registerAutomationRuntime({
+  app,
+  client: database.client,
+  store: reportAutomations,
+  drafts: automationDrafts,
+  engine: reportAutomationEngine,
+  operations,
+  reports: competitionReports,
+  resolve: resolveReportContext,
+  async requireAdmin(c) {
+    await workspaceContexts.requireAdmin(c);
+    await requireMember(
+      c,
+      c.actorUserId,
+      await tenantSlack.channels(c),
+      workspaceContexts.assertActive,
+    );
+  },
+  authorizeViewer: authorizeReportDestination,
+  async updateView(c, viewId, view) {
+    await app.client.views.update({
+      token: await tenantSlack.token(c.teamId),
+      view_id: viewId,
+      view,
+    });
+  },
+  publish: publishAdminOutcome,
+});
+operationHandlers['automation-save'] = automationRuntime.save;
+operationHandlers['automation-preview'] = automationRuntime.preview;
+let stopScheduledReports: (() => void) | undefined;
 const reportRuntime = registerReportRuntime({
   app,
   reports: competitionReports,
@@ -1064,6 +1177,7 @@ export async function stopApp(): Promise<void> {
   stopManualLinkRefresh?.();
   stopSourceResults?.();
   stopPrivateReceipts?.();
+  stopScheduledReports?.();
   dispatcher.stop();
   try {
     await app.stop();
@@ -1201,6 +1315,12 @@ try {
   );
   stopPrivateReceipts = startSummaryWorker(privateReceipts.runOnce, () =>
     app.logger.info('Private save receipt retained for recovery.'),
+  );
+  stopScheduledReports = startSummaryWorker(
+    async () => {
+      await reportAutomationEngine.tick();
+    },
+    () => app.logger.info('Scheduled reports retained; dispatch retry pending.'),
   );
   app.logger.info('Yeti Man Bolt HTTP starter is running.');
 } catch (error) {
