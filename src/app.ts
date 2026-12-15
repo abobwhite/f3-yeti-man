@@ -2,6 +2,7 @@ import { App, ExpressReceiver } from '@slack/bolt';
 import { defaultCallbackFailure } from '@slack/oauth';
 import { WebClient } from '@slack/web-api';
 import { config } from 'dotenv';
+import { Router } from 'express';
 import { createDevConfigurationSeed, loadDevSeed } from './dev/configuration-seed.ts';
 import { registerAdminBrowser } from './modules/entry-capture/admin-browser.ts';
 import { createBrowserState } from './modules/entry-capture/browser-state.ts';
@@ -142,6 +143,7 @@ import {
   provisionOAuthIndexes,
   readActiveInstaller,
 } from './modules/workspace-foundation/installations.ts';
+import { createRuntimeHealth, drainAndClose } from './modules/workspace-foundation/lifecycle.ts';
 import { requireMember } from './modules/workspace-foundation/members.ts';
 import type { Operation } from './modules/workspace-foundation/operations.ts';
 import {
@@ -217,9 +219,11 @@ try {
   await provisionMessageViewIndexes(database.db);
   await provisionNationEditIndexes(database.db);
   await provisionDraftIndexes(database.db);
-} catch (error) {
+} catch {
   await database.close();
-  throw error;
+  throw new Error(
+    'DATABASE_INITIALIZATION_FAILED: review schema/index health with restricted operator access.',
+  );
 }
 const lookupSlackUser = (token: string, user: string) => app.client.users.info({ token, user });
 const normalInstallationStore = createInstallationStore(
@@ -282,10 +286,26 @@ const dispatcher = createOperationDispatcher({
   onError: () => app.logger.error('Operation dispatcher failed.'),
 });
 let receiveNationMessage: ((body: unknown) => Promise<void>) | undefined;
-const router = createSlackIngressRouter(database.db, signingSecret, async (body) => {
-  if (!receiveNationMessage) throw new Error('INGESTION_NOT_READY');
-  await receiveNationMessage(body);
+const router = Router();
+
+export const runtimeHealth = createRuntimeHealth(
+  () => database.db.command({ ping: 1 }, { timeoutMS: 1000 }),
+  process.env.APP_REVISION,
+);
+router.use((request, response, next) => {
+  if (runtimeHealth.draining && !request.path.startsWith('/health/')) {
+    response.sendStatus(503);
+    return;
+  }
+  next();
 });
+
+router.use(
+  createSlackIngressRouter(database.db, signingSecret, async (body) => {
+    if (!receiveNationMessage) throw new Error('INGESTION_NOT_READY');
+    await receiveNationMessage(body);
+  }),
+);
 
 const receiver = new ExpressReceiver({
   signingSecret,
@@ -311,7 +331,13 @@ const receiver = new ExpressReceiver({
     },
   },
 });
-receiver.router.get('/health/live', (_request, response) => response.sendStatus(200));
+receiver.router.get('/health/live', (_request, response) =>
+  response.json({ status: 'live', revision: runtimeHealth.revision }),
+);
+receiver.router.get('/health/ready', async (_request, response) => {
+  const health = await runtimeHealth.readiness();
+  response.status(health.status === 'ready' ? 200 : 503).json(health);
+});
 
 export const app = new App({
   receiver,
@@ -684,8 +710,8 @@ export const summaries = createSummaryRuntime({
       rejectRateLimitedCalls: true,
     }),
 });
-let stopSummaries: (() => void) | undefined;
-let stopPrivateReceipts: (() => void) | undefined;
+let stopSummaries: (() => Promise<void>) | undefined;
+let stopPrivateReceipts: (() => Promise<void>) | undefined;
 
 const sourceInbox = createSourceInbox(database.db, database.client);
 async function nationSlack(context: WorkspaceContext): Promise<IngestionSlack> {
@@ -797,8 +823,8 @@ export const automaticIngestion = createAutomaticIngestion({
   slack: nationSlack,
 });
 receiveNationMessage = automaticIngestion.receive;
-let stopIngestion: (() => void) | undefined;
-let stopSourceResults: (() => void) | undefined;
+let stopIngestion: (() => Promise<void>) | undefined;
+let stopSourceResults: (() => Promise<void>) | undefined;
 
 const nationViews = createMessageViews(database.db);
 const authorizeNationMember = async (context: WorkspaceContext) => {
@@ -897,8 +923,8 @@ const manualLinkRefresh = createManualLinkRefresh({
   directory: f3Directory,
   slack: nationSlack,
 });
-let stopNationEdits: (() => void) | undefined;
-let stopManualLinkRefresh: (() => void) | undefined;
+let stopNationEdits: (() => Promise<void>) | undefined;
+let stopManualLinkRefresh: (() => Promise<void>) | undefined;
 
 const drafts = createDraftRepository(database.db, database.client);
 export const manualCapture = createManualCapture({
@@ -1105,7 +1131,7 @@ const automationRuntime = registerAutomationRuntime({
 });
 operationHandlers['automation-save'] = automationRuntime.save;
 operationHandlers['automation-preview'] = automationRuntime.preview;
-let stopScheduledReports: (() => void) | undefined;
+let stopScheduledReports: (() => Promise<void>) | undefined;
 const reportRuntime = registerReportRuntime({
   app,
   reports: competitionReports,
@@ -1168,27 +1194,40 @@ operationHandlers['manual-entry-save'] = registerManualCapture({
   summaries,
 });
 
-export async function stopApp(): Promise<void> {
-  await pendingDevelopmentSeed;
-  stopSummaries?.();
-  stopIngestion?.();
-  stopNationEdits?.();
-  nationEditor.stop();
-  stopManualLinkRefresh?.();
-  stopSourceResults?.();
-  stopPrivateReceipts?.();
-  stopScheduledReports?.();
-  dispatcher.stop();
-  try {
-    await app.stop();
-  } finally {
-    await database?.close();
-  }
+let stopping: Promise<void> | undefined;
+export function stopApp(): Promise<void> {
+  if (stopping) return stopping;
+  runtimeHealth.drain();
+  stopping = (async () => {
+    const workers = [
+      stopSummaries,
+      stopIngestion,
+      stopNationEdits,
+      stopManualLinkRefresh,
+      stopSourceResults,
+      stopPrivateReceipts,
+      stopScheduledReports,
+    ].map((stop) => stop?.());
+    workers.push(dispatcher.stop());
+    nationEditor.stop();
+    // Stop accepting HTTP work and finish accepted requests before closing shared persistence.
+    await drainAndClose([pendingDevelopmentSeed, app.stop(), ...workers], database.close);
+  })();
+  return stopping;
 }
 
-process.once('SIGTERM', () => {
-  void stopApp().catch((error: unknown) => app.logger.error('Failed to stop the app.', error));
-});
+for (const signal of ['SIGTERM', 'SIGINT'] as const)
+  process.once(signal, () => {
+    const deadline = setTimeout(() => process.exit(1), 25000);
+    deadline.unref();
+    void stopApp().then(
+      () => clearTimeout(deadline),
+      () => {
+        app.logger.error('Shutdown failed; durable leases remain available for recovery.');
+        process.exitCode = 1;
+      },
+    );
+  });
 
 const adminConfiguration = createAdminConfiguration(
   database.db,
@@ -1322,9 +1361,10 @@ try {
     },
     () => app.logger.info('Scheduled reports retained; dispatch retry pending.'),
   );
+  runtimeHealth.started();
   app.logger.info('Yeti Man Bolt HTTP starter is running.');
-} catch (error) {
-  await database?.close();
-  app.logger.error('Failed to start the Bolt HTTP starter.', error);
+} catch {
+  await stopApp().catch(() => {});
+  app.logger.error('APP_START_FAILED: verify deployment port and database access.');
   process.exitCode = 1;
 }

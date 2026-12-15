@@ -3,6 +3,10 @@
 Status: accepted hosting/operations direction for `workspace-foundation`, V1; implementation details and launch verification remain pending.
 Decision date: 2026-11-23. Confirmed decisions: D42–D48 in [the review register](decisions-and-open-questions.md).
 
+## Repository implementation — December 15, 2026
+
+The container, readiness/draining behavior, checked-image workflow, reviewed App Platform template and synthetic local backup/restore rehearsal are implemented for review under #81. See [release and recovery operations](../operations/release.md) for commands, approvals, credential boundaries and remaining managed-host/backup/live evidence. Deployment/publication are disabled until explicit operator activation. The original managed-platform direction and recovery/retention targets below remain authoritative; local evidence does not close the production acceptance gates.
+
 ## Context and decision
 
 Run one centrally operated, always-running Docker service on **DigitalOcean App Platform**, with **DigitalOcean managed MongoDB** outside the app container. All regions install the same Slack app into their own workspaces; installation credentials, configuration, competition facts, jobs and reports remain tenant-scoped. A new region does not require another production app/cluster. Retain Docker portability for possible future self-hosting without supporting a second V1 production adapter.

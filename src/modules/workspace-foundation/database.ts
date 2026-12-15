@@ -61,8 +61,16 @@ export async function connectDatabase(options: {
     throw new Error('A MongoDB URI and safe database name are required.');
   }
 
-  const client = new MongoClient(options.uri, { serverSelectionTimeoutMS: 10000 });
+  let client: MongoClient | undefined;
   try {
+    client = new MongoClient(options.uri, {
+      serverSelectionTimeoutMS: 10000,
+      maxPoolSize: 20,
+      minPoolSize: 0,
+      maxConnecting: 2,
+      waitQueueTimeoutMS: 5000,
+    });
+    const connection = client;
     await client.connect();
     const db = client.db(options.databaseName);
     await db.command({ ping: 1 });
@@ -72,13 +80,13 @@ export async function connectDatabase(options: {
       db,
       async close() {
         if (closed) return;
-        await client.close();
+        await connection.close();
         closed = true;
       },
       isClosed: () => closed,
     };
-  } catch (error) {
-    await client.close();
-    throw error;
+  } catch {
+    await client?.close();
+    throw new Error('DATABASE_CONNECT_FAILED: verify deployment connectivity and credentials.');
   }
 }

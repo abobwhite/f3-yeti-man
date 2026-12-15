@@ -1,3 +1,4 @@
+import { createBackgroundLoop } from '../../shared/background-loop.ts';
 import type { Operation } from './operations.ts';
 
 export type HandlerResult =
@@ -28,8 +29,6 @@ export function createOperationDispatcher(options: {
   const now = options.now ?? (() => new Date());
   const maxAttempts = options.maxAttempts ?? 5;
   const leaseMs = options.leaseMs ?? 30_000;
-  let timer: NodeJS.Timeout | undefined;
-  let running = false;
   async function runOnce(): Promise<boolean> {
     const job = await repository.claim(now(), leaseMs, maxAttempts);
     if (!job) return false;
@@ -63,23 +62,6 @@ export function createOperationDispatcher(options: {
     });
     return true;
   }
-  return {
-    runOnce,
-    start(intervalMs = 1000) {
-      if (timer) return;
-      timer = setInterval(() => {
-        if (running) return;
-        running = true;
-        void runOnce()
-          .catch((error: unknown) => options.onError?.(error))
-          .finally(() => {
-            running = false;
-          });
-      }, intervalMs);
-    },
-    stop() {
-      if (timer) clearInterval(timer);
-      timer = undefined;
-    },
-  };
+  const loop = createBackgroundLoop(runOnce, () => options.onError?.(new Error('DISPATCH_FAILED')));
+  return { runOnce, start: loop.start, stop: loop.stop };
 }

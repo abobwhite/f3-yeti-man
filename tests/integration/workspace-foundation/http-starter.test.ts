@@ -110,8 +110,9 @@ test('HTTP starter serves liveness and rejects an unsigned Slack request', async
   });
 
   let stopApp: typeof import('../../../src/app.ts')['stopApp'] | undefined;
+  let runtimeHealth: typeof import('../../../src/app.ts')['runtimeHealth'] | undefined;
   try {
-    ({ stopApp } = await import('../../../src/app.ts'));
+    ({ stopApp, runtimeHealth } = await import('../../../src/app.ts'));
     const store = createInstallationStore(
       harness.connection.db,
       'AAPP1',
@@ -123,6 +124,9 @@ test('HTTP starter serves liveness and rejects an unsigned Slack request', async
     );
     const baseUrl = `http://127.0.0.1:${appPort}`;
     assert.equal((await fetch(`${baseUrl}/health/live`)).status, 200);
+    const ready = await fetch(`${baseUrl}/health/ready`);
+    assert.equal(ready.status, 200);
+    assert.deepEqual(await ready.json(), { status: 'ready', revision: 'development' });
     const install = await fetch(`${baseUrl}/slack/install`);
     assert.equal(install.status, 200);
     const installPage = await install.text();
@@ -251,6 +255,13 @@ test('HTTP starter serves liveness and rejects an unsigned Slack request', async
       200,
     );
     await expectRevoked('TLOCAL2');
+    runtimeHealth.drain();
+    assert.equal((await fetch(`${baseUrl}/health/ready`)).status, 503);
+    // The drain guard must run before signature verification or message intake.
+    assert.equal(
+      (await fetch(`${baseUrl}/slack/events`, { method: 'POST', body: 'untrusted' })).status,
+      503,
+    );
   } finally {
     if (stopApp) await stopApp();
     await close(slackApi);
