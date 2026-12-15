@@ -24,3 +24,12 @@ Automated tests cover daily/weekly recurrence, gaps/folds and half-hour/quarter-
 | AUTO-A8: coalescing, durable status and private recovery | Real-Mongo run/job history, rate-limit and crash tests; signed private Show All flow; UI status tests |
 
 Layout validation uses synthetic Home and modal payloads (including the complete 40-schedule list) and scheduled-message blocks through Slack's unauthenticated validator. Screen-reader/notification fallback text remains present and is checked by renderer assertions; no messages are posted by validation.
+
+## Report status controls
+
+- Confirm new lists hide archived reports. Show archived includes them; Hide archived excludes them. Opening Manage and using Back preserves the selected filter.
+- Check the 🟢 Enabled, 🟡 Paused and ⚪ Archived labels in list and detail views.
+- Archive opens a confirmation. Cancel leaves the report unchanged. Confirm archives it and returns to the list; a default list no longer includes it.
+- Resume a paused report directly: no editor or Save step, enabled status updates immediately. Stale clicks and invalid destinations/seasons show an error with current controls available.
+- Manage an archived report and choose Unarchive. It returns as paused with history intact; resuming is a separate explicit action. The 40-unarchived limit still applies.
+- Clear a Home result notification using the Clear button.

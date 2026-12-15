@@ -9,7 +9,10 @@ import {
   automationError,
   collectAutomationSettings,
 } from '../../../src/modules/reporting/automation-runtime.ts';
-import { validateAutomation } from '../../../src/modules/reporting/automation-store.ts';
+import {
+  reactivatedAutomationState,
+  validateAutomation,
+} from '../../../src/modules/reporting/automation-store.ts';
 import {
   automationEditorView,
   automationListView,
@@ -353,4 +356,49 @@ test('history explains intended versus resolved DST time and distinguishes skipp
   assert.equal(automationRunStatus(run, 'leased'), 'preparing');
   assert.equal(automationRunStatus(run, 'succeeded'), 'sent');
   assert.equal(automationRunStatus({ ...run, status: 'deferred' }, 'pending'), 'deferred');
+});
+
+test('archived reports are opt-in, status colors have text labels and archive requires confirmation', () => {
+  const f = fixture();
+  const archived = {
+    ...f.row,
+    input: { ...f.input, name: 'Old schedule', state: 'archived' as const },
+  };
+  const paused = {
+    ...f.row,
+    input: { ...f.input, name: 'Paused schedule', state: 'paused' as const },
+  };
+  const rows = [f.row, paused, archived];
+  const visible = automationListView(rows, [f.season], f.f.now);
+  assert.doesNotMatch(JSON.stringify(visible), /Old schedule/);
+  assert.match(JSON.stringify(visible), /🟢 Enabled/);
+  assert.match(JSON.stringify(visible), /🟡 Paused/);
+  assert.match(JSON.stringify(visible), /Show archived/);
+  const all = automationListView(rows, [f.season], f.f.now, true);
+  assert.match(JSON.stringify(all), /Old schedule/);
+  assert.match(JSON.stringify(all), /⚪ Archived/);
+  assert.match(JSON.stringify(all), /Hide archived/);
+  const manage = automationManageView(f.row, []);
+  const archive = manage.blocks
+    .flatMap((b) => (b.type === 'actions' ? b.elements : []))
+    .find((e) => e.type === 'button' && e.action_id === 'yeti_automation_archive');
+  assert.ok(archive && 'confirm' in archive && archive.confirm);
+  assert.equal(archive.confirm.confirm.text, 'Archive');
+  assert.equal(archive.confirm.deny.text, 'Cancel');
+  assert.match(JSON.stringify(automationManageView(archived, [])), /Unarchive/);
+  assert.match(
+    JSON.stringify(automationManageView(paused, [])),
+    new RegExp(`${f.row._id}:${f.row.version}`),
+  );
+});
+
+test('reactivation requires the matching state and unarchive never enables posts', () => {
+  assert.equal(reactivatedAutomationState('paused', 'resume'), 'enabled');
+  assert.equal(reactivatedAutomationState('archived', 'unarchive'), 'paused');
+  for (const state of ['enabled', 'paused', 'archived'] as const) {
+    if (state !== 'paused')
+      assert.throws(() => reactivatedAutomationState(state, 'resume'), /CONFLICT/);
+    if (state !== 'archived')
+      assert.throws(() => reactivatedAutomationState(state, 'unarchive'), /CONFLICT/);
+  }
 });

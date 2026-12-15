@@ -223,7 +223,7 @@ test('signed scheduled-report UI previews ordered sections, saves paused explici
       'schedule-report-entry',
     );
     await action('yeti_automation_open');
-    await action('yeti_automation_resume', current('yeti_automation_list'), String(saved._id));
+    await action('yeti_automation_edit', current('yeti_automation_list'), String(saved._id));
     const activeFields = {
       ...fields,
       frequency: { value: { selected_option: { value: 'daily' } } },
@@ -363,6 +363,75 @@ test('signed scheduled-report UI previews ordered sections, saves paused explici
     } finally {
       s.runtime.reportAutomations.save = save;
     }
+    // Status actions persist immediately, retain filter context, and never open an editor.
+    await action('yeti_automation_open');
+    const listView = current('yeti_automation_list');
+    await action('yeti_automation_manage', listView, String(saved._id));
+    const initialManage = current('yeti_automation_manage_view');
+    const initialButtons = (
+      initialManage.blocks as { elements?: { action_id: string; value?: string }[] }[]
+    ).flatMap((b) => b.elements ?? []);
+    const resume = initialButtons.find((b) => b.action_id === 'yeti_automation_resume');
+    assert.ok(resume);
+    await action('yeti_automation_resume', initialManage, resume.value);
+    const manage = current('yeti_automation_manage_view');
+    const control = (id: string, view = current('yeti_automation_manage_view')) => {
+      const blocks = view.blocks as {
+        elements?: { action_id: string; value?: string; confirm?: unknown }[];
+      }[];
+      const button = blocks.flatMap((b) => b.elements ?? []).find((b) => b.action_id === id);
+      assert.ok(button);
+      return button;
+    };
+    const archive = control('yeti_automation_archive', manage);
+    assert.ok(archive.confirm); // Slack only dispatches this action after confirmation.
+    await action('yeti_automation_pause', manage, control('yeti_automation_pause').value);
+    assert.equal((await db.collection('reportAutomations').findOne())?.input.state, 'paused');
+    const viewsBeforeResume = s.views.size;
+    await action(
+      'yeti_automation_resume',
+      current('yeti_automation_manage_view'),
+      control('yeti_automation_resume').value,
+    );
+    assert.equal((await db.collection('reportAutomations').findOne())?.input.state, 'enabled');
+    assert.equal(s.views.size, viewsBeforeResume);
+    assert.match(JSON.stringify(current('yeti_automation_manage_view')), /🟢 Enabled/);
+    // Replaying an old version cannot change the report again.
+    const versionBefore = (await db.collection('reportAutomations').findOne())?.version;
+    await action('yeti_automation_archive', manage, archive.value);
+    assert.equal((await db.collection('reportAutomations').findOne())?.version, versionBefore);
+    assert.match(JSON.stringify(current('yeti_automation_manage_view')), /"type":"alert"/);
+    assert.ok(control('yeti_automation_archive'));
+    await action('yeti_automation_manage', listView, String(saved._id));
+    await action(
+      'yeti_automation_archive',
+      current('yeti_automation_manage_view'),
+      control('yeti_automation_archive').value,
+    );
+    assert.equal((await db.collection('reportAutomations').findOne())?.input.state, 'archived');
+    assert.equal(s.views.get(String(manage.id))?.callback_id, 'yeti_automation_list');
+    assert.doesNotMatch(JSON.stringify(s.views.get(String(manage.id))), /Weekly results/);
+    await action('yeti_automation_filter', s.views.get(String(manage.id)), 'true');
+    const archivedList = s.views.get(String(manage.id));
+    assert.match(JSON.stringify(archivedList), /⚪ Archived/);
+    await action('yeti_automation_manage', archivedList, String(saved._id));
+    await action(
+      'yeti_automation_unarchive',
+      current('yeti_automation_manage_view'),
+      control('yeti_automation_unarchive').value,
+    );
+    assert.equal((await db.collection('reportAutomations').findOne())?.input.state, 'paused');
+    const back = await s.payload('view_submission', 'UADMIN', {
+      view: { ...current('yeti_automation_manage_view'), state: { values: {} } },
+    });
+    const backResult = await back.json();
+    assert.equal(backResult.view.callback_id, 'yeti_automation_list');
+    assert.match(JSON.stringify(backResult.view), /Hide archived/);
+    await action(
+      'yeti_automation_resume',
+      current('yeti_automation_manage_view'),
+      control('yeti_automation_resume').value,
+    );
   } finally {
     await s.close();
   }

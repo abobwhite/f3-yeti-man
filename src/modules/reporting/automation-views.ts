@@ -80,19 +80,32 @@ export function automationRunDescription(code?: string) {
         'Review this run and the destination channel before changing the schedule.')
     : '';
 }
+export const automationStateLabel = (state: ReportAutomation['input']['state']) =>
+  ({ enabled: '🟢 Enabled', paused: '🟡 Paused', archived: '⚪ Archived' })[state];
+
 export function automationListView(
   rows: ReportAutomation[],
   seasons: Season[],
   now: Date,
+  showArchived = false,
 ): ModalView {
+  rows = rows.filter((r) => showArchived || r.input.state !== 'archived');
   return singleListView({
     type: 'modal' as const,
     callback_id: 'yeti_automation_list',
+    private_metadata: JSON.stringify({ showArchived }),
     notify_on_close: true,
     title: plainText('Scheduled reports'),
     close: plainText('Close'),
     blocks: [
-      actionBlock(button('Add report', 'yeti_automation_new')),
+      actionBlock(
+        button('Add report', 'yeti_automation_new'),
+        button(
+          showArchived ? 'Hide archived' : 'Show archived',
+          'yeti_automation_filter',
+          String(!showArchived),
+        ),
+      ),
       ...(!rows.length
         ? [
             sectionBlock(
@@ -106,7 +119,7 @@ export function automationListView(
           season && r.input.state === 'enabled' ? nextOccurrence(r.input, season, now) : undefined;
         return {
           ...sectionBlock(
-            `*${escapeSlackText(r.input.name)}* · ${r.input.state}\n${escapeSlackText(season?.label ?? 'Season unavailable')} · <#${r.input.channelId}>\n${r.input.frequency === 'weekly' ? `${days[r.input.weekday ?? 0]} ` : 'Daily '}${r.input.localTime} ${r.input.timezone}${next ? `\nNext: ${displayRegionalTimestamp(next.at, r.input.timezone)}` : ''}${!next && r.input.state === 'enabled' ? '\nNext: no eligible run within this season' : ''}${r.lastStatus ? `\n${escapeSlackText(r.lastStatus)}` : ''}`,
+            `*${escapeSlackText(r.input.name)}* · ${automationStateLabel(r.input.state)}\n${escapeSlackText(season?.label ?? 'Season unavailable')} · <#${r.input.channelId}>\n${r.input.frequency === 'weekly' ? `${days[r.input.weekday ?? 0]} ` : 'Daily '}${r.input.localTime} ${r.input.timezone}${next ? `\nNext: ${displayRegionalTimestamp(next.at, r.input.timezone)}` : ''}${!next && r.input.state === 'enabled' ? '\nNext: no eligible run within this season' : ''}${r.lastStatus ? `\n${escapeSlackText(r.lastStatus)}` : ''}`,
           ),
           accessory: button('Manage', 'yeti_automation_manage', r._id),
         };
@@ -334,6 +347,7 @@ export function automationPreviewView(
 export function automationManageView(
   r: ReportAutomation,
   runs: { run: AutomationRun; status: string; code?: string; ts?: string }[],
+  showArchived = false,
 ): ModalView {
   const success = runs.find((item) => item.status === 'succeeded' || item.status === 'sent');
   const failure = runs.find(
@@ -349,13 +363,14 @@ export function automationManageView(
   return singleListView({
     type: 'modal' as const,
     callback_id: 'yeti_automation_manage_view',
+    private_metadata: JSON.stringify({ showArchived }),
     notify_on_close: true,
     title: plainText('Scheduled report'),
     close: plainText('Close'),
     submit: plainText('Back'),
     blocks: [
       sectionBlock(
-        `*${escapeSlackText(r.input.name)}* · ${r.input.state}\n<#${r.input.channelId}> · ${r.input.localTime} ${r.input.timezone}`,
+        `*${escapeSlackText(r.input.name)}* · ${automationStateLabel(r.input.state)}\n<#${r.input.channelId}> · ${r.input.localTime} ${r.input.timezone}`,
       ),
       actionBlock(
         ...(r.input.state !== 'archived' ? [button('Modify', 'yeti_automation_edit', r._id)] : []),
@@ -363,11 +378,25 @@ export function automationManageView(
         ...(r.input.state === 'enabled'
           ? [button('Pause', 'yeti_automation_pause', `${r._id}:${r.version}`)]
           : []),
-        ...(r.input.state === 'paused' ? [button('Resume', 'yeti_automation_resume', r._id)] : []),
+        ...(r.input.state === 'paused'
+          ? [button('Resume', 'yeti_automation_resume', `${r._id}:${r.version}`)]
+          : []),
+        ...(r.input.state === 'archived'
+          ? [button('Unarchive', 'yeti_automation_unarchive', `${r._id}:${r.version}`)]
+          : []),
         ...(r.input.state !== 'archived'
           ? [
               Object.assign(button('Archive', 'yeti_automation_archive', `${r._id}:${r.version}`), {
                 style: 'danger' as const,
+                confirm: {
+                  title: plainText('Archive report?'),
+                  text: plainText(
+                    'This stops future posts and hides the report from the default list. You can unarchive it later.',
+                  ),
+                  confirm: plainText('Archive'),
+                  deny: plainText('Cancel'),
+                  style: 'danger' as const,
+                },
               }),
             ]
           : []),

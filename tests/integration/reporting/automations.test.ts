@@ -627,3 +627,72 @@ test('saved definitions and send uncertainty survive an actually killed writer w
     await s.harness.close();
   }
 });
+
+test('resume validates destination and season; unarchive restores paused with version, tenant, capacity and audit fences', async () => {
+  const s = await fixture();
+  try {
+    const id = crypto.randomUUID();
+    await s.store.save(s.context, id, s.input, 0);
+    await s.store.stop(s.context, id, 1, 'paused');
+    const resumed = await s.store.reactivate(s.context, id, 2, 'resume');
+    assert.equal(resumed.input.state, 'enabled');
+    assert.equal(resumed.version, 3);
+    await assert.rejects(s.store.reactivate(s.context, id, 2, 'resume'), /CONFLICT/);
+    await s.store.stop(s.context, id, 3, 'paused');
+    s.setTime('2027-03-01T00:00Z');
+    await assert.rejects(s.store.reactivate(s.context, id, 4, 'resume'), /SEASON_ENDED/);
+    s.setTime('2026-11-23T13:00Z');
+    s.blockDestination();
+    await assert.rejects(s.store.reactivate(s.context, id, 4, 'resume'), /CHANNEL_FORBIDDEN/);
+    await s.store.stop(s.context, id, 4, 'archived');
+    assert.equal((await s.store.list(s.context)).length, 0);
+    assert.equal((await s.store.list(s.context, true)).length, 1);
+    const archived = await s.store.get(s.context, id);
+    await s.db.collection('installations').insertOne({
+      _id: 'TTWO',
+      teamId: 'TTWO',
+      appId: 'AAPP',
+      installerUserId: 'UADMIN2',
+      active: true,
+      botToken: {},
+    });
+    const foreign = await s.contexts.resolveWorkspaceContext({
+      teamId: 'TTWO',
+      actorUserId: 'UADMIN2',
+      appId: 'AAPP',
+    });
+    await assert.rejects(s.store.reactivate(foreign, id, 5, 'unarchive'), /NOT_FOUND/);
+    // Restoring does not require working destination access and never activates delivery.
+    const outcomes = await Promise.allSettled([
+      s.store.reactivate(s.context, id, 5, 'unarchive'),
+      s.store.reactivate(s.context, id, 5, 'unarchive'),
+    ]);
+    assert.equal(outcomes.filter((o) => o.status === 'fulfilled').length, 1);
+    assert.equal((await s.store.get(s.context, id)).input.state, 'paused');
+    assert.equal(
+      await s.db
+        .collection('reportAutomationAudit')
+        .countDocuments({ automationId: id, version: 6 }),
+      1,
+    );
+    await s.store.stop(s.context, id, 6, 'archived');
+    // A restored report consumes an active-list slot just like a newly created report.
+    await s.db.collection('reportAutomations').insertMany(
+      Array.from({ length: 40 }, () => ({
+        ...archived,
+        _id: crypto.randomUUID(),
+        input: { ...archived.input, state: 'paused' },
+      })),
+    );
+    await assert.rejects(s.store.reactivate(s.context, id, 7, 'unarchive'), /LIST_FULL/);
+    assert.equal((await s.store.get(s.context, id)).input.state, 'archived');
+    assert.equal(
+      await s.db
+        .collection('reportAutomationAudit')
+        .countDocuments({ automationId: id, version: 8 }),
+      0,
+    );
+  } finally {
+    await s.harness.close();
+  }
+});

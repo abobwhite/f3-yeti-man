@@ -3,7 +3,7 @@ import type { ModalView } from '@slack/types';
 import type { MongoClient } from 'mongodb';
 import { z } from 'zod';
 import { displayRegionalTimestamp } from '../../shared/date-format.ts';
-import { plainText } from '../../shared/slack-blocks.ts';
+import { modalErrorBlock, plainText } from '../../shared/slack-blocks.ts';
 import type { WorkspaceContext } from '../workspace-foundation/context.ts';
 import type { createOperationRepository, Operation } from '../workspace-foundation/operations.ts';
 import type { AutomationDraft, createAutomationDrafts } from './automation-drafts.ts';
@@ -122,8 +122,8 @@ export function registerAutomationRuntime(options: {
     await options.requireAdmin(c);
     return c;
   }
-  async function list(c: WorkspaceContext) {
-    const rows = await store.list(c);
+  async function list(c: WorkspaceContext, showArchived = false) {
+    const rows = await store.list(c, showArchived);
     const latest = await store.latestRuns(c);
     const outcomes = new Map(
       (
@@ -146,9 +146,10 @@ export function registerAutomationRuntime(options: {
       }),
       (await store.catalog(c)).seasons,
       new Date(),
+      showArchived,
     );
   }
-  async function manage(c: WorkspaceContext, id: string) {
+  async function manage(c: WorkspaceContext, id: string, showArchived = false) {
     const row = await store.get(c, id);
     const runs = await store.history(c, id);
     const outcomes = new Map(
@@ -169,10 +170,10 @@ export function registerAutomationRuntime(options: {
         ts: outcome?.status === 'succeeded' ? outcome.resultRef : undefined,
       });
     }
-    return automationManageView(row, history);
+    return automationManageView(row, history, showArchived);
   }
   app.action<BlockAction>(
-    /^yeti_automation_(?:open|new|manage|edit|duplicate|resume|pause|archive|section|add|up|down|remove|preview|back|type|frequency)$/,
+    /^yeti_automation_(?:open|filter|new|manage|edit|duplicate|resume|unarchive|pause|archive|section|add|up|down|remove|preview|back|type|frequency)$/,
     async ({ ack, body, client }) => {
       await ack();
       if (!body.team?.id || !body.trigger_id) return;
@@ -189,7 +190,7 @@ export function registerAutomationRuntime(options: {
             view: automationStatusView('Loading scheduled reports…'),
           })
         ).view?.id;
-      else if (['new', 'edit', 'duplicate', 'resume', 'section', 'preview'].includes(name))
+      else if (['new', 'edit', 'duplicate', 'section', 'preview'].includes(name))
         viewId = (
           await client.views.push({
             trigger_id: body.trigger_id,
@@ -201,25 +202,48 @@ export function registerAutomationRuntime(options: {
       let draft: AutomationDraft | undefined;
       try {
         c = await context(body.team.id, body.user.id);
-        if (name === 'manage') {
+        const showArchived = z
+          .object({ showArchived: z.boolean().default(false) })
+          .parse(JSON.parse(body.view?.private_metadata || '{}')).showArchived;
+        if (name === 'filter') {
           await client.views.update({
             view_id: viewId,
-            view: await manage(c, z.uuid().parse(value)),
+            view: await list(c, z.enum(['true', 'false']).parse(value) === 'true'),
           });
           return;
         }
-        if (name === 'pause' || name === 'archive') {
+        if (name === 'manage') {
+          await client.views.update({
+            view_id: viewId,
+            view: await manage(c, z.uuid().parse(value), showArchived),
+          });
+          return;
+        }
+        if (['pause', 'archive', 'resume', 'unarchive'].includes(name)) {
           const [id, version] = (value ?? '').split(':');
-          await store.stop(
-            c,
-            z.uuid().parse(id),
-            z.coerce.number().int().positive().parse(version),
-            name === 'pause' ? 'paused' : 'archived',
-          );
-          await client.views.update({ view_id: viewId, view: await manage(c, id) });
+          const reportId = z.uuid().parse(id);
+          const expectedVersion = z.coerce.number().int().positive().parse(version);
+          if (name === 'resume' || name === 'unarchive')
+            await store.reactivate(c, reportId, expectedVersion, name);
+          else
+            await store.stop(
+              c,
+              reportId,
+              expectedVersion,
+              name === 'pause' ? 'paused' : 'archived',
+            );
+          await client.views.update({
+            view_id: viewId,
+            view:
+              name === 'archive'
+                ? await list(c, showArchived)
+                : await manage(c, reportId, showArchived),
+          });
           await options.publish(
             c,
-            name === 'pause' ? 'Scheduled report paused.' : 'Scheduled report archived.',
+            name === 'unarchive'
+              ? 'Scheduled report unarchived and paused. Resume when ready.'
+              : `Scheduled report ${name === 'resume' ? 'enabled' : name === 'pause' ? 'paused' : 'archived'}.`,
             { id: crypto.randomUUID(), startedAt: new Date() },
           );
           return;
@@ -227,7 +251,7 @@ export function registerAutomationRuntime(options: {
         const catalog = await store.catalog(c);
         let view: ModalView;
         if (name === 'open') view = await list(c);
-        else if (['new', 'edit', 'duplicate', 'resume'].includes(name)) {
+        else if (['new', 'edit', 'duplicate'].includes(name)) {
           const old = name === 'new' ? undefined : await store.get(c, z.uuid().parse(value));
           const today = localDate(new Date(), catalog.config.timezone);
           const currentSeason = catalog.seasons.find(
@@ -239,7 +263,6 @@ export function registerAutomationRuntime(options: {
               ? {
                   ...old.input,
                   timezone: catalog.config.timezone,
-                  ...(name === 'resume' ? { state: 'enabled' as const } : {}),
                   ...(name === 'duplicate'
                     ? {
                         name: `${old.input.name} copy`.slice(0, 80),
@@ -258,8 +281,8 @@ export function registerAutomationRuntime(options: {
                   localTime: '08:00',
                   state: 'paused',
                 },
-            name === 'edit' || name === 'resume' ? old?._id : undefined,
-            name === 'edit' || name === 'resume' ? old?.version : undefined,
+            name === 'edit' ? old?._id : undefined,
+            name === 'edit' ? old?.version : undefined,
             viewId,
             rootViewId,
           );
@@ -339,6 +362,20 @@ export function registerAutomationRuntime(options: {
           ...automationStatusView(automationError(error), 'error'),
           close: plainText('Back'),
         };
+        if (c && ['pause', 'archive', 'resume', 'unarchive'].includes(name)) {
+          try {
+            view = await manage(
+              c,
+              z.uuid().parse(value?.split(':')[0]),
+              z
+                .object({ showArchived: z.boolean().default(false) })
+                .parse(JSON.parse(body.view?.private_metadata || '{}')).showArchived,
+            );
+            view.blocks.unshift(modalErrorBlock(automationError(error)));
+          } catch {
+            /* No current authorized report remains to manage. */
+          }
+        }
         if (c && draft && name !== 'section' && name !== 'type' && name !== 'preview') {
           try {
             view = automationEditorView(
@@ -555,11 +592,16 @@ export function registerAutomationRuntime(options: {
       }
     },
   );
-  app.view('yeti_automation_manage_view', async ({ ack, body }) => {
+  app.view('yeti_automation_manage_view', async ({ ack, body, view }) => {
     try {
       await ack({
         response_action: 'update',
-        view: await list(await context(body.team?.id ?? '', body.user.id)),
+        view: await list(
+          await context(body.team?.id ?? '', body.user.id),
+          z
+            .object({ showArchived: z.boolean().default(false) })
+            .parse(JSON.parse(view.private_metadata || '{}')).showArchived,
+        ),
       });
     } catch (error) {
       await ack({
