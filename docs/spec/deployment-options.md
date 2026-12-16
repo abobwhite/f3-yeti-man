@@ -3,9 +3,25 @@
 Status: accepted hosting/operations direction for `workspace-foundation`, V1; implementation details and launch verification remain pending.
 Decision date: 2026-11-23. Confirmed decisions: D42–D48 in [the review register](decisions-and-open-questions.md).
 
+## Repository implementation — December 15, 2026
+
+The container, readiness/draining behavior, checked-image workflow, reviewed App Platform template and synthetic local backup/restore rehearsal are implemented for review under #81. See [release and recovery operations](../operations/release.md) for commands, approvals, credential boundaries and remaining managed-host/backup/live evidence. Deployment/publication are disabled until explicit operator activation. The original managed-platform direction and recovery/retention targets below remain authoritative; local evidence does not close the production acceptance gates.
+
+## Staging and production — December 15, 2026
+
+The user requires two independently hosted Yeti Man environments, each with a separate app, managed MongoDB cluster/database, credentials, token-encryption key ring and Slack app. Staging uses the existing F3 Slack App Testers workspace and `https://staging.api.f3nation.com` with its staging key. Production uses `https://api.f3nation.com` and its production key. Hosted startup and deployment reject crossed F3 Nation App origins; API keys are environment-specific secrets and are never copied between environments.
+
+Build one Linux AMD64 image after successful main CI, deploy its immutable digest to staging automatically, and require an explicit production promotion of that successful staging image. This supersedes the earlier automatic-main-to-production policy below. Production promotion verifies the trusted successful staging/CI runs, unchanged staging readiness revision and separation of declared app/cluster/Slack IDs and HTTPS origins. It does not rebuild or replace production data with staging data.
+
+Mirror runtime, database engine/version and transaction/index behavior, TLS, migrations, health checks, shutdown, outbox/worker behavior and deployment/rollback tooling. Cost differences are sizing and data volume: provisionally one 512 MiB staging web container versus a fixed 1 GiB production container, plus independent entry-level managed MongoDB clusters in the same region. Validate 512 MiB memory under representative staging traffic; increase memory if required. No dedicated staging worker, HA tier or autoscaling is assumed. A separate database name on the production cluster does not satisfy physical isolation.
+
+Published planning prices checked December 15, 2026: staging app `apps-s-1vcpu-0.5gb` $5/month; fixed 1 GiB production app `apps-s-1vcpu-1gb-fixed` $10/month. Managed MongoDB pricing starts around $15/month per independent single-node cluster. This suggests about $20/month incremental staging, or about $45/month across both environments before taxes/storage/registry/other extras. These are estimates, not spending authorization: obtain current team/region/size quotes before provisioning. Single-node clusters are not HA. Stopping test traffic does not stop app/database billing; no zero-cost idle staging is promised. Sources: [App Platform prices](https://docs.digitalocean.com/products/app-platform/details/pricing/), [MongoDB prices](https://docs.digitalocean.com/products/databases/mongodb/details/pricing/).
+
+Staging remains persistent to preserve acceptance data. If this baseline exceeds the desired budget, revisit the hosting/database tradeoff explicitly before provisioning; do not silently share production's cluster or switch staging to an ephemeral/non-transactional database. Scheduled reports and event capture require an always-running app while staging is in use.
+
 ## Context and decision
 
-Run one centrally operated, always-running Docker service on **DigitalOcean App Platform**, with **DigitalOcean managed MongoDB** outside the app container. All regions install the same Slack app into their own workspaces; installation credentials, configuration, competition facts, jobs and reports remain tenant-scoped. A new region does not require another production app/cluster. Retain Docker portability for possible future self-hosting without supporting a second V1 production adapter.
+Run one centrally operated, always-running Docker service per environment on **DigitalOcean App Platform**, with **DigitalOcean managed MongoDB** outside the app container. All regions install the same Slack app into their own workspaces; installation credentials, configuration, competition facts, jobs and reports remain tenant-scoped. A new region does not require another production app/cluster. Retain Docker portability for possible future self-hosting without supporting a second V1 production adapter.
 
 The user expects one region initially, with up to about three possible, about 500 active PAX in the described regions, roughly 2–3 Preblast/Backblast postings per day and fewer than 20 daily report requests. The PAX estimate is not explicitly per region. These are approximate workload forecasts, not configured limits or proof of peak capacity. Synthetic correctness/query datasets may be larger without being launch forecasts.
 
@@ -28,7 +44,7 @@ The earlier open hosting assessment is superseded by the user's managed-platform
 
 Start with one web container, including the leased inbox/outbox dispatcher, connected to the managed database. Colocate compute/database where supported, use authenticated TLS and restricted database access, and reuse a bounded driver connection pool. Application health/readiness and database backups are independent of a region's setup-completion status.
 
-Dated planning estimate, checked 2026-11-23, USD per month:
+Historical production-only planning estimate, checked 2026-11-23, USD per month (the December 15 two-environment estimate above supersedes this budget table):
 
 | Component | Initial sizing assumption | Estimate |
 |---|---|---:|
@@ -68,7 +84,7 @@ The local image command does not define the CI production architecture/tagging p
 
 ## Checks-gated automatic deployment and rollback
 
-Merges to `main` trigger automatic production delivery after required checks pass; no routine manual release gate is required. During implementation:
+The earlier direct-production delivery description below is superseded by the staging-first/manual-production policy above. Required checks still gate the exact immutable artifact. During implementation:
 
 1. Resolve the exact merged revision with `npm ci`, run `npm run check`, and build its production Docker image. All required checks must succeed before promotion; a failed check/build leaves production unchanged.
 2. Promote that checked revision's immutable image/tag or digest to App Platform using a supported registry/integration. Disable any deployment trigger that could bypass the checks or deploy an unrelated moving tag. Keep production credentials outside source and untrusted pull-request execution. The specific CI vendor and registry remain implementation choices.

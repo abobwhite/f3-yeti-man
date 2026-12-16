@@ -1,3 +1,4 @@
+import { createBackgroundLoop } from '../../shared/background-loop.ts';
 import type { SummaryJob } from '../entry-ledger/summary-outbox.ts';
 import type { WorkspaceContext } from '../workspace-foundation/context.ts';
 import type { createMessageViews, MessageReference } from './message-views.ts';
@@ -275,15 +276,7 @@ export function createSummaryDelivery(options: {
 }
 
 export function startSummaryWorker(runOnce: () => Promise<void>, onError: () => void) {
-  let running = false;
-  const timer = setInterval(() => {
-    if (running) return;
-    running = true;
-    void runOnce()
-      .catch(onError)
-      .finally(() => {
-        running = false;
-      });
-  }, 1000);
-  return () => clearInterval(timer);
+  const loop = createBackgroundLoop(runOnce, onError);
+  loop.start();
+  return loop.stop;
 }

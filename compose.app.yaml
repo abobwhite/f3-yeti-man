@@ -1,0 +1,25 @@
+# Opt-in application overlay; the normal development database remains independent.
+services:
+  app:
+    build: .
+    init: true
+    env_file: .env
+    environment:
+      NODE_ENV: production
+      DEV_DB_MODE: external
+      MONGODB_URI: mongodb://mongo:27017/?replicaSet=rs0
+      MONGODB_DATABASE: f3_yeti_container_dev
+      PORT: '3000'
+    ports:
+      - '127.0.0.1:3000:3000'
+    depends_on:
+      mongo:
+        condition: service_healthy
+    stop_grace_period: 30s
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL

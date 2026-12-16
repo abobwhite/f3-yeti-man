@@ -18,6 +18,10 @@ Tested locally with Node.js 26.13.1, npm 12.2.3, Slack CLI 4.14.0, TypeScript 7.
 
 An isolated Slack installation and a reachable HTTPS endpoint are required for an end-to-end Slack smoke test. The placeholder manifest URLs are intentionally not a deployable endpoint.
 
+## Container and operations
+
+The production Dockerfile pins Node 26.13.1, builds compiled TypeScript and runs as a non-root user with production dependencies only. `/health/ready` checks startup/database health; `/health/live` is process liveness. See the [release and recovery runbook](docs/operations/release.md) for the opt-in local Docker app stack, checked-main image promotion, application-only rollback, retention and backup/restore evidence. Hosted staging and production use separate apps, managed MongoDB clusters and credentials, paired with the matching F3 Nation App API. Passing main builds deploy to staging automatically after activation; production requires explicit promotion of the same staging-tested image. Cloud publication/deployment stay disabled until the operator explicitly approves and configures each environment.
+
 ## App branding
 
 The [Yeti Man badge](assets/branding/yeti-man.png) is the original supplied 1254×1254 PNG, retained unchanged. Set it as the Slack app icon under **Basic Information → Display Information → App icon** in the app settings. Slack stores the icon separately from `manifest.json`; importing the manifest does not apply it. See [Slack's app manifest reference](https://docs.slack.dev/reference/app-manifest/#display).

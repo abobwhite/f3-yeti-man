@@ -54,3 +54,38 @@ test('runtime config rejects missing credentials and invalid ports', () => {
     assert.throws(() => readRuntimeConfig({ ...credentials, PORT }), /PORT must be an integer/);
   }
 });
+
+test('hosted staging and production fail before startup when F3 Nation App environments are crossed', () => {
+  for (const [DEPLOYMENT_ENVIRONMENT, F3_NATION_BASE_URL] of [
+    ['staging', 'https://staging.api.f3nation.com'],
+    ['production', 'https://api.f3nation.com'],
+  ]) {
+    const valid = {
+      ...credentials,
+      DEPLOYMENT_ENVIRONMENT,
+      F3_NATION_BASE_URL,
+      F3_NATION_APP_KEY: 'synthetic-key',
+    };
+    assert.equal(readRuntimeConfig(valid).f3NationBaseUrl, F3_NATION_BASE_URL);
+    for (const wrong of [
+      undefined,
+      'https://other.example.com',
+      DEPLOYMENT_ENVIRONMENT === 'staging'
+        ? 'https://api.f3nation.com'
+        : 'https://staging.api.f3nation.com',
+    ]) {
+      assert.throws(
+        () => readRuntimeConfig({ ...valid, F3_NATION_BASE_URL: wrong }),
+        /DEPLOYMENT_F3_ENVIRONMENT_MISMATCH/,
+      );
+    }
+    assert.throws(
+      () => readRuntimeConfig({ ...valid, F3_NATION_APP_KEY: '' }),
+      /DEPLOYMENT_F3_KEY_REQUIRED/,
+    );
+  }
+  assert.throws(
+    () => readRuntimeConfig({ ...credentials, DEPLOYMENT_ENVIRONMENT: 'test' }),
+    /DEPLOYMENT_ENVIRONMENT_INVALID/,
+  );
+});

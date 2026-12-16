@@ -90,3 +90,23 @@ test('production cannot launch a memory replica set', async () => {
     else process.env.NODE_ENV = previous;
   }
 });
+
+test('database startup failures never expose connection credentials or driver diagnostics', async () => {
+  await assert.rejects(
+    connectDatabase({
+      mode: 'external',
+      uri: 'mongodb://operator:private-secret@%',
+      databaseName: 'test',
+      production: false,
+    }),
+    (error) => {
+      assert.ok(error instanceof Error);
+      assert.equal(
+        error.message,
+        'DATABASE_CONNECT_FAILED: verify deployment connectivity and credentials.',
+      );
+      assert.doesNotMatch(String(error), /private-secret|operator/);
+      return true;
+    },
+  );
+});
