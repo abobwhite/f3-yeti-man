@@ -25,6 +25,7 @@ export function registerConfigurationRuntime(options: {
   tenantSlack: ReturnType<typeof createTenantSlackClients>;
   operations: ReturnType<typeof createOperationRepository>;
   directory: F3Directory;
+  connectionRegion?(context: WorkspaceContext): Promise<Awaited<ReturnType<F3Directory['region']>>>;
   publishHome?(context: WorkspaceContext): Promise<void>;
   homeResult?(context: WorkspaceContext): Promise<HomeResult | undefined>;
   publishOutcome?(
@@ -53,6 +54,7 @@ export function registerConfigurationRuntime(options: {
     suggested: configuration.getSuggestedSetup,
     enqueue: options.operations.enqueue,
     directory: options.directory,
+    connectionRegion: options.connectionRegion,
     downrangeDefault: async (context, aoChannelIds) =>
       defaultDownrangeChannel(
         context,

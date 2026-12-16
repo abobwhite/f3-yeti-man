@@ -59,6 +59,7 @@ test('official Backblast reads use scoped actual attendance, preserve Q and exte
   if (result.status !== 'candidate') throw new Error('Expected candidate');
   assert.equal(result.localStartTime, '05:30');
   assert.equal(result.eventInstanceId, 30);
+  assert.equal(result.backblastMessageTs, Number(detail.backblastTs).toFixed(6));
   assert.deepEqual(result.attendees, [
     { f3UserId: 1, label: 'Pax 1', isQ: false },
     { f3UserId: 2, label: 'Pax 2', isQ: true },

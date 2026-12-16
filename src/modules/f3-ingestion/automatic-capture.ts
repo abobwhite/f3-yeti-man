@@ -8,6 +8,7 @@ import type {
 } from '../workspace-foundation/context.ts';
 import type { NationBackblastRoute } from '../workspace-foundation/f3-nation/backblast-route.ts';
 import type { F3NationClient } from '../workspace-foundation/f3-nation/client.ts';
+import { workspaceNationClient } from '../workspace-foundation/f3-nation/client.ts';
 import type { F3Directory } from '../workspace-foundation/f3-nation/directory.ts';
 import { createNationIdentities, type IdentitySlack } from './identities.ts';
 import type { createSourceInbox, SourceRow } from './inbox.ts';
@@ -38,8 +39,7 @@ export function createAutomaticIngestion(options: {
   ): Promise<void>;
   now?: () => Date;
 }) {
-  const official = createOfficialSource(options.api, options.directory, options.now),
-    identities = createNationIdentities(options.api);
+  const identities = createNationIdentities(options.api);
   return {
     /** Signed HTTP ingress awaits only durable local writes, never Slack/F3 Nation App requests. */
     async receive(raw: unknown) {
@@ -86,6 +86,8 @@ export function createAutomaticIngestion(options: {
       heartbeat.unref();
       let sourceVerified = false;
       try {
+        const api = await workspaceNationClient(options.api, context);
+        const official = createOfficialSource(api, options.directory, options.now);
         const persisted = await options.configuration.readIngestionConfiguration(context);
         const config = await options.configuration.assertConfigured(context, persisted.revision);
         // Check current official catalog/readiness outside the transaction. Commit rechecks the exact persisted revision.
@@ -128,8 +130,12 @@ export function createAutomaticIngestion(options: {
           await options.inbox.finish(context, row, 'ignored', 'UNSUPPORTED_MESSAGE', 0);
           return;
         }
-        const match = await official.resolve(config, row, parsed, (id) =>
-          options.capture.beginNationRead(context, id),
+        const match = await official.resolve(
+          config,
+          row,
+          parsed,
+          (id) => options.capture.beginNationRead(context, id),
+          context,
         );
         const { candidate, read } = match;
         const routedSource = {
@@ -157,6 +163,7 @@ export function createAutomaticIngestion(options: {
           candidate.attendees,
           read.identities,
           slack,
+          context,
         );
         const result = await options.capture.acceptNationFacts(
           context,

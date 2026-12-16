@@ -97,6 +97,7 @@ function readWeather(meta: unknown): BackblastWeather {
 export type F3BackblastRead =
   | {
       status: 'candidate';
+      backblastMessageTs: string;
       aoName?: string;
       backblastChannelId?: string;
       coordinates?: { latitude: number; longitude: number };
@@ -223,6 +224,7 @@ export function createF3BackblastReader(api: F3NationClient, now = () => new Dat
         }
         return {
           status: 'candidate',
+          backblastMessageTs: event.backblastTs.toFixed(6),
           eventInstanceId: id,
           ...(event.slackChannels?.backblast?.channelId
             ? { backblastChannelId: event.slackChannels.backblast.channelId }

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { WorkspaceContext } from '../context.ts';
 import type { F3NationClient } from './client.ts';
 
 export const f3Id = z.number().int().positive().safe();
@@ -30,7 +31,7 @@ export type F3Ao = F3Region & {
 export type F3Catalog = F3Region & { aos: F3Ao[] };
 export type F3Directory = {
   searchRegions(term: string): Promise<F3Region[]>;
-  region(id: number): Promise<F3Catalog>;
+  region(id: number, context?: WorkspaceContext): Promise<F3Catalog>;
 };
 
 export function f3Time(value: string): string {

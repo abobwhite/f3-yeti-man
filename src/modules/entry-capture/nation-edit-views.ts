@@ -23,11 +23,12 @@ export const nationViewMetadataSchema = z.discriminatedUnion('phase', [
   z.object({
     ...common,
     phase: z.literal('search'),
+    creation: z.boolean().optional(),
     generation: z.number().int().nonnegative().default(0),
-    entryId: z.uuid(),
-    entryVersion: z.number().int().positive(),
+    entryId: z.uuid().optional(),
+    entryVersion: z.number().int().positive().optional(),
     channelId: z.string(),
-    messageTs: z.string(),
+    messageTs: z.string().optional(),
     regionId: z.number().int().positive().optional(),
     regionName: z.string().max(300).optional(),
     aoId: z.number().int().positive().optional(),
@@ -139,8 +140,20 @@ export function nationSearchView(metadata: NationSearchMetadata) {
     metadata,
     [
       sectionBlock(
-        'Choose the exact F3 Nation App workout to link. You can search any region, including regions outside this challenge. Review F3 Nation App temperature, local attendance and scoring before Save. Existing local temperatures are never uploaded automatically.',
+        metadata.creation
+          ? 'Add a downrange entry by choosing the official region, AO, date and posted workout. Review its weather, local attendance and score before Save.'
+          : 'Choose the exact F3 Nation App workout to link. You can search any region, including regions outside this challenge. Review F3 Nation App temperature, local attendance and scoring before Save. Existing local temperatures are never uploaded automatically.',
       ),
+      ...(metadata.creation
+        ? [
+            inputBlock('nation_destination', 'Result channel', {
+              type: 'conversations_select' as const,
+              action_id: 'yeti_nation_destination',
+              initial_conversation: metadata.channelId,
+              filter: { include: ['public' as const], exclude_external_shared_channels: true },
+            }),
+          ]
+        : []),
       inputBlock(
         'nation_region',
         'Region',
@@ -203,6 +216,12 @@ export function nationEditError(code: string): string {
   code = nationEditFailureCode(new Error(code));
   if (/LOCKED/.test(code)) return 'This season is locked. No new Yeti scoring facts were accepted.';
   const known: Record<string, string> = {
+    NATION_ENTRY_ALREADY_EXISTS:
+      'This official workout already has a Yeti Man entry in this workspace. Open that entry to review or modify it.',
+    REGIONAL_CONNECTION_REQUIRED:
+      'An administrator must connect this workspace to the F3 Nation App before saving entries.',
+    REGIONAL_CONNECTION_CHANGED:
+      'The regional API key changed. Reopen the entry to review it with the current connection.',
     NATION_LOCAL_MEMBER_REQUIRED:
       'Your Slack account is not an eligible active member of this workspace. No new Yeti scoring result was accepted.',
     NATION_ACTOR_NOT_LINKED:

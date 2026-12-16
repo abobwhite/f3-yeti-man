@@ -8,6 +8,7 @@ import type {
   WorkspaceContext,
 } from '../workspace-foundation/context.ts';
 import type { F3NationClient } from '../workspace-foundation/f3-nation/client.ts';
+import { workspaceNationClient } from '../workspace-foundation/f3-nation/client.ts';
 import type { F3Directory } from '../workspace-foundation/f3-nation/directory.ts';
 import type { IngestionSlack } from './automatic-capture.ts';
 import { createF3BackblastReader } from './f3-backblast.ts';
@@ -34,8 +35,7 @@ export function createManualLinkRefresh(options: {
   slack(context: WorkspaceContext): Promise<IngestionSlack>;
   now?: () => Date;
 }) {
-  const reader = createF3BackblastReader(options.api, options.now),
-    identities = createNationIdentities(options.api);
+  const identities = createNationIdentities(options.api);
   return {
     async runOnce() {
       const lease = await options.ledger.nextManualRefresh();
@@ -57,7 +57,9 @@ export function createManualLinkRefresh(options: {
           slack,
           options.contexts.assertActive,
         );
-        const catalog = await options.directory.region(ref.regionId),
+        const api = await workspaceNationClient(options.api, context),
+          reader = createF3BackblastReader(api, options.now);
+        const catalog = await options.directory.region(ref.regionId, context),
           ao = catalog.aos.find((a) => a.id === ref.aoId);
         if (!ao) throw new Error('NATION_EVENT_CHANGED');
         const event = z
@@ -67,7 +69,7 @@ export function createManualLinkRefresh(options: {
               .optional(),
           })
           .parse(
-            await options.api.get(
+            await api.get(
               `/v1/event-instance/id/${ref.eventInstanceId}`,
               { includeSlackChannelId: 'true' },
               true,
@@ -94,6 +96,7 @@ export function createManualLinkRefresh(options: {
             candidate.attendees,
             read.identities,
             slack,
+            context,
           );
         const active = context;
         await options.ledger.accept(
