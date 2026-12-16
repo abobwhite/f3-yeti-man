@@ -26,6 +26,7 @@ const seedSchema = z
       .regex(/^U[A-Z0-9]+$/)
       .optional(),
     f3NationRegionId: f3Id,
+    f3NationApiKey: z.string().min(1).max(3000).optional(),
     timezone: setupInputSchema.shape.timezone.default('America/Chicago'),
     aos: z
       .array(
@@ -90,8 +91,9 @@ export function buildDevSeed(input: unknown, now = new Date()) {
   validateScoringBands(profile.scoringBands);
   if (profile.automaticBackblastRepliesEnabled && !profile.trustedF3BotUserId)
     throw new Error('TRUSTED_F3_BOT_REQUIRED');
+  const { f3NationApiKey, ...publicProfile } = profile;
   const configuration: SetupInput = {
-    ...profile,
+    ...publicProfile,
     regionName: '',
     aos: profile.aos.map((a) => ({
       ...a,
@@ -142,11 +144,21 @@ export function buildDevSeed(input: unknown, now = new Date()) {
     )
   )
     throw new Error('DEV_SEED_SEASON_OVERLAP');
-  return { teamId: profile.teamId, adminUserId: profile.adminUserId, configuration, seasons };
+  return {
+    teamId: profile.teamId,
+    adminUserId: profile.adminUserId,
+    configuration,
+    seasons,
+    ...(f3NationApiKey ? { apiKey: f3NationApiKey } : {}),
+  };
 }
 
 export type DevSeed = ReturnType<typeof buildDevSeed>;
-export type DevSeedResult = 'waiting-for-installation' | 'preserved-existing' | 'seeded';
+export type DevSeedResult =
+  | 'waiting-for-connection'
+  | 'waiting-for-installation'
+  | 'preserved-existing'
+  | 'seeded';
 
 export function loadDevSeed(
   env: Readonly<Record<string, string | undefined>>,
@@ -171,6 +183,7 @@ export function loadDevSeed(
 
 /** Local composition only: normal auth, Slack validation, revisions and shared-session writes apply. */
 export function createDevConfigurationSeed(options: {
+  ensureConnection?(context: WorkspaceContext): Promise<boolean>;
   seed: DevSeed;
   directory: F3Directory;
   installerFor(teamId: string): Promise<string | undefined>;
@@ -188,11 +201,14 @@ export function createDevConfigurationSeed(options: {
       actorUserId: options.seed.adminUserId ?? installer,
       appId: options.appId,
     });
+    if (options.ensureConnection && !(await options.ensureConnection(c)))
+      return 'waiting-for-connection';
     const before = await options.backend.load(c);
     if (before.configuration || before.seasons.length || before.scoringReadOnly)
       return 'preserved-existing';
     const catalog = await options.directory.region(
       options.seed.configuration.f3NationRegionId as number,
+      c,
     );
     const mappings = options.seed.configuration.aos;
     if (mappings.some((m) => !catalog.aos.some((a) => a.id === m.f3NationAoId)))

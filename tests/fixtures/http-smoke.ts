@@ -4,6 +4,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { createServer, type Server } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { createWorkspaceContextProvider } from '../../src/modules/workspace-foundation/context.ts';
 import { BOT_SCOPES } from '../../src/modules/workspace-foundation/installations.ts';
 import { openIntegrationDatabase } from '../integration/database-harness.ts';
 
@@ -23,6 +24,7 @@ async function close(server: Server) {
 export async function httpSmoke(
   options: {
     seedProfile?: unknown;
+    connectRegion?: boolean;
     downrangeChannelId?: string;
     nationMessage?: Record<string, unknown>;
     nationRead?: (url: URL) => unknown;
@@ -197,14 +199,26 @@ export async function httpSmoke(
       return originalFetch(input, init);
     }
     const authorization = new Headers(init?.headers).get('Authorization');
-    if (authorization && authorization !== 'Bearer synthetic-http-fixture-key')
+    if (
+      authorization &&
+      !['Bearer synthetic-http-fixture-key', 'Bearer synthetic-regional-key'].includes(
+        authorization,
+      )
+    )
       throw new Error('UNEXPECTED_HTTP_SMOKE_CREDENTIAL');
+    if (
+      authorization === 'Bearer synthetic-http-fixture-key' &&
+      !(url.pathname === '/v1/org' && url.searchParams.get('orgTypes[0]') === 'region')
+    )
+      throw Error('DISCOVERY_CREDENTIAL_USED_FOR_REGION_DATA');
     f3Requests.push(url);
     const nation =
       init?.method === 'POST' && url.pathname === '/v1/event-instance'
         ? await options.nationWrite?.(JSON.parse(String(init.body)))
         : await options.nationRead?.(url);
     if (nation !== undefined) return nation instanceof Response ? nation : Response.json(nation);
+    if (url.pathname === '/v1/org/mine')
+      return Response.json({ orgs: [{ id: 10, roles: ['editor'] }] });
     const org = {
       id: 10,
       parentId: null,
@@ -317,7 +331,14 @@ export async function httpSmoke(
     if (options.seedProfile) {
       seedDirectory = await mkdtemp(join(tmpdir(), 'yeti-seed-http-'));
       seedFile = join(seedDirectory, 'profile.json');
-      await writeFile(seedFile, JSON.stringify(options.seedProfile), { mode: 0o600 });
+      await writeFile(
+        seedFile,
+        JSON.stringify({
+          ...(options.seedProfile as object),
+          f3NationApiKey: 'synthetic-regional-key',
+        }),
+        { mode: 0o600 },
+      );
     }
     settings = {
       SLACK_SIGNING_SECRET: 'local-http-signing-secret',
@@ -349,6 +370,25 @@ export async function httpSmoke(
       headers: { cookie },
     });
     if (installed.status !== 200) throw new Error('Local OAuth failed');
+    if (!options.seedProfile && options.connectRegion !== false) {
+      const contexts = createWorkspaceContextProvider(
+        harness.connection.db,
+        harness.connection.client,
+        'ALOCAL',
+      );
+      const context = await contexts.resolveWorkspaceContext({
+        teamId: 'TLOCAL',
+        actorUserId: 'UADMIN',
+        appId: 'ALOCAL',
+      });
+      await runtime.regionConnections.save(
+        context,
+        10,
+        'synthetic-regional-key',
+        0,
+        crypto.randomUUID(),
+      );
+    }
   } catch (error) {
     await dispose();
     throw error;

@@ -23,6 +23,7 @@ export function createWizardService(options: {
   enqueue: ReturnType<typeof createOperationRepository>['enqueue'];
   now?: () => Date;
   directory: F3Directory;
+  connectionRegion?(context: WorkspaceContext): Promise<Awaited<ReturnType<F3Directory['region']>>>;
   downrangeDefault?(
     context: WorkspaceContext,
     aoChannelIds: readonly string[],
@@ -108,11 +109,15 @@ export function createWizardService(options: {
     },
     async open(c: WorkspaceContext, group?: SettingsGroup, seasonId?: string) {
       await contexts.requireAdmin(c);
+      const linked = await options.connectionRegion?.(c);
       const snapshot = await backend.load(c);
       if (!group && (await backend.isReady?.(c)))
         throw new Error('INITIAL_SETUP_ALREADY_CONFIRMED');
       if (group && !snapshot.configuration) throw new Error('SETUP_REQUIRED');
       const initial = initialWizard(snapshot, options.suggested(), now());
+      if (linked) initial.regionLocked = true;
+      if (linked && !initial.content.f3NationRegionId)
+        Object.assign(initial, linkWizardRegion(initial, linked));
 
       if (group) {
         initial.mode = 'standalone';
@@ -180,6 +185,11 @@ export function createWizardService(options: {
       if (d.route.step === 'region' && action === 'next') {
         if (!merged.content.f3NationRegionId) throw new Error('F3_REGION_REQUIRED');
         if (
+          options.connectionRegion &&
+          (await options.connectionRegion(c)).id !== merged.content.f3NationRegionId
+        )
+          throw Error('REGION_RELINK_FORBIDDEN');
+        if (
           d.content.f3NationRegionId &&
           d.expectedRevision &&
           d.content.f3NationRegionId !== merged.content.f3NationRegionId
@@ -187,7 +197,7 @@ export function createWizardService(options: {
           throw new Error('F3_REGION_HISTORY_READ_ONLY');
         merged = linkWizardRegion(
           merged,
-          await options.directory.region(merged.content.f3NationRegionId),
+          await options.directory.region(merged.content.f3NationRegionId, c),
         );
       }
       const next = applyWizardAction(merged, action, value);

@@ -7,6 +7,7 @@ import {
 } from '@slack/oauth';
 import type { Db } from 'mongodb';
 import { z } from 'zod';
+import { removeRevokedRegionCredential } from './region-credential-removal.ts';
 import { isSlackWorkspaceInstaller, type SlackUserLookup } from './slack-roles.ts';
 import { encryptedTokenSchema, type TokenCipher } from './token-crypto.ts';
 
@@ -51,6 +52,7 @@ const installationDocumentSchema = z.object({
   createdAt: z.date(),
   updatedAt: z.date(),
   revokedAt: z.date().optional(),
+  regionalRevocationId: z.string().optional(),
 });
 
 const installOptionsSchema = z.object({
@@ -143,6 +145,7 @@ export function createInstallationStore(
           },
           $unset: {
             revokedAt: '',
+            regionalRevocationId: '',
             ...(value.team.name === undefined ? { teamName: '' } : {}),
             ...(value.enterprise?.id === undefined ? { enterpriseId: '' } : {}),
             ...(value.enterprise?.name === undefined ? { enterpriseName: '' } : {}),
@@ -185,13 +188,21 @@ export function createInstallationStore(
     },
     async deleteInstallation(query) {
       const teamId = requireTeamId(query.teamId, query.isEnterpriseInstall);
-      await collection.updateOne(
+      const revocationId = crypto.randomUUID();
+      const revoked = await collection.updateOne(
         { _id: teamId, appId },
         {
-          $set: { active: false, revokedAt: new Date(), updatedAt: new Date() },
+          $set: {
+            active: false,
+            revokedAt: new Date(),
+            updatedAt: new Date(),
+            regionalRevocationId: revocationId,
+          },
           $unset: { botToken: '' },
         },
       );
+      if (revoked.matchedCount)
+        await removeRevokedRegionCredential(db, appId, teamId, revocationId);
     },
   };
 }
@@ -209,17 +220,30 @@ export async function revokeBotCredentials(
   const botUserIds = revokedBotUserIds.filter((id) => slackId.safeParse(id).success);
   if (botUserIds.length === 0) return;
   const now = new Date();
-  await db.collection<z.infer<typeof installationDocumentSchema>>('installations').updateOne(
-    {
-      _id: teamId,
-      teamId,
-      appId,
-      botUserId: { $in: botUserIds },
-      active: true,
-      updatedAt: { $lte: eventCutoff(eventTime) },
-    },
-    { $set: { active: false, revokedAt: now, updatedAt: now }, $unset: { botToken: '' } },
-  );
+  const revocationId = `slack:${eventTime}`;
+  const revoked = await db
+    .collection<z.infer<typeof installationDocumentSchema>>('installations')
+    .updateOne(
+      {
+        _id: teamId,
+        teamId,
+        appId,
+        botUserId: { $in: botUserIds },
+        active: true,
+        updatedAt: { $lte: eventCutoff(eventTime) },
+      },
+      {
+        $set: { active: false, revokedAt: now, updatedAt: now, regionalRevocationId: revocationId },
+        $unset: { botToken: '' },
+      },
+    );
+  if (
+    revoked.matchedCount ||
+    (await db
+      .collection<z.infer<typeof installationDocumentSchema>>('installations')
+      .findOne({ _id: teamId, teamId, appId, active: false, regionalRevocationId: revocationId }))
+  )
+    await removeRevokedRegionCredential(db, appId, teamId, revocationId);
 }
 
 function eventCutoff(eventTime: number): Date {
@@ -239,12 +263,23 @@ export async function revokeWorkspaceInstallation(
     throw new Error('A verified workspace and app ID are required for revocation.');
   }
   const now = new Date();
-  await db
+  const revocationId = `slack:${eventTime}`;
+  const revoked = await db
     .collection<z.infer<typeof installationDocumentSchema>>('installations')
     .updateOne(
       { _id: teamId, teamId, appId, active: true, updatedAt: { $lte: eventCutoff(eventTime) } },
-      { $set: { active: false, revokedAt: now, updatedAt: now }, $unset: { botToken: '' } },
+      {
+        $set: { active: false, revokedAt: now, updatedAt: now, regionalRevocationId: revocationId },
+        $unset: { botToken: '' },
+      },
     );
+  if (
+    revoked.matchedCount ||
+    (await db
+      .collection<z.infer<typeof installationDocumentSchema>>('installations')
+      .findOne({ _id: teamId, teamId, appId, active: false, regionalRevocationId: revocationId }))
+  )
+    await removeRevokedRegionCredential(db, appId, teamId, revocationId);
 }
 
 function stateDigest(state: string): string {

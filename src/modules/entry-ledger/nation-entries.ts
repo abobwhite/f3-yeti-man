@@ -328,8 +328,11 @@ export function createNationEntryProvider({
               !(
                 manualLink &&
                 (config.aos.some((a) => a.active && a.channelId === input.source.channelId) ||
-                  (input.destinationChannelId === config.downrangeChannelId &&
-                    !!input.destinationChannelId))
+                  (!!input.destinationChannelId &&
+                    (input.destinationChannelId === config.downrangeChannelId ||
+                      config.aos.some(
+                        (a) => a.active && a.channelId === input.destinationChannelId,
+                      ))))
               ) &&
               input.source.channelId !== config.downrangeChannelId &&
               (!ao ||

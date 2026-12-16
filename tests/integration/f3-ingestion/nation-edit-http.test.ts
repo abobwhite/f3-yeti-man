@@ -408,7 +408,7 @@ test('signed missing-weather edit previews and cancels without saving, writes F3
         view: search,
       });
       assert.equal(options.status, 200);
-      assert.ok((await options.json()).options.length > 0);
+      assert.ok((await options.json()).options.length > 0, action_id);
     }
     await s.payload('block_actions', 'UADMIN', {
       view: search,

@@ -3,15 +3,16 @@ import test from 'node:test';
 import { setupHome } from '../../../src/modules/workspace-foundation/setup-home.ts';
 import { setupRequiredMessage } from '../../../src/modules/workspace-foundation/setup-status.ts';
 
-test('setup Home limits controls and private operation state to admins, including after setup', () => {
+test('setup Home limits configuration and private state to admins while offering downrange entry creation to configured members', () => {
   const status = { ready: false, missingSettings: ['Competition start/end dates'] };
   assert.match(setupRequiredMessage(status), /Competition start\/end dates/);
   assert.equal(setupHome(status, false, 'Private pending operation').blocks.length, 2);
   assert.equal(setupHome(status, true).blocks.length, 3);
-  assert.equal(
-    setupHome({ ready: true, missingSettings: [], configurationRevision: 1 }, true).blocks.length,
-    1,
+  const member = JSON.stringify(
+    setupHome({ ready: true, missingSettings: [] }, false, 'Private pending operation'),
   );
+  assert.match(member, /yeti_downrange_add/);
+  assert.doesNotMatch(member, /yeti_setup_open|yeti_setup_resume|Private pending operation/);
   assert.doesNotMatch(
     JSON.stringify(setupHome({ ready: true, missingSettings: [] }, true)),
     /Edit configuration|yeti_setup_open|yeti_setup_resume/,

@@ -36,6 +36,7 @@ export function registerNationEditRuntime(options: {
   entries: Pick<ReturnType<typeof createEntryProvider>, 'getSummaryState'>;
   views: ReturnType<typeof createMessageViews>;
   configuration: Pick<ReturnType<typeof createConfigurationProvider>, 'assertConfigured'>;
+  authorizeLocal?(context: WorkspaceContext): Promise<void>;
   resolve(teamId: string, userId: string): Promise<WorkspaceContext>;
   entryLink(context: WorkspaceContext, entryId: string): Promise<string | undefined>;
   updateSaveResult(teamId: string, reference: SaveViewReference, view: ModalView): Promise<void>;
@@ -148,6 +149,56 @@ export function registerNationEditRuntime(options: {
       }
     });
   });
+  app.action('yeti_downrange_add', async ({ ack, body, client }) => {
+    await ack();
+    if (body.type !== 'block_actions' || !body.team?.id || !('trigger_id' in body)) return;
+    const teamId = body.team.id,
+      userId = body.user.id;
+    const triggerId = body.trigger_id;
+    later(async () => {
+      const opened = await client.views.open({
+        trigger_id: triggerId,
+        view: privateStatusView('Opening downrange entry…'),
+      });
+      if (!opened.view?.id) return;
+      try {
+        const context = await options.resolve(teamId, userId);
+        await options.authorizeLocal?.(context);
+        const config = await options.configuration.assertConfigured(context);
+        const channelId = config.downrangeChannelId ?? config.aos.find((a) => a.active)?.channelId;
+        if (!channelId) throw Error('SOURCE_CONFIGURATION_CHANGED');
+        const parts = new Intl.DateTimeFormat('en-CA', {
+          timeZone: config.timezone,
+          year: 'numeric',
+          month: '2-digit',
+          day: '2-digit',
+        }).formatToParts(new Date());
+        const part = (name: string) => parts.find((p) => p.type === name)?.value;
+        await update(
+          client,
+          opened.view.id,
+          nationSearchView({
+            phase: 'search',
+            creation: true,
+            generation: 0,
+            actorUserId: userId,
+            expiresAt: Date.now() + 30 * 60000,
+            channelId,
+            localDate: `${part('year')}-${part('month')}-${part('day')}`,
+          }),
+        );
+      } catch (error) {
+        await update(
+          client,
+          opened.view.id,
+          privateStatusView(
+            nationEditError(error instanceof Error ? error.message : 'OPEN_FAILED'),
+            'error',
+          ),
+        );
+      }
+    });
+  });
   app.action('yeti_nation_link', async ({ ack, body, client }) => {
     await ack();
     if (body.type !== 'block_actions' || !body.team?.id || !('trigger_id' in body)) return;
@@ -206,7 +257,7 @@ export function registerNationEditRuntime(options: {
               nationOption(r.name, String(r.id)),
             )
           : b.action_id === 'yeti_nation_ao' && metadata.regionId
-            ? (await options.directory.region(metadata.regionId)).aos
+            ? (await options.directory.region(metadata.regionId, context)).aos
                 .filter((a) => a.name.toLocaleLowerCase().includes(query))
                 .map((a) => nationOption(a.name, String(a.id)))
             : b.action_id === 'yeti_nation_event' && metadata.regionId && metadata.aoId
@@ -215,6 +266,7 @@ export function registerNationEditRuntime(options: {
                     metadata.regionId,
                     metadata.aoId,
                     metadata.localDate,
+                    context,
                   )
                 )
                   .filter((e) =>
@@ -254,13 +306,14 @@ export function registerNationEditRuntime(options: {
         if (action.action_id === 'yeti_nation_region') {
           const region = await options.directory.region(
             z.coerce.number().int().positive().parse(action.selected_option?.value),
+            context,
           );
           metadata.regionId = region.id;
           metadata.regionName = region.name;
           delete metadata.aoId;
           delete metadata.aoName;
         } else if (action.action_id === 'yeti_nation_ao' && metadata.regionId) {
-          const ao = (await options.directory.region(metadata.regionId)).aos.find(
+          const ao = (await options.directory.region(metadata.regionId, context)).aos.find(
             (a) => String(a.id) === action.selected_option?.value,
           );
           if (!ao) throw new Error('NATION_EVENT_CHANGED');
@@ -371,17 +424,40 @@ export function registerNationEditRuntime(options: {
           });
           return;
         }
-        target = {
-          kind: 'attachment',
-          channelId: metadata.channelId,
-          messageTs: metadata.messageTs,
-          entryId: metadata.entryId,
-          entryVersion: metadata.entryVersion,
-          regionId: metadata.regionId,
-          aoId: metadata.aoId,
-          localDate: metadata.localDate,
-          eventInstanceId: eventInstanceId.data,
-        };
+        if (metadata.creation) {
+          const destination = view.state.values.nation_destination?.yeti_nation_destination;
+          const channelId =
+            destination && 'selected_conversation' in destination
+              ? (destination.selected_conversation ?? metadata.channelId)
+              : metadata.channelId;
+          target = {
+            kind: 'direct',
+            channelId,
+            regionId: metadata.regionId,
+            aoId: metadata.aoId,
+            localDate: metadata.localDate,
+            eventInstanceId: eventInstanceId.data,
+          };
+        } else {
+          if (!metadata.entryId || !metadata.entryVersion || !metadata.messageTs) {
+            await ack({
+              response_action: 'update',
+              view: privateStatusView('Reopen the saved entry to continue.', 'error'),
+            });
+            return;
+          }
+          target = {
+            kind: 'attachment',
+            channelId: metadata.channelId,
+            messageTs: metadata.messageTs,
+            entryId: metadata.entryId,
+            entryVersion: metadata.entryVersion,
+            regionId: metadata.regionId,
+            aoId: metadata.aoId,
+            localDate: metadata.localDate,
+            eventInstanceId: eventInstanceId.data,
+          };
+        }
       } else {
         await ack();
         return;

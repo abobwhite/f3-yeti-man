@@ -230,3 +230,21 @@ test('save result modals have no Check result step and keep safe retry controls 
     if (status === 'uncertain') assert.equal(view.submit?.text, 'Retry confirmation');
   }
 });
+
+test('direct downrange search has no placeholder entry or invented message reference and offers a result channel', () => {
+  const view = nationSearchView({
+    phase: 'search',
+    creation: true,
+    generation: 0,
+    actorUserId: 'UONE',
+    expiresAt: 9999999,
+    channelId: 'CDR',
+    localDate: '2026-12-02',
+  });
+  const metadata = readNationViewMetadata(view.private_metadata ?? '', 'UONE', 1);
+  assert.equal(metadata.phase, 'search');
+  assert.ok(!('entryId' in metadata));
+  assert.ok(!('messageTs' in metadata));
+  assert.ok(view.blocks.some((b) => b.type === 'input' && b.block_id === 'nation_destination'));
+  assert.match(JSON.stringify(view), /downrange/i);
+});

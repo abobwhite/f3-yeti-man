@@ -168,3 +168,10 @@ test('dev seed snapshots explicit per-season ranges and initializes omitted rang
     /gap/,
   );
 });
+
+test('regional seed credentials remain outside configuration and audit proposals', () => {
+  const result = buildDevSeed({ ...profile(), f3NationApiKey: 'private-regional-key' });
+  assert.equal(result.apiKey, 'private-regional-key');
+  assert.ok(!JSON.stringify(result.configuration).includes('private-regional-key'));
+  assert.ok(!JSON.stringify(result.seasons).includes('private-regional-key'));
+});

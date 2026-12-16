@@ -52,20 +52,24 @@ export function settingsEditorBlocks(d: ConfigurationDraft): Block[] {
     if (!choices.some((t) => t.value === c.timezone))
       choices.push({ value: c.timezone, label: c.timezone });
     blocks.push(
-      inputBlock('f3_region', 'F3 Nation App region', {
-        type: 'external_select',
-        action_id: 'wizard_field_region',
-        min_query_length: 2,
-        placeholder: plainText('Search F3 Nation App regions'),
-        ...(c.f3NationRegionId
-          ? {
-              initial_option: {
-                text: plainText(`${c.regionName.slice(0, 50)} (#${c.f3NationRegionId})`),
-                value: String(c.f3NationRegionId),
-              },
-            }
-          : {}),
-      }),
+      ...(d.regionLocked
+        ? [sectionBlock(`*F3 Nation App region*\n${text(c.regionName)}`)]
+        : [
+            inputBlock('f3_region', 'F3 Nation App region', {
+              type: 'external_select',
+              action_id: 'wizard_field_region',
+              min_query_length: 2,
+              placeholder: plainText('Search F3 Nation App regions'),
+              ...(c.f3NationRegionId
+                ? {
+                    initial_option: {
+                      text: plainText(`${c.regionName.slice(0, 50)} (#${c.f3NationRegionId})`),
+                      value: String(c.f3NationRegionId),
+                    },
+                  }
+                : {}),
+            }),
+          ]),
       sectionBlock(
         'AOs and workout schedules come from F3 Nation App. Confirm the competition timezone below.',
       ),

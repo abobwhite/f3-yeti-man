@@ -125,9 +125,12 @@ import {
   createOperationDispatcher,
   type HandlerResult,
 } from './modules/workspace-foundation/dispatcher.ts';
+import type { F3NationClient } from './modules/workspace-foundation/f3-nation/client.ts';
 import { createF3NationClient } from './modules/workspace-foundation/f3-nation/client.ts';
+import type { F3Directory } from './modules/workspace-foundation/f3-nation/directory.ts';
 import { createF3Directory } from './modules/workspace-foundation/f3-nation/directory.ts';
 import { resolveNationWeatherActor } from './modules/workspace-foundation/f3-nation/weather-permission.ts';
+import type { WeatherAddition } from './modules/workspace-foundation/f3-nation/weather-write.ts';
 import { createNationWeatherWriter } from './modules/workspace-foundation/f3-nation/weather-write.ts';
 import { createHomePublication } from './modules/workspace-foundation/home-publication.ts';
 import { createHomeResults } from './modules/workspace-foundation/home-results.ts';
@@ -150,6 +153,11 @@ import {
   createOperationRepository,
   provisionOperationIndexes,
 } from './modules/workspace-foundation/operations.ts';
+import { registerRegionConnectionRuntime } from './modules/workspace-foundation/region-connection-runtime.ts';
+import {
+  createRegionConnections,
+  provisionRegionConnectionIndexes,
+} from './modules/workspace-foundation/region-connections.ts';
 import { provisionScoringProposalIndexes } from './modules/workspace-foundation/scoring-policies.ts';
 import { settingsHomeBlocks } from './modules/workspace-foundation/settings-home.ts';
 import { setupHome } from './modules/workspace-foundation/setup-home.ts';
@@ -201,6 +209,7 @@ try {
   await provisionOperationIndexes(database.db);
   await provisionSeasonIndexes(database.db);
   await provisionConfigurationIndexes(database.db);
+  await provisionRegionConnectionIndexes(database.db);
   await provisionAdminSettingsIndexes(database.db);
   await provisionScoringProposalIndexes(database.db);
   await provisionScoringPreviewIndexes(database.db);
@@ -252,8 +261,33 @@ const workspaceContexts = createWorkspaceContextProvider(database.db, database.c
   },
 });
 const seasons = createSeasonProvider(database.db, workspaceContexts);
-const nationApi = createF3NationClient({ baseUrl: f3NationBaseUrl, apiKey: f3NationAppKey });
-const f3Directory = createF3Directory(nationApi);
+export const regionConnections = createRegionConnections({
+  db: database.db,
+  contexts: workspaceContexts,
+  cipher,
+  baseUrl: f3NationBaseUrl ?? 'https://staging.api.f3nation.com',
+});
+const discoveryClient = createF3NationClient({ baseUrl: f3NationBaseUrl, apiKey: f3NationAppKey });
+const discoveryDirectory = createF3Directory({
+  get: async (path, query) => {
+    if (path !== '/v1/org' || query?.['orgTypes[0]'] !== 'region')
+      throw Error('REGION_DISCOVERY_ONLY');
+    return discoveryClient.get(path, query, true);
+  },
+});
+const nationApi: F3NationClient = {
+  get: async () => {
+    throw Error('REGIONAL_CONNECTION_REQUIRED');
+  },
+  forWorkspace: regionConnections.client,
+};
+const f3Directory: F3Directory = {
+  searchRegions: discoveryDirectory.searchRegions,
+  region: async (id, context) => {
+    if (!context) throw Error('REGIONAL_CONNECTION_REQUIRED');
+    return (await regionConnections.directory(context)).region(id);
+  },
+};
 const configuration = createConfigurationProvider(
   database.db,
   workspaceContexts,
@@ -261,6 +295,7 @@ const configuration = createConfigurationProvider(
   f3Directory,
 );
 configuration.registerSetupCheck(seasons.rawSeasonReadiness);
+configuration.registerConnectionGuard(regionConnections.assertLinked);
 seasons.registerConfigurationReader(configuration.rawConfiguration);
 seasons.registerSeasonPolicyMigration(async (c, season, session) => {
   const config = await configuration.rawConfiguration(c, session);
@@ -475,11 +510,25 @@ const homeSlack = new WebClient(undefined, {
 });
 async function adminPanelBlocks(context: WorkspaceContext, seasonPage = 0) {
   const [config, catalog, admins] = await Promise.all([
-    configuration.rawConfiguration(context),
+    configuration.rawConfiguration(context).catch((error) => {
+      if (error instanceof Error && /^(REGIONAL_|REGION_)/.test(error.message)) return undefined;
+      throw error;
+    }),
     seasons.listSeasons(context),
     settings.load(context),
   ]);
+  const connection = await regionConnections.status(context);
   return [
+    sectionBlock(
+      `*F3 Nation App connection*\n${connection?.connected ? 'Connected. Regional API key is stored encrypted.' : 'Connect your region before configuring Yeti Man.'}`,
+    ),
+    actionBlock(
+      button(
+        connection?.connected ? 'Replace API key' : 'Connect F3 Nation App',
+        'yeti_region_connection_open',
+      ),
+    ),
+    { type: 'divider' as const },
     ...(config ? settingsHomeBlocks(config, admins.adminUserIds) : adminSettingsHomeBlocks()),
     ...seasonAdminHomeBlocks(catalog, seasonPage),
     ...(config ? browserHomeBlocks() : []),
@@ -835,9 +884,8 @@ const authorizeNationMember = async (context: WorkspaceContext) => {
     workspaceContexts.assertActive,
   );
 };
-const resolveNationActor = (context: WorkspaceContext) => {
-  if (!f3NationAppKey) throw new Error('F3_API_WRITE_UNAUTHORIZED');
-  return resolveNationWeatherActor(nationApi, {
+const resolveNationActor = async (context: WorkspaceContext) => {
+  return resolveNationWeatherActor(await regionConnections.client(context), {
     teamId: context.teamId,
     userId: context.actorUserId,
   });
@@ -864,19 +912,39 @@ const manualNationWorkouts = createManualNationWorkouts({
   slack: nationSlack,
   begin: manualNationLedger.begin,
 });
-const nationWeatherWriter = createNationWeatherWriter({
-  api: nationApi,
-  authorize: async (input) => {
-    const context = await workspaceContexts.resolveWorkspaceContext({
-      teamId: input.actor.teamId,
-      actorUserId: input.actor.userId,
-      appId,
-    });
-    await authorizeNationMember(context);
-    if ((await resolveNationActor(context)) !== input.actor.nationUserId)
-      throw new Error('NATION_ACTOR_CHANGED');
+async function writerFor(input: WeatherAddition) {
+  const context = await workspaceContexts.resolveWorkspaceContext({
+    teamId: input.actor.teamId,
+    actorUserId: input.actor.userId,
+    appId,
+  });
+  return createNationWeatherWriter({
+    api: await regionConnections.client(context),
+    authorize: async (addition) => {
+      await authorizeNationMember(context);
+      if ((await resolveNationActor(context)) !== addition.actor.nationUserId)
+        throw Error('NATION_ACTOR_CHANGED');
+    },
+  });
+}
+const nationWeatherWriter = {
+  add: async (input: WeatherAddition) => (await writerFor(input)).add(input),
+  recover: async (input: WeatherAddition) => (await writerFor(input)).recover(input),
+};
+registerRegionConnectionRuntime({
+  app,
+  connections: regionConnections,
+  directory: f3Directory,
+  resolve: (teamId, userId) =>
+    workspaceContexts.resolveWorkspaceContext({ teamId, actorUserId: userId, appId }),
+  assertActive: workspaceContexts.assertActive,
+  requireAdmin: workspaceContexts.requireAdmin,
+  publish: async (context, message) => {
+    if (devSeed) await applyDevelopmentSeed();
+    await publishAdminOutcome(context, message);
   },
 });
+
 export const nationEdits = createNationEdits({
   repository: createNationEditRepository(database.db),
   workouts: manualNationWorkouts,
@@ -889,6 +957,7 @@ export const nationEdits = createNationEdits({
   resolveNationActor,
 });
 const nationEditor = registerNationEditRuntime({
+  authorizeLocal: authorizeNationMember,
   app,
   edits: nationEdits,
   workouts: manualNationWorkouts,
@@ -1238,6 +1307,21 @@ const adminConfiguration = createAdminConfiguration(
 );
 if (devSeed) {
   developmentSeeder = createDevConfigurationSeed({
+    ensureConnection: async (context) => {
+      const saved = await regionConnections.status(context);
+      if (saved?.connected) return true;
+      if (!devSeed.apiKey) return false;
+      const officialRegionId = devSeed.configuration.f3NationRegionId;
+      if (!officialRegionId) throw Error('F3_REGION_REQUIRED');
+      await regionConnections.save(
+        context,
+        officialRegionId,
+        devSeed.apiKey,
+        saved?.version ?? 0,
+        crypto.randomUUID(),
+      );
+      return true;
+    },
     directory: f3Directory,
     seed: devSeed,
     installerFor: (teamId) => readActiveInstaller(database.db, appId, teamId),
@@ -1249,6 +1333,11 @@ if (devSeed) {
   await applyDevelopmentSeed();
 }
 operationHandlers['configuration-save'] = registerConfigurationRuntime({
+  connectionRegion: async (context) => {
+    const saved = await regionConnections.status(context);
+    if (!saved?.connected) throw Error('REGIONAL_CONNECTION_REQUIRED');
+    return f3Directory.region(saved.f3NationRegionId, context);
+  },
   directory: f3Directory,
   app,
   appId,

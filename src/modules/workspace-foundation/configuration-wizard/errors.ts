@@ -20,6 +20,10 @@ export function wizardError(error: unknown): string | undefined {
   if (error instanceof Error && error.name === 'ZodError')
     return 'Check all required fields, whole-number scoring ranges and season dates.';
   const messages: Record<string, string> = {
+    REGIONAL_CONNECTION_REQUIRED:
+      'Connect this workspace to the F3 Nation App from Home before configuring Yeti Man.',
+    REGION_RELINK_FORBIDDEN:
+      'This workspace is already connected to a different region. Region changes require a reviewed migration.',
     F3_REGION_REQUIRED: 'Search for and select your region from F3 Nation App.',
     F3_API_UNAVAILABLE:
       'F3 Nation App is unavailable or access was denied. Your draft was kept; retry later or ask the operator to check API access.',
