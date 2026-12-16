@@ -24,6 +24,17 @@ export function readRuntimeConfig(
     );
   }
 
+  const deployment = environment.DEPLOYMENT_ENVIRONMENT;
+  if (deployment !== undefined && deployment !== '') {
+    if (deployment !== 'staging' && deployment !== 'production')
+      throw new Error('DEPLOYMENT_ENVIRONMENT_INVALID');
+    const expected =
+      deployment === 'staging' ? 'https://staging.api.f3nation.com' : 'https://api.f3nation.com';
+    if (environment.F3_NATION_BASE_URL !== expected)
+      throw new Error('DEPLOYMENT_F3_ENVIRONMENT_MISMATCH');
+    if (!environment.F3_NATION_APP_KEY?.trim()) throw new Error('DEPLOYMENT_F3_KEY_REQUIRED');
+  }
+
   const port = Number(environment.PORT ?? 3000);
   if (!Number.isInteger(port) || port < 1 || port > 65535) {
     throw new RangeError('PORT must be an integer from 1 to 65535.');

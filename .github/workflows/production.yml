@@ -1,0 +1,46 @@
+name: Promote staging to production
+on:
+  workflow_dispatch:
+    inputs:
+      staging_run_id:
+        description: Successful Staging image run ID to promote without rebuilding
+        required: true
+        type: string
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: checked-image-production
+  cancel-in-progress: false
+jobs:
+  production:
+    if: github.ref == 'refs/heads/main' && vars.PRODUCTION_DEPLOYMENT_ENABLED == 'true'
+    runs-on: ubuntu-22.04
+    environment: production
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: '26.13.1'
+      - name: Install deployment tooling dependencies
+        run: npm ci --omit=dev --ignore-scripts
+      - name: Download the selected staging receipt
+        env:
+          GH_TOKEN: ${{ github.token }}
+          STAGING_RUN_ID: ${{ inputs.staging_run_id }}
+        run: |
+          [[ "$STAGING_RUN_ID" =~ ^[1-9][0-9]*$ ]]
+          gh run download "$STAGING_RUN_ID" --repo "$GITHUB_REPOSITORY" --name staged-release --dir "$RUNNER_TEMP/staged-release"
+      - name: Verify staging acceptance and promote the exact image
+        env:
+          GH_TOKEN: ${{ github.token }}
+          STAGING_RUN_ID: ${{ inputs.staging_run_id }}
+          DEPLOYMENT_ENVIRONMENT: production
+          DIGITALOCEAN_TOKEN: ${{ secrets.DIGITALOCEAN_TOKEN }}
+          DIGITALOCEAN_APP_ID: ${{ vars.DIGITALOCEAN_APP_ID }}
+          DATABASE_CLUSTER_ID: ${{ vars.DATABASE_CLUSTER_ID }}
+          SLACK_APP_ID: ${{ vars.SLACK_APP_ID }}
+          APP_BASE_URL: ${{ vars.APP_BASE_URL }}
+        run: node scripts/promote.mjs "$RUNNER_TEMP/staged-release/staged-release.json"

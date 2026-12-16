@@ -1,6 +1,6 @@
 /** Pure deployment plan. Never allow a moving tag, another repository or a second autodeploy path. */
-export function promotionPlan(spec, image, revision, currentMain) {
-  if (!/^[a-f0-9]{40}$/.test(revision) || currentMain !== revision)
+export function promotionPlan(spec, image, revision, checkedRevision) {
+  if (!/^[a-f0-9]{40}$/.test(revision) || checkedRevision !== revision)
     throw Error('STALE_CHECKED_REVISION');
   const match = /^ghcr\.io\/([a-z0-9-]+)\/([a-z0-9._-]+)@(sha256:[a-f0-9]{64})$/.exec(image);
   const web = spec.services?.[0];
@@ -41,7 +41,7 @@ export function verifyDeployedRevision(health, revision) {
 /** Provider orchestration is injected so promotion failures are tested without cloud credentials. */
 export async function promoteCheckedImage({
   provider,
-  currentMain,
+  checkedRevision,
   readHealth,
   image,
   revision,
@@ -51,7 +51,23 @@ export async function promoteCheckedImage({
 }) {
   const before = await provider.get();
   if (before.in_progress_deployment) throw Error('DEPLOYMENT_ALREADY_IN_PROGRESS');
-  const spec = promotionPlan(before.spec, image, revision, await currentMain());
+  const spec = promotionPlan(before.spec, image, revision, await checkedRevision());
+  if (
+    before.active_deployment?.id &&
+    before.spec.services[0].image.digest === image.split('@')[1] &&
+    before.spec.services[0].envs?.some(
+      (item) => item.key === 'APP_REVISION' && item.value === revision,
+    )
+  ) {
+    verifyDeployedRevision(await readHealth(), revision);
+    return {
+      revision,
+      digest: image.split('@')[1],
+      deploymentId: before.active_deployment.id,
+      previousDeploymentId: before.active_deployment.id,
+      alreadyActive: true,
+    };
+  }
   const updated = await provider.update(spec);
   const deploymentId = updated.in_progress_deployment?.id;
   if (!deploymentId) throw Error('DEPLOYMENT_ID_NOT_CONFIRMED_CHECK_PROVIDER');

@@ -53,6 +53,10 @@ try {
     app,
     '--network',
     name,
+    '--memory',
+    '512m',
+    '--memory-swap',
+    '512m',
     '--read-only',
     '--tmpfs',
     '/tmp',
@@ -103,6 +107,10 @@ try {
     '--input-type=module',
     '-e',
     "import assert from 'node:assert/strict';import{existsSync}from'node:fs';assert.notEqual(process.getuid(),0);for(const p of ['/app/src','/app/tests','/app/.env','/app/node_modules/typescript','/app/node_modules/mongodb-memory-server'])assert.equal(existsSync(p),false,p)",
+  );
+  console.log(
+    'Staging-sized runtime idle memory: ' +
+      docker('stats', '--no-stream', '--format', '{{.MemUsage}}', app),
   );
   docker('stop', '--time', '30', app);
   assert.equal(

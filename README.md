@@ -20,7 +20,7 @@ An isolated Slack installation and a reachable HTTPS endpoint are required for a
 
 ## Container and operations
 
-The production Dockerfile pins Node 26.13.1, builds compiled TypeScript and runs as a non-root user with production dependencies only. `/health/ready` checks startup/database health; `/health/live` is process liveness. See the [release and recovery runbook](docs/operations/release.md) for the opt-in local Docker app stack, checked-main image promotion, application-only rollback, retention and backup/restore evidence. Cloud publication/deployment stay disabled until the operator explicitly approves and configures them.
+The production Dockerfile pins Node 26.13.1, builds compiled TypeScript and runs as a non-root user with production dependencies only. `/health/ready` checks startup/database health; `/health/live` is process liveness. See the [release and recovery runbook](docs/operations/release.md) for the opt-in local Docker app stack, checked-main image promotion, application-only rollback, retention and backup/restore evidence. Hosted staging and production use separate apps, managed MongoDB clusters and credentials, paired with the matching F3 Nation App API. Passing main builds deploy to staging automatically after activation; production requires explicit promotion of the same staging-tested image. Cloud publication/deployment stay disabled until the operator explicitly approves and configures each environment.
 
 ## App branding
 

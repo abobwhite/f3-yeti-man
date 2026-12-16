@@ -1,37 +1,144 @@
 {
-  "name": "f3-yeti-man",
+  "name": "f3-yeti-man-production",
   "region": "nyc",
-  "alerts": [{ "rule": "DEPLOYMENT_FAILED" }, { "rule": "DOMAIN_FAILED" }],
-  "services": [{
-    "name": "web",
-    "image": {
-      "registry_type": "GHCR",
-      "registry": "abobwhite",
-      "repository": "f3-yeti-man",
-      "digest": "sha256:REPLACE_WITH_CHECKED_DIGEST",
-      "deploy_on_push": { "enabled": false }
+  "alerts": [
+    {
+      "rule": "DEPLOYMENT_FAILED"
     },
-    "instance_count": 1,
-    "instance_size_slug": "apps-s-1vcpu-1gb",
-    "http_port": 3000,
-    "health_check": { "http_path": "/health/ready", "initial_delay_seconds": 15, "period_seconds": 10, "timeout_seconds": 3, "failure_threshold": 3 },
-    "liveness_health_check": { "http_path": "/health/live", "initial_delay_seconds": 15, "period_seconds": 10, "timeout_seconds": 3, "failure_threshold": 3 },
-    "termination": { "drain_seconds": 15, "grace_period_seconds": 30 },
-    "envs": [
-      {"key":"NODE_ENV","value":"production","scope":"RUN_TIME"},
-      {"key":"DEV_DB_MODE","value":"external","scope":"RUN_TIME"},
-      {"key":"PORT","value":"3000","scope":"RUN_TIME"},
-      {"key":"APP_REVISION","value":"REPLACE_WITH_CHECKED_COMMIT","scope":"RUN_TIME"},
-      {"key":"MONGODB_URI","value":"REPLACE_IN_PROVIDER_SECRET_STORE","type":"SECRET","scope":"RUN_TIME"},
-      {"key":"MONGODB_DATABASE","value":"f3_yeti","scope":"RUN_TIME"},
-      {"key":"SLACK_SIGNING_SECRET","value":"REPLACE_IN_PROVIDER_SECRET_STORE","type":"SECRET","scope":"RUN_TIME"},
-      {"key":"SLACK_CLIENT_ID","value":"REPLACE_IN_PROVIDER_SECRET_STORE","type":"SECRET","scope":"RUN_TIME"},
-      {"key":"SLACK_CLIENT_SECRET","value":"REPLACE_IN_PROVIDER_SECRET_STORE","type":"SECRET","scope":"RUN_TIME"},
-      {"key":"SLACK_APP_ID","value":"REPLACE_WITH_APPROVED_APP_ID","scope":"RUN_TIME"},
-      {"key":"TOKEN_ENCRYPTION_KEYS_JSON","value":"REPLACE_IN_PROVIDER_SECRET_STORE","type":"SECRET","scope":"RUN_TIME"},
-      {"key":"F3_NATION_BASE_URL","value":"REPLACE_WITH_ENVIRONMENT_API_URL","scope":"RUN_TIME"},
-      {"key":"F3_NATION_APP_KEY","value":"REPLACE_IN_PROVIDER_SECRET_STORE","type":"SECRET","scope":"RUN_TIME"}
+    {
+      "rule": "DOMAIN_FAILED"
+    }
+  ],
+  "services": [
+    {
+      "name": "web",
+      "image": {
+        "registry_type": "GHCR",
+        "registry": "abobwhite",
+        "repository": "f3-yeti-man",
+        "digest": "sha256:REPLACE_WITH_CHECKED_DIGEST",
+        "deploy_on_push": {
+          "enabled": false
+        }
+      },
+      "instance_count": 1,
+      "instance_size_slug": "apps-s-1vcpu-1gb-fixed",
+      "http_port": 3000,
+      "health_check": {
+        "http_path": "/health/ready",
+        "initial_delay_seconds": 15,
+        "period_seconds": 10,
+        "timeout_seconds": 3,
+        "failure_threshold": 3
+      },
+      "liveness_health_check": {
+        "http_path": "/health/live",
+        "initial_delay_seconds": 15,
+        "period_seconds": 10,
+        "timeout_seconds": 3,
+        "failure_threshold": 3
+      },
+      "termination": {
+        "drain_seconds": 15,
+        "grace_period_seconds": 30
+      },
+      "envs": [
+        {
+          "key": "NODE_ENV",
+          "value": "production",
+          "scope": "RUN_TIME"
+        },
+        {
+          "key": "DEV_DB_MODE",
+          "value": "external",
+          "scope": "RUN_TIME"
+        },
+        {
+          "key": "PORT",
+          "value": "3000",
+          "scope": "RUN_TIME"
+        },
+        {
+          "key": "APP_REVISION",
+          "value": "REPLACE_WITH_CHECKED_COMMIT",
+          "scope": "RUN_TIME"
+        },
+        {
+          "key": "MONGODB_URI",
+          "value": "REPLACE_WITH_PRODUCTION_CLUSTER_SECRET_URI",
+          "type": "SECRET",
+          "scope": "RUN_TIME"
+        },
+        {
+          "key": "MONGODB_DATABASE",
+          "value": "f3_yeti_production",
+          "scope": "RUN_TIME"
+        },
+        {
+          "key": "SLACK_SIGNING_SECRET",
+          "value": "REPLACE_IN_PROVIDER_SECRET_STORE",
+          "type": "SECRET",
+          "scope": "RUN_TIME"
+        },
+        {
+          "key": "SLACK_CLIENT_ID",
+          "value": "REPLACE_IN_PROVIDER_SECRET_STORE",
+          "type": "SECRET",
+          "scope": "RUN_TIME"
+        },
+        {
+          "key": "SLACK_CLIENT_SECRET",
+          "value": "REPLACE_IN_PROVIDER_SECRET_STORE",
+          "type": "SECRET",
+          "scope": "RUN_TIME"
+        },
+        {
+          "key": "SLACK_APP_ID",
+          "value": "REPLACE_WITH_PRODUCTION_SLACK_APP_ID",
+          "scope": "RUN_TIME"
+        },
+        {
+          "key": "TOKEN_ENCRYPTION_KEYS_JSON",
+          "value": "REPLACE_IN_PROVIDER_SECRET_STORE",
+          "type": "SECRET",
+          "scope": "RUN_TIME"
+        },
+        {
+          "key": "F3_NATION_BASE_URL",
+          "value": "https://api.f3nation.com",
+          "scope": "RUN_TIME"
+        },
+        {
+          "key": "F3_NATION_APP_KEY",
+          "value": "REPLACE_WITH_PRODUCTION_F3_NATION_APP_KEY",
+          "type": "SECRET",
+          "scope": "RUN_TIME"
+        },
+        {
+          "key": "DEPLOYMENT_ENVIRONMENT",
+          "value": "production",
+          "scope": "RUN_TIME"
+        },
+        {
+          "key": "DATABASE_CLUSTER_ID",
+          "value": "REPLACE_WITH_PRODUCTION_CLUSTER_ID",
+          "scope": "RUN_TIME"
+        }
+      ]
+    }
+  ],
+  "ingress": {
+    "rules": [
+      {
+        "component": {
+          "name": "web"
+        },
+        "match": {
+          "path": {
+            "prefix": "/"
+          }
+        }
+      }
     ]
-  }],
-  "ingress": { "rules": [{ "component": { "name": "web" }, "match": { "path": { "prefix": "/" } } }] }
+  }
 }

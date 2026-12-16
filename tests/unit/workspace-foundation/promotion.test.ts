@@ -102,7 +102,7 @@ test('promotion waits for the exact deployment, verifies readiness and records a
   };
   const result = await promoteCheckedImage({
     provider,
-    currentMain: async () => sha,
+    checkedRevision: async () => sha,
     readHealth: async () => ({ status: 'ready', revision: sha }),
     image: `ghcr.io/owner/repo@${digest}`,
     revision: sha,
@@ -155,7 +155,7 @@ test('uncertain updates are not retried; pending, failed, timed-out and replaced
     await assert.rejects(
       promoteCheckedImage({
         provider,
-        currentMain: async () => (failure === 'stale' ? 'c'.repeat(40) : sha),
+        checkedRevision: async () => (failure === 'stale' ? 'c'.repeat(40) : sha),
         readHealth: async () => ({
           status: failure === 'unready' ? 'unavailable' : 'ready',
           revision: sha,
@@ -171,4 +171,41 @@ test('uncertain updates are not retried; pending, failed, timed-out and replaced
     );
     assert.equal(writes, ['busy', 'stale'].includes(failure) ? 0 : 1);
   }
+});
+
+test('repeating an already-active staged image verifies health without issuing another provider update', async () => {
+  let writes = 0;
+  const current = {
+    spec: promotionPlan(spec, `ghcr.io/owner/repo@${digest}`, sha, sha),
+    active_deployment: { id: 'existing' },
+  };
+  const result = await promoteCheckedImage({
+    provider: {
+      get: async () => current,
+      update: async () => {
+        writes++;
+        throw Error('must not update');
+      },
+      status: async () => {
+        throw Error('must not poll');
+      },
+    },
+    checkedRevision: async () => sha,
+    readHealth: async () => ({ status: 'ready', revision: sha }),
+    image: `ghcr.io/owner/repo@${digest}`,
+    revision: sha,
+  });
+  assert.equal(writes, 0);
+  assert.equal(result.deploymentId, 'existing');
+  assert.equal(result.alreadyActive, true);
+  await assert.rejects(
+    promoteCheckedImage({
+      provider: { get: async () => current },
+      checkedRevision: async () => sha,
+      readHealth: async () => ({ status: 'unavailable', revision: sha }),
+      image: `ghcr.io/owner/repo@${digest}`,
+      revision: sha,
+    }),
+    /READINESS/,
+  );
 });

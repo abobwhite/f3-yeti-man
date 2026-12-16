@@ -1,4 +1,4 @@
-name: Checked image
+name: Staging image
 on:
   workflow_run:
     workflows: [CI]
@@ -6,7 +6,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: checked-image-production
+  group: checked-image-staging
   cancel-in-progress: false
 jobs:
   publish:
@@ -16,9 +16,9 @@ jobs:
       github.event.workflow_run.head_branch == 'main' &&
       github.event.workflow_run.head_repository.full_name == github.repository &&
       github.event.workflow_run.conclusion == 'success' &&
-      vars.DEPLOYMENT_ENABLED == 'true'
+      vars.STAGING_DEPLOYMENT_ENABLED == 'true'
     runs-on: ubuntu-22.04
-    environment: production
+    environment: staging
     permissions:
       contents: read
       packages: write
@@ -30,6 +30,8 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
           node-version: '26.13.1'
+      - name: Install deployment tooling dependencies
+        run: npm ci --omit=dev --ignore-scripts
       - name: Reject stale checked revisions
         env:
           GH_TOKEN: ${{ github.token }}
@@ -47,11 +49,23 @@ jobs:
           printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           docker push "ghcr.io/$GITHUB_REPOSITORY:$CHECKED_SHA"
           docker inspect --format='{{index .RepoDigests 0}}' "ghcr.io/$GITHUB_REPOSITORY:$CHECKED_SHA" > /tmp/checked-image.txt
-      - name: Promote exact digest and verify readiness
+      - name: Deploy staging and verify readiness
         env:
           GH_TOKEN: ${{ github.token }}
           CHECKED_SHA: ${{ github.event.workflow_run.head_sha }}
           DIGITALOCEAN_TOKEN: ${{ secrets.DIGITALOCEAN_TOKEN }}
           DIGITALOCEAN_APP_ID: ${{ vars.DIGITALOCEAN_APP_ID }}
           APP_BASE_URL: ${{ vars.APP_BASE_URL }}
+          DEPLOYMENT_ENVIRONMENT: staging
+          DATABASE_CLUSTER_ID: ${{ vars.DATABASE_CLUSTER_ID }}
+          SLACK_APP_ID: ${{ vars.SLACK_APP_ID }}
+          CI_RUN_ID: ${{ github.event.workflow_run.id }}
+          RELEASE_RECEIPT_PATH: /tmp/staged-release.json
         run: node scripts/promote.mjs /tmp/checked-image.txt
+      - name: Retain the verified staging image receipt
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: staged-release
+          path: /tmp/staged-release.json
+          if-no-files-found: error
+          retention-days: 30
