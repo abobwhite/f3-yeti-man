@@ -27,7 +27,10 @@ export type AdminProposal = {
 };
 export type AdminBackend = {
   isReady?(context: WorkspaceContext): Promise<boolean>;
-  load(context: WorkspaceContext): Promise<{
+  load(
+    context: WorkspaceContext,
+    regionEditor?: boolean,
+  ): Promise<{
     configuration: ReadyConfiguration | undefined;
     seasons: WizardSeason[];
     scoringReadOnly: boolean;

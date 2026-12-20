@@ -21,7 +21,18 @@ export function wizardError(error: unknown): string | undefined {
     return 'Check all required fields, whole-number scoring ranges and season dates.';
   const messages: Record<string, string> = {
     REGIONAL_CONNECTION_REQUIRED:
-      'Connect this workspace to the F3 Nation App from Home before configuring Yeti Man.',
+      'Enter a regional API key with edit access to the selected F3 Nation App region.',
+    REGIONAL_KEY_EDITOR_REQUIRED:
+      'This API key needs edit access to the selected F3 Nation App region.',
+    REGIONAL_KEY_UNAVAILABLE:
+      'The F3 Nation App could not validate this key. Check the key and environment, then retry.',
+    REGIONAL_KEY_INVALID_RESPONSE:
+      'The F3 Nation App returned unsupported permission data. Retry later or contact the operator.',
+    REGIONAL_CONNECTION_CHANGED:
+      'The regional API key changed while this form was open. Reopen Region settings before trying again.',
+    REGION_ALREADY_CLAIMED:
+      'This region is already linked to another workspace. Ask the operator to review ownership.',
+    SETUP_REQUIRED: 'Complete initial configuration before managing these settings.',
     REGION_RELINK_FORBIDDEN:
       'This workspace is already connected to a different region. Region changes require a reviewed migration.',
     F3_REGION_REQUIRED: 'Search for and select your region from F3 Nation App.',

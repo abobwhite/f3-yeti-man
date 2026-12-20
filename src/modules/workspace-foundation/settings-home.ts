@@ -1,15 +1,18 @@
 import { actionBlock, button, sectionBlock, sectionParagraphs } from '../../shared/slack-blocks.ts';
 import { escapeSlackText } from '../../shared/slack-form-blocks.ts';
 import type { ReadyConfiguration } from './configuration.ts';
+export function regionSettingsHomeBlock(configuration: ReadyConfiguration) {
+  return {
+    ...sectionBlock(
+      `*Region*\n${escapeSlackText(configuration.regionName)} · ${escapeSlackText(configuration.timezone)}`,
+    ),
+    accessory: button('Edit', 'yeti_settings_region'),
+  };
+}
 export function settingsHomeBlocks(configuration: ReadyConfiguration, adminUserIds: string[]) {
   return [
     { type: 'divider' as const },
-    {
-      ...sectionBlock(
-        `*Region*\n${escapeSlackText(configuration.regionName)} · ${escapeSlackText(configuration.timezone)}`,
-      ),
-      accessory: button('Edit', 'yeti_settings_region'),
-    },
+    regionSettingsHomeBlock(configuration),
     { type: 'divider' as const },
     ...sectionParagraphs([
       '*AOs*',

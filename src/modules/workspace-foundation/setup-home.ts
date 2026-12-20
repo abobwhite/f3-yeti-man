@@ -40,7 +40,6 @@ export function setupHome(
       ...(isAdmin
         ? [
             ...(status.warnings?.map((w) => sectionBlock(escapeSlackText(w))) ?? []),
-            ...adminBlocks,
             ...(!status.ready
               ? [
                   actionBlock(
@@ -51,6 +50,7 @@ export function setupHome(
                   ),
                 ]
               : []),
+            ...adminBlocks,
           ]
         : []),
     ],

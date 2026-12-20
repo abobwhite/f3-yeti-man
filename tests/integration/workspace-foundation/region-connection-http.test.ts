@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { eventually, httpSmoke } from '../../fixtures/http-smoke.ts';
 
-test('signed regional connection saves only on explicit admin Save, keeps keys private, retries errors, and acknowledges slow validation promptly', async () => {
+test('signed first setup step requires a regional key and advances in the same wizard after validation', async () => {
   let hold = false,
     release: (() => void) | undefined;
   const barrier = new Promise<void>((resolve) => {
@@ -18,12 +18,11 @@ test('signed regional connection saves only on explicit admin Save, keeps keys p
     },
   });
   const db = s.harness.connection.db;
-  const latest = () =>
-    [...s.views.values()].findLast((v) => v.callback_id === 'yeti_region_connection');
+  const latest = () => [...s.views.values()].findLast((v) => v.callback_id === 'yeti_setup_submit');
   async function open(actor = 'UADMIN') {
     const previous = new Set(s.views.keys());
     await s.payload('block_actions', actor, {
-      actions: [{ type: 'button', action_id: 'yeti_region_connection_open' }],
+      actions: [{ type: 'button', action_id: 'yeti_setup_open' }],
     });
     await eventually(() => !!latest() && !previous.has(String(latest()?.id)));
     const value = latest();
@@ -36,9 +35,9 @@ test('signed regional connection saves only on explicit admin Save, keeps keys p
         ...view,
         state: {
           values: {
-            regional_key: { regional_key: { type: 'plain_text_input', value: key } },
-            regional_region: {
-              regional_region: { type: 'external_select', selected_option: { value: '10' } },
+            wizard_regional_key: { value: { type: 'plain_text_input', value: key } },
+            f3_region: {
+              wizard_field_region: { type: 'external_select', selected_option: { value: '10' } },
             },
           },
         },
@@ -46,7 +45,24 @@ test('signed regional connection saves only on explicit admin Save, keeps keys p
     });
   }
   try {
+    await s.event({
+      type: 'event_callback',
+      team_id: 'TLOCAL',
+      event_id: 'E_REGION_SETUP',
+      event: { type: 'app_home_opened', tab: 'home', user: 'UADMIN' },
+    });
+    await eventually(() => JSON.stringify([...s.views.values()]).includes('yeti_setup_open'));
+    const home = JSON.stringify([...s.views.values()]);
+    assert.match(home, /yeti_admins_open/);
+    assert.doesNotMatch(home, /yeti_settings_seasons|yeti_region_connection_open/);
+    await s.payload('block_actions', 'UADMIN', {
+      actions: [{ type: 'button', action_id: 'yeti_settings_seasons' }],
+    });
+    await eventually(() =>
+      JSON.stringify([...s.views.values()]).includes('Complete initial configuration'),
+    );
     const initial = await open();
+    assert.match(JSON.stringify(initial), /wizard_regional_key/);
     assert.ok(!JSON.stringify(initial).includes('synthetic-regional-key'));
     await s.payload('view_closed', 'UADMIN', { view: initial });
     assert.equal(await db.collection('nationConnections').countDocuments(), 0);
@@ -57,35 +73,30 @@ test('signed regional connection saves only on explicit admin Save, keeps keys p
     const failure = await submit(form, 'invalid-private-value');
     const response = await failure.json();
     assert.equal(response.response_action, 'update');
-    assert.equal(response.view.blocks[0].type, 'alert');
+    assert.match(JSON.stringify(response.view), /could not validate this key/i);
     assert.ok(!JSON.stringify(response).includes('invalid-private-value'));
     assert.equal(await db.collection('nationConnections').countDocuments(), 0);
-    const saved = await submit(form, 'synthetic-regional-key');
-    assert.equal((await saved.json()).response_action, 'clear');
+    const invalidForm = { ...response.view, id: form.id };
+    const missing = await submit(invalidForm, '');
+    assert.match(JSON.stringify(await missing.json()), /regional API key/i);
+    hold = true;
+    const started = Date.now();
+    const saved = await submit(invalidForm, 'synthetic-regional-key');
+    const pending = await saved.json();
+    assert.equal(pending.response_action, 'update');
+    assert.ok(Date.now() - started < 2800);
+    assert.match(JSON.stringify(pending.view), /Validating/);
+    release?.();
+    await eventually(() => JSON.stringify(s.views.get(String(form.id))).includes('Map each F3'));
     const row = await db.collection('nationConnections').findOne({ teamId: 'TLOCAL' });
     assert.equal(row?.version, 1);
     assert.ok(!JSON.stringify(row).includes('synthetic-regional-key'));
-    const replacement = await open();
-    hold = true;
-    const started = Date.now();
-    const slow = await submit(replacement, 'synthetic-regional-key');
-    const pending = await slow.json();
-    assert.equal(pending.response_action, 'update');
-    assert.ok(Date.now() - started < 2800);
-    assert.equal(pending.view.callback_id, 'yeti_region_connection_status');
-    release?.();
-    await eventually(
-      async () =>
-        (await db.collection('nationConnections').findOne({ teamId: 'TLOCAL' }))?.version === 2,
-    );
-    await eventually(() =>
-      [...s.views.values()].some(
-        (v) =>
-          v.callback_id === 'yeti_region_connection_status' &&
-          JSON.stringify(v).includes('connection saved'),
+    assert.ok(
+      !JSON.stringify(await db.collection('configurationDrafts').find().toArray()).includes(
+        'synthetic-regional-key',
       ),
     );
-    assert.equal(await db.collection('nationConnectionAudit').countDocuments(), 2);
+    assert.equal(await db.collection('nationConnectionAudit').countDocuments(), 1);
     assert.equal(await db.collection('regionConfigurations').countDocuments(), 0);
   } finally {
     release?.();

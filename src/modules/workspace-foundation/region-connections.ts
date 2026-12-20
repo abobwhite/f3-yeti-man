@@ -145,16 +145,22 @@ export function createRegionConnections(options: {
       rawKey: string,
       expectedVersion: number,
       operationId: string,
+      checkCatalog = false,
     ) {
       await contexts.requireAdmin(c);
       const id = f3Id.parse(officialRegionId),
         key = z.string().trim().min(1).max(8192).parse(rawKey);
       z.number().int().nonnegative().parse(expectedVersion);
       z.string().min(1).max(100).parse(operationId);
-      await (options.verify ?? verifyRegionEditor)(makeClient(key), id);
+      const api = makeClient(key);
+      await (options.verify ?? verifyRegionEditor)(api, id);
+      // Check that setup can actually load the chosen region before replacing a working key.
+      const catalog = checkCatalog
+        ? await createF3Directory({ get: (path, query) => api.get(path, query, true) }).region(id)
+        : undefined;
       const credential = cipher.encrypt(key, aad(c, id));
       try {
-        return await contexts.withAdminCommit(c, async (session) => {
+        const saved = await contexts.withAdminCommit(c, async (session) => {
           const old = await connections.findOne(scope(c), { session });
           if (old?.lastOperationId === operationId) {
             if (
@@ -211,6 +217,7 @@ export function createRegionConnections(options: {
           );
           return { f3NationRegionId: id, version: row.version };
         });
+        return { ...saved, ...(catalog ? { catalog } : {}) };
       } catch (error) {
         if (error instanceof Error && 'code' in error && error.code === 11000)
           throw Error('REGION_ALREADY_CLAIMED');

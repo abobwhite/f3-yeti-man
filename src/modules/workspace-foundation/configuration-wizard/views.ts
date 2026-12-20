@@ -5,6 +5,7 @@ import {
   button,
   headerBlock,
   inputBlock,
+  modalErrorBlock,
   plainText,
   plainTextSections,
   sectionBlock,
@@ -20,6 +21,7 @@ import {
   selectMenu,
 } from '../../../shared/slack-form-blocks.ts';
 import { adminEditorBlocks } from '../admin-editor.ts';
+import { regionKeyInput } from '../region-connection-view.ts';
 import { days, steps, timezones, type Wizard } from './model.ts';
 import type { ConfigurationDraft } from './repository.ts';
 
@@ -70,6 +72,14 @@ export function settingsEditorBlocks(d: ConfigurationDraft): Block[] {
                 : {}),
             }),
           ]),
+      ...(d.regionConnection
+        ? [
+            regionKeyInput(d.regionConnection.connected),
+            sectionBlock(
+              'Use an F3 Nation App key with edit access to this region. Next saves any key you enter so the app can load AOs. Your other changes are saved on confirmation.',
+            ),
+          ]
+        : []),
       sectionBlock(
         'AOs and workout schedules come from F3 Nation App. Confirm the competition timezone below.',
       ),
@@ -356,7 +366,8 @@ export function wizardView(d: ConfigurationDraft): ModalView {
   };
   const blocks: Block[] = [headerBlock(headings[r.step])];
   if (d.error) {
-    blocks.push(sectionBlock('*Changes were not saved:*'), ...plainTextSections(d.error));
+    if (r.step === 'region' && d.regionConnection) blocks.push(modalErrorBlock(d.error));
+    else blocks.push(sectionBlock('*Changes were not saved:*'), ...plainTextSections(d.error));
     if (d.mode === 'standalone')
       blocks.push(actionBlock(btn('Review current settings', 'refresh_settings')));
   }

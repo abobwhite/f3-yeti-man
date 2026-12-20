@@ -153,13 +153,15 @@ import {
   createOperationRepository,
   provisionOperationIndexes,
 } from './modules/workspace-foundation/operations.ts';
-import { registerRegionConnectionRuntime } from './modules/workspace-foundation/region-connection-runtime.ts';
 import {
   createRegionConnections,
   provisionRegionConnectionIndexes,
 } from './modules/workspace-foundation/region-connections.ts';
 import { provisionScoringProposalIndexes } from './modules/workspace-foundation/scoring-policies.ts';
-import { settingsHomeBlocks } from './modules/workspace-foundation/settings-home.ts';
+import {
+  regionSettingsHomeBlock,
+  settingsHomeBlocks,
+} from './modules/workspace-foundation/settings-home.ts';
 import { setupHome } from './modules/workspace-foundation/setup-home.ts';
 import { createTenantSlackClients } from './modules/workspace-foundation/tenant-slack.ts';
 import { createTokenCipher } from './modules/workspace-foundation/token-crypto.ts';
@@ -508,31 +510,22 @@ const homeSlack = new WebClient(undefined, {
   retryConfig: { retries: 0 },
   rejectRateLimitedCalls: true,
 });
-async function adminPanelBlocks(context: WorkspaceContext, seasonPage = 0) {
+async function adminPanelBlocks(context: WorkspaceContext, seasonPage = 0, setupReady?: boolean) {
+  if (!(setupReady ?? (await configuration.getSetupStatus(context)).ready)) {
+    const saved = await configuration.configurationForRegionEditor(context);
+    return [...(saved ? [regionSettingsHomeBlock(saved)] : []), ...adminSettingsHomeBlocks()];
+  }
   const [config, catalog, admins] = await Promise.all([
-    configuration.rawConfiguration(context).catch((error) => {
-      if (error instanceof Error && /^(REGIONAL_|REGION_)/.test(error.message)) return undefined;
-      throw error;
-    }),
+    configuration.rawConfiguration(context),
     seasons.listSeasons(context),
     settings.load(context),
   ]);
-  const connection = await regionConnections.status(context);
+  if (!config) return adminSettingsHomeBlocks();
   return [
-    sectionBlock(
-      `*F3 Nation App connection*\n${connection?.connected ? 'Connected. Regional API key is stored encrypted.' : 'Connect your region before configuring Yeti Man.'}`,
-    ),
-    actionBlock(
-      button(
-        connection?.connected ? 'Replace API key' : 'Connect F3 Nation App',
-        'yeti_region_connection_open',
-      ),
-    ),
-    { type: 'divider' as const },
-    ...(config ? settingsHomeBlocks(config, admins.adminUserIds) : adminSettingsHomeBlocks()),
+    ...settingsHomeBlocks(config, admins.adminUserIds),
     ...seasonAdminHomeBlocks(catalog, seasonPage),
-    ...(config ? browserHomeBlocks() : []),
-    ...(config ? automationHomeBlocks() : []),
+    ...browserHomeBlocks(),
+    ...automationHomeBlocks(),
   ];
 }
 async function publishAdminOutcome(
@@ -592,7 +585,7 @@ operationHandlers['home-refresh'] = async (job) => {
         isAdmin,
         undefined,
         draft?.status === 'editing' ? draft._id : undefined,
-        isAdmin ? await adminPanelBlocks(context, page) : [],
+        isAdmin ? await adminPanelBlocks(context, page, status.ready) : [],
         isAdmin ? await homeResults.read(context) : undefined,
       );
     },
@@ -931,20 +924,6 @@ const nationWeatherWriter = {
   add: async (input: WeatherAddition) => (await writerFor(input)).add(input),
   recover: async (input: WeatherAddition) => (await writerFor(input)).recover(input),
 };
-registerRegionConnectionRuntime({
-  app,
-  connections: regionConnections,
-  directory: f3Directory,
-  resolve: (teamId, userId) =>
-    workspaceContexts.resolveWorkspaceContext({ teamId, actorUserId: userId, appId }),
-  assertActive: workspaceContexts.assertActive,
-  requireAdmin: workspaceContexts.requireAdmin,
-  publish: async (context, message) => {
-    if (devSeed) await applyDevelopmentSeed();
-    await publishAdminOutcome(context, message);
-  },
-});
-
 export const nationEdits = createNationEdits({
   repository: createNationEditRepository(database.db),
   workouts: manualNationWorkouts,
@@ -1333,11 +1312,7 @@ if (devSeed) {
   await applyDevelopmentSeed();
 }
 operationHandlers['configuration-save'] = registerConfigurationRuntime({
-  connectionRegion: async (context) => {
-    const saved = await regionConnections.status(context);
-    if (!saved?.connected) throw Error('REGIONAL_CONNECTION_REQUIRED');
-    return f3Directory.region(saved.f3NationRegionId, context);
-  },
+  regionConnections,
   directory: f3Directory,
   app,
   appId,

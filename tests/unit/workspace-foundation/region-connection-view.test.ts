@@ -1,29 +1,27 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { wizardNotice } from '../../../src/modules/workspace-foundation/configuration-wizard/errors.ts';
 import {
-  regionalConnectionNotice,
-  regionConnectionView,
+  regionKeyInput,
+  submittedRegionKey,
 } from '../../../src/modules/workspace-foundation/region-connection-view.ts';
 
-test('regional connection form carries only version/region/operation metadata, with no saved key or initial key value', () => {
-  const view = regionConnectionView({ version: 2, f3NationRegionId: 10 }, 'operation');
-  assert.deepEqual(JSON.parse(view.private_metadata ?? ''), {
-    version: 2,
-    regionId: 10,
-    operationId: 'operation',
-  });
-  const blocks = view.blocks as unknown as {
-    type: string;
-    element?: { action_id?: string; initial_value?: string };
-  }[];
-  const input = blocks.find((b) => b.element?.action_id === 'regional_key');
-  assert.ok(input);
-  assert.equal(input.element?.initial_value, undefined);
-  assert.ok(!JSON.stringify(view).includes('ciphertext'));
-  assert.equal(view.submit?.text, 'Save connection');
+test('first setup requires a key, while editing can leave the replacement field empty', () => {
+  assert.equal(regionKeyInput(false).optional, false);
+  const replacement = regionKeyInput(true);
+  assert.equal(replacement.optional, true);
+  assert.ok(!JSON.stringify(replacement).includes('initial_value'));
+  assert.equal(submittedRegionKey({ wizard_regional_key: { value: { value: null } } }), undefined);
+  assert.equal(
+    submittedRegionKey({ wizard_regional_key: { value: { value: '  example  ' } } }),
+    'example',
+  );
+  assert.throws(() =>
+    submittedRegionKey({ wizard_regional_key: { value: { value: 'a'.repeat(3001) } } }),
+  );
 });
 test('credential failures are specific and never echo raw upstream errors', () => {
-  assert.match(regionalConnectionNotice(Error('REGION_ALREADY_CLAIMED')), /another workspace/);
-  assert.match(regionalConnectionNotice(Error('REGIONAL_KEY_EDITOR_REQUIRED')), /edit access/);
-  assert.ok(!regionalConnectionNotice(Error('private token=secret')).includes('secret'));
+  assert.match(wizardNotice(Error('REGION_ALREADY_CLAIMED')), /another workspace/);
+  assert.match(wizardNotice(Error('REGIONAL_KEY_EDITOR_REQUIRED')), /edit access/);
+  assert.ok(!wizardNotice(Error('private token=secret')).includes('secret'));
 });
