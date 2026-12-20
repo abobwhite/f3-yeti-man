@@ -3,7 +3,8 @@ import test from 'node:test';
 import { eventually, httpSmoke } from '../../fixtures/http-smoke.ts';
 
 test('signed first setup step requires a regional key and advances in the same wizard after validation', async () => {
-  let hold = false,
+  let regionUnavailable = false,
+    hold = false,
     release: (() => void) | undefined;
   const barrier = new Promise<void>((resolve) => {
     release = resolve;
@@ -11,6 +12,8 @@ test('signed first setup step requires a regional key and advances in the same w
   const s = await httpSmoke({
     connectRegion: false,
     nationRead: async (url) => {
+      if (regionUnavailable && url.pathname === '/v1/org/id/10')
+        return new Response('', { status: 403 });
       if (hold && url.pathname === '/v1/org/mine') {
         await barrier;
         return { orgs: [{ id: 10, roles: ['editor'] }] };
@@ -98,6 +101,17 @@ test('signed first setup step requires a regional key and advances in the same w
     );
     assert.equal(await db.collection('nationConnectionAudit').countDocuments(), 1);
     assert.equal(await db.collection('regionConfigurations').countDocuments(), 0);
+    const latestRequest = s.f3Requests.length;
+    const reopened = await open();
+    assert.match(JSON.stringify(reopened), /Synthetic F3 region \(#10\)/);
+    assert.deepEqual(
+      s.f3Requests.slice(latestRequest).map((request) => request.pathname),
+      ['/v1/org/id/10'],
+    );
+    regionUnavailable = true;
+    const blocked = await open();
+    assert.match(JSON.stringify(blocked), /Region #10/);
+    assert.match(JSON.stringify(blocked), /Replacement regional API key/);
   } finally {
     release?.();
     await s.close();

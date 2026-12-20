@@ -25,7 +25,7 @@ export function createWizardService(options: {
   enqueue: ReturnType<typeof createOperationRepository>['enqueue'];
   now?: () => Date;
   directory: F3Directory;
-  regionConnections?: Pick<RegionConnections, 'status' | 'save'>;
+  regionConnections?: Pick<RegionConnections, 'status' | 'save' | 'regionDetails'>;
   downrangeDefault?(
     context: WorkspaceContext,
     aoChannelIds: readonly string[],
@@ -126,9 +126,24 @@ export function createWizardService(options: {
         };
         if (linked || snapshot.configuration) {
           initial.regionLocked = true;
-          if (linked && !initial.content.f3NationRegionId) {
-            initial.content.f3NationRegionId = linked.f3NationRegionId;
-            initial.content.regionName = `Region #${linked.f3NationRegionId}`;
+          if (linked && !snapshot.configuration) {
+            const id = linked.f3NationRegionId;
+            initial.content.f3NationRegionId = id;
+            initial.content.regionName = `Region #${id}`;
+            if (linked.connected) {
+              try {
+                initial.content.regionName = (
+                  await options.regionConnections.regionDetails(c, id)
+                ).name;
+              } catch (error) {
+                // Keep key replacement available when the previous credential cannot read the region.
+                if (
+                  !(error instanceof Error) ||
+                  !/^(F3_API_|REGIONAL_|REGION_)/.test(error.message)
+                )
+                  throw error;
+              }
+            }
           }
         }
       }

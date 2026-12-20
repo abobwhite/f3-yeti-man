@@ -6,7 +6,7 @@ import {
   type WorkspaceContext,
 } from './context.ts';
 import { createF3NationClient } from './f3-nation/client.ts';
-import { createF3Directory, type F3Directory, f3Id } from './f3-nation/directory.ts';
+import { createF3Directory, type F3Directory, f3Id, readF3Region } from './f3-nation/directory.ts';
 import {
   assertRegionConnectionChange,
   verifyRegionEditor,
@@ -127,6 +127,9 @@ export function createRegionConnections(options: {
           return api.updateEventInstance(...args);
         },
       };
+    },
+    async regionDetails(c: WorkspaceContext, id: number) {
+      return readF3Region(await this.client(c), id);
     },
     async directory(c: WorkspaceContext): Promise<F3Directory> {
       const api = await this.client(c),

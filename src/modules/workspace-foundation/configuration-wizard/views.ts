@@ -50,12 +50,16 @@ export function settingsEditorBlocks(d: ConfigurationDraft): Block[] {
   const { content: c, route: r } = d;
   const blocks: Block[] = [];
   if (r.step === 'region') {
+    const regionId = c.f3NationRegionId;
+    const fallback = `Region #${regionId}`;
+    const regionLabel =
+      regionId && c.regionName !== fallback ? `${c.regionName} (#${regionId})` : c.regionName;
     const choices = [...timezones];
     if (!choices.some((t) => t.value === c.timezone))
       choices.push({ value: c.timezone, label: c.timezone });
     blocks.push(
       ...(d.regionLocked
-        ? [sectionBlock(`*F3 Nation App region*\n${text(c.regionName)}`)]
+        ? [sectionBlock(`*F3 Nation App region*\n${text(regionLabel)}`)]
         : [
             inputBlock('f3_region', 'F3 Nation App region', {
               type: 'external_select',

@@ -26,7 +26,7 @@ export function registerConfigurationRuntime(options: {
   tenantSlack: ReturnType<typeof createTenantSlackClients>;
   operations: ReturnType<typeof createOperationRepository>;
   directory: F3Directory;
-  regionConnections?: Pick<RegionConnections, 'status' | 'save'>;
+  regionConnections?: Pick<RegionConnections, 'status' | 'save' | 'regionDetails'>;
   publishHome?(context: WorkspaceContext): Promise<void>;
   homeResult?(context: WorkspaceContext): Promise<HomeResult | undefined>;
   publishOutcome?(
