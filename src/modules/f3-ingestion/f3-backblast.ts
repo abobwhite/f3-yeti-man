@@ -35,7 +35,7 @@ const attendanceSchema = z.object({
         eventInstanceId: f3Id,
         isPlanned: z.boolean(),
         user: z.object({ id: f3Id, f3Name: z.string().max(300).nullable() }),
-        attendanceTypes: z.array(z.object({ type: z.string().max(80) })).max(30),
+        attendanceType: z.string().max(80),
       }),
     )
     .max(1000),
@@ -211,10 +211,9 @@ export function createF3BackblastReader(api: F3NationClient, now = () => new Dat
           return { status: 'review', reason: 'SOURCE_MISMATCH' };
         const attendees = new Map<number, ExternalAttendee>();
         for (const a of attendance) {
-          const types = a.attendanceTypes.map((t) => t.type);
-          // Unknown types are left unresolved rather than turning commitments into attendance.
-          const isQ = types.some((t) => ['Q', 'Co-Q'].includes(t));
-          if (!isQ && !types.includes('PAX')) continue;
+          // Unknown roles do not establish actual attendance.
+          const isQ = a.attendanceType === 'q' || a.attendanceType === 'co_q';
+          if (!isQ && a.attendanceType !== 'pax') continue;
           const prior = attendees.get(a.userId);
           attendees.set(a.userId, {
             f3UserId: a.userId,

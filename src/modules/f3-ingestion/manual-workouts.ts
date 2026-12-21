@@ -302,10 +302,11 @@ export function createManualNationWorkouts(options: {
           event.id !== target.eventInstanceId ||
           event.orgId !== target.aoId ||
           event.startDate !== target.localDate ||
-          (target.kind === 'direct' && !event.startTime) ||
-          !event.slackChannels?.backblast?.channelId
+          (target.kind === 'direct' && !event.startTime)
         )
           throw new Error('NATION_EVENT_CHANGED');
+        const sourceChannel = event.slackChannels?.backblast?.channelId;
+        if (!sourceChannel) throw new Error('NATION_BACKBLAST_CHANNEL_UNAVAILABLE');
         read = await options.begin(
           context,
           target.eventInstanceId,
@@ -319,13 +320,17 @@ export function createManualNationWorkouts(options: {
           aoId: target.aoId,
           localDate: target.localDate,
           eventInstanceId: target.eventInstanceId,
-          channelId: event.slackChannels.backblast.channelId,
+          channelId: sourceChannel,
         });
-        if (result.status !== 'candidate') throw new Error('OFFICIAL_EVENT_REVIEW');
+        if (result.status === 'review') {
+          if (result.reason === 'API_UNAVAILABLE') throw new Error('F3_API_UNAVAILABLE');
+          if (result.reason === 'NOT_BACKBLAST') throw new Error('NATION_BACKBLAST_NOT_POSTED');
+          throw new Error('NATION_EVENT_CHANGED');
+        }
         candidate = result;
         if (target.kind === 'direct')
           officialSource = {
-            channelId: event.slackChannels.backblast.channelId,
+            channelId: sourceChannel,
             messageTs: candidate.backblastMessageTs,
           };
         regionId = target.regionId;

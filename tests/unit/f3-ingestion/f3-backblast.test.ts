@@ -14,12 +14,12 @@ const detail = {
   fngCount: 1,
   slackChannels: { backblast: { channelId: 'CAO' } },
 };
-const attendee = (userId: number, type: string) => ({
+const attendee = (userId: number, attendanceType: string) => ({
   userId,
   eventInstanceId: 30,
   isPlanned: false,
   user: { id: userId, f3Name: `Pax ${userId}` },
-  attendanceTypes: [{ type }],
+  attendanceType,
 });
 function fixture(
   options: { rows?: unknown[]; detail?: unknown; attendance?: unknown[]; fail?: boolean } = {},
@@ -41,9 +41,9 @@ function fixture(
         assert.equal(query?.isPlanned, 'false');
         return {
           attendance: options.attendance ?? [
-            attendee(1, 'PAX'),
-            attendee(2, 'Q'),
-            attendee(2, 'PAX'),
+            attendee(1, 'pax'),
+            attendee(2, 'q'),
+            attendee(2, 'pax'),
           ],
         };
       }
@@ -80,8 +80,8 @@ test('ambiguity, foreign source data, missing Backblast, planned attendance and 
     [{ detail: { ...detail, slackChannels: {} } }, 'SOURCE_MISMATCH'],
     [{ detail: { ...detail, backblastTs: null } }, 'NOT_BACKBLAST'],
     [{ detail: { ...detail, isPrivate: true } }, 'NOT_BACKBLAST'],
-    [{ attendance: [{ ...attendee(1, 'HC'), isPlanned: true }] }, 'SOURCE_MISMATCH'],
-    [{ attendance: [{ ...attendee(1, 'PAX'), eventInstanceId: 99 }] }, 'SOURCE_MISMATCH'],
+    [{ attendance: [{ ...attendee(1, 'hc'), isPlanned: true }] }, 'SOURCE_MISMATCH'],
+    [{ attendance: [{ ...attendee(1, 'pax'), eventInstanceId: 99 }] }, 'SOURCE_MISMATCH'],
     [{ detail: {} }, 'API_UNAVAILABLE'],
     [{ fail: true }, 'API_UNAVAILABLE'],
   ] as const)
@@ -95,7 +95,7 @@ test('ambiguity, foreign source data, missing Backblast, planned attendance and 
     reason: 'NOT_FOUND',
   });
   const result = await fixture({
-    attendance: [attendee(1, 'HC'), attendee(2, 'Co-Q')],
+    attendance: [attendee(1, 'hc'), attendee(2, 'co_q')],
   }).reader.read(input);
   assert.equal(result.status, 'candidate');
   if (result.status === 'candidate') {
@@ -196,7 +196,7 @@ test('captured weather never bypasses instance scope, Backblast evidence or actu
   assert.deepEqual(
     await fixture({
       detail: { ...detail, meta: { weather: captured } },
-      attendance: [{ ...attendee(1, 'PAX'), eventInstanceId: 99 }],
+      attendance: [{ ...attendee(1, 'pax'), eventInstanceId: 99 }],
     }).reader.read(input),
     { status: 'review', reason: 'SOURCE_MISMATCH' },
   );

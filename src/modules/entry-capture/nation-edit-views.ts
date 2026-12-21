@@ -5,6 +5,7 @@ import {
   actionBlock,
   button,
   inputBlock,
+  modalErrorBlock,
   plainText,
   sectionBlock,
   textInputBlock,
@@ -258,6 +259,18 @@ export function nationEditError(code: string): string {
       'F3 Nation App rejected the temperature update. Existing Yeti points remain intact.',
     NATION_EDITOR_EXPIRED:
       'This editor has expired. Reopen it to review current F3 Nation App facts.',
+    NATION_EVENT_CHANGED:
+      'The selected workout no longer matches this region, AO, or date. Select the workout again.',
+    NATION_BACKBLAST_NOT_POSTED:
+      'This workout no longer has an active, public Backblast in F3 Nation App. Select another workout.',
+    NATION_BACKBLAST_CHANNEL_UNAVAILABLE:
+      'F3 Nation App has no original Slack channel for this Backblast. Check its Slack channel mapping before trying again.',
+    ACTUAL_ATTENDANCE_INCOMPLETE:
+      'F3 Nation App lists fewer actual attendees than the Backblast reports. Check attendance in F3 Nation App, then try again.',
+    EVENT_TIMEZONE_UNAVAILABLE:
+      'Yeti could not determine this workout’s timezone. Check that its location in F3 Nation App has coordinates.',
+    EVENT_TIMEZONE_AMBIGUOUS:
+      'This workout’s location matches multiple timezones. Check its coordinates in F3 Nation App, then try again.',
     NO_LOCAL_ATTENDEES:
       'There are no verified local attendees for this workout. No new competition credit was created.',
     NATION_INSTANCE_ALREADY_LINKED:
@@ -268,6 +281,22 @@ export function nationEditError(code: string): string {
     'The workout or configuration changed, or F3 Nation App could not be verified. No new Yeti scoring result was accepted. Reopen the editor to review current facts.'
   );
 }
+function nationErrorBlocks(message: string) {
+  const alertLimit = 200;
+  const sentenceEnd = message.lastIndexOf('. ', alertLimit - 1);
+  const split =
+    message.length <= alertLimit
+      ? message.length
+      : sentenceEnd >= 0
+        ? sentenceEnd + 1
+        : Math.max(1, message.lastIndexOf(' ', alertLimit));
+  const details = message.slice(split).trimStart();
+  return [
+    { ...modalErrorBlock(message.slice(0, split)), block_id: 'nation_inline_error' },
+    ...(details ? [{ ...sectionBlock(details), block_id: 'nation_inline_error_details' }] : []),
+  ];
+}
+
 export function nationOperationView(
   actorUserId: string,
   row: NationEditOperation,
@@ -292,7 +321,7 @@ export function nationOperationView(
         expiresAt: now + 24 * 3600000,
       },
       [
-        sectionBlock(text),
+        ...(failed ? nationErrorBlocks(text) : [sectionBlock(text)]),
         ...(failed && row.temperatureF !== undefined
           ? [sectionBlock(`*Temperature*: ${row.temperatureF}°F`)]
           : []),
@@ -322,9 +351,12 @@ export function nationInlineErrorView(
     ...(view.submit ? { submit: view.submit } : {}),
     private_metadata: view.private_metadata,
     blocks: [
-      { ...sectionBlock(nationEditError(code)), block_id: 'nation_inline_error' },
+      ...nationErrorBlocks(nationEditError(code)),
       ...view.blocks
-        .filter((b) => b.block_id !== 'nation_inline_error')
+        .filter(
+          (b) =>
+            b.block_id !== 'nation_inline_error' && b.block_id !== 'nation_inline_error_details',
+        )
         .map((b) =>
           b.type === 'input' &&
           'element' in b &&

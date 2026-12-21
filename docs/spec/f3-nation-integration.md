@@ -66,7 +66,7 @@ Weather follow-up inspected December 7, 2026: staging [OpenAPI JSON](https://sta
 
 - Directory: `GET /v1/org` (`orgTypes[0]`, `parentOrgIds[0]`, `searchTerm`, `pageIndex/pageSize`), `/v1/org/id/{id}`, `/v1/event` (`regionIds[0]`, `eventCategories[0]=first_f`).
 - Instances: `GET /v1/event-instance` (`regionOrgId`, `aoOrgId`, `startDate`, `startDateTo`), `/v1/event-instance/id/{id}?includeSlackChannelId=true`.
-- Actual roster: `GET /v1/attendance/event-instance/{id}?isPlanned=false`.
+- Actual roster: `GET /v1/attendance/event-instance/{id}?isPlanned=false`. Each row provides one `attendanceType`. Recognize `pax`, `q`, and `co_q` as actual workout participation.
 - Runtime: configured HTTPS origin, required Client header, authenticated GETs only where needed, no arbitrary linked URLs or redirects carrying credentials. Documented limit: 500 requests/60 seconds; honor rate limits without unbounded retry.
 
 Acceptance: searchable region selection; every active AO mapped; absent/foreign/private/uninvited channels rejected; all pages read; schedule defaults come from API and change without re-entering local schedules; directory outages/added AOs fail visibly; stable local identities and historical/locked facts survive linking. Unit tests cover adapters, validation, normalization, ambiguity, errors and wizard rules. Real-MongoDB tests verify minimal linked persistence, audit/version guards and tenant isolation. Ingestion activation remains subject to T24–T30/C4's actual trusted-source fixture, durable delivery and capture acceptance; implementing read adapters does not complete those tasks.

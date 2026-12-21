@@ -106,7 +106,7 @@ test('signed Home Add downrange searches a foreign official event and saves dire
               eventInstanceId: 501,
               isPlanned: false,
               user: { id: 1, f3Name: 'Not used as identity' },
-              attendanceTypes: [{ type: 'PAX' }],
+              attendanceType: 'q',
             },
           ],
         };

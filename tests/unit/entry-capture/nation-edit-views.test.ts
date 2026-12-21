@@ -3,6 +3,7 @@ import test from 'node:test';
 import {
   nationConfirmationView,
   nationEditError,
+  nationInlineErrorView,
   nationOperationView,
   nationSearchView,
   nationTemperatureView,
@@ -247,4 +248,36 @@ test('direct downrange search has no placeholder entry or invented message refer
   assert.ok(!('messageTs' in metadata));
   assert.ok(view.blocks.some((b) => b.type === 'input' && b.block_id === 'nation_destination'));
   assert.match(JSON.stringify(view), /downrange/i);
+});
+
+test('preview and save errors start with a red alert and preserve the workflow', () => {
+  const search = nationSearchView({
+    phase: 'search',
+    actorUserId: 'UONE',
+    generation: 1,
+    creation: true,
+    expiresAt: 9999999,
+    channelId: 'CDR',
+    regionId: 99,
+    aoId: 88,
+    localDate: '2026-12-02',
+  });
+  const previewFailure = nationInlineErrorView(search, 'ACTUAL_ATTENDANCE_INCOMPLETE');
+  assert.equal(previewFailure.blocks[0].type, 'alert');
+  assert.match(JSON.stringify(previewFailure.blocks[0]), /"level":"error"/);
+  assert.match(JSON.stringify(previewFailure.blocks[0]), /attendance/i);
+  assert.equal(previewFailure.private_metadata, search.private_metadata);
+  assert.equal(previewFailure.submit?.text, 'Review workout');
+
+  const saveFailure = nationOperationView('UONE', {
+    ...request,
+    status: 'review',
+    remoteStarted: true,
+    remoteComplete: true,
+    resultCode: 'NATION_SAVED_LOCAL_PENDING:NATION_IDENTITY_LOOKUP_DENIED',
+  } as never);
+  assert.equal(saveFailure.blocks[0].type, 'alert');
+  assert.match(JSON.stringify(saveFailure.blocks[0]), /"level":"error"/);
+  assert.match(JSON.stringify(saveFailure), /F3 Nation App has the saved data.*API key.*identity/s);
+  assert.equal(saveFailure.submit?.text, 'Try save again');
 });

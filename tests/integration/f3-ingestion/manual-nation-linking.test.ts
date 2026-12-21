@@ -57,7 +57,7 @@ test('search/attachment adopts a nonparticipating foreign AO into the current te
           eventInstanceId: 30,
           isPlanned: false,
           user: { id: 999, f3Name: 'Visiting PAX' },
-          attendanceTypes: [{ type: 'PAX' }],
+          attendanceType: 'pax',
         });
       return result;
     };

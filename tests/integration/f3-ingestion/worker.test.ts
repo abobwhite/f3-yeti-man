@@ -40,7 +40,7 @@ test('worker authenticates canonical bot/channel before parsing, reviews missing
                 eventInstanceId: 30,
                 isPlanned: false,
                 user: { id: 1, f3Name: 'Ignored' },
-                attendanceTypes: [{ type: 'Q' }],
+                attendanceType: 'q',
               },
             ],
           };
