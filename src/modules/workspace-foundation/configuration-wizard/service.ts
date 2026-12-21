@@ -2,8 +2,10 @@ import type { ClientSession } from 'mongodb';
 import type { ChannelClient } from '../channels.ts';
 import { type SetupInput, validateSetup } from '../configuration.ts';
 import type { createWorkspaceContextProvider, WorkspaceContext } from '../context.ts';
-import type { F3Directory } from '../f3-nation/directory.ts';
+import type { F3Catalog, F3Directory } from '../f3-nation/directory.ts';
 import type { createOperationRepository } from '../operations.ts';
+import { submittedRegionKey } from '../region-connection-view.ts';
+import type { RegionConnections } from '../region-connections.ts';
 import { currentSettingsSummary, refreshSettingsEditor } from '../settings-editor.ts';
 import { wizardError } from './errors.ts';
 import { linkWizardRegion } from './f3-region.ts';
@@ -23,6 +25,7 @@ export function createWizardService(options: {
   enqueue: ReturnType<typeof createOperationRepository>['enqueue'];
   now?: () => Date;
   directory: F3Directory;
+  regionConnections?: Pick<RegionConnections, 'status' | 'save' | 'regionDetails'>;
   downrangeDefault?(
     context: WorkspaceContext,
     aoChannelIds: readonly string[],
@@ -41,7 +44,7 @@ export function createWizardService(options: {
     )
       throw new Error('INITIAL_SETUP_ALREADY_CONFIRMED');
     if (!d.admins && d.mode === 'initial-setup' && !session) {
-      const admins = (await backend.load(c)).admins;
+      const admins = (await backend.load(c, true)).admins;
       if (admins)
         return {
           ...d,
@@ -108,11 +111,42 @@ export function createWizardService(options: {
     },
     async open(c: WorkspaceContext, group?: SettingsGroup, seasonId?: string) {
       await contexts.requireAdmin(c);
-      const snapshot = await backend.load(c);
-      if (!group && (await backend.isReady?.(c)))
-        throw new Error('INITIAL_SETUP_ALREADY_CONFIRMED');
-      if (group && !snapshot.configuration) throw new Error('SETUP_REQUIRED');
+      const regionEditor = group === 'region' || !group;
+      const snapshot = await backend.load(c, regionEditor);
+      const ready = await backend.isReady?.(c);
+      if (!group && ready) throw new Error('INITIAL_SETUP_ALREADY_CONFIRMED');
+      if (group && (!snapshot.configuration || (group !== 'region' && ready === false)))
+        throw new Error('SETUP_REQUIRED');
       const initial = initialWizard(snapshot, options.suggested(), now());
+      if (regionEditor && options.regionConnections) {
+        const linked = await options.regionConnections.status(c);
+        initial.regionConnection = {
+          connected: linked?.connected ?? false,
+          version: linked?.version ?? 0,
+        };
+        if (linked || snapshot.configuration) {
+          initial.regionLocked = true;
+          if (linked && !snapshot.configuration) {
+            const id = linked.f3NationRegionId;
+            initial.content.f3NationRegionId = id;
+            initial.content.regionName = `Region #${id}`;
+            if (linked.connected) {
+              try {
+                initial.content.regionName = (
+                  await options.regionConnections.regionDetails(c, id)
+                ).name;
+              } catch (error) {
+                // Keep key replacement available when the previous credential cannot read the region.
+                if (
+                  !(error instanceof Error) ||
+                  !/^(F3_API_|REGIONAL_|REGION_)/.test(error.message)
+                )
+                  throw error;
+              }
+            }
+          }
+        }
+      }
 
       if (group) {
         initial.mode = 'standalone';
@@ -161,12 +195,25 @@ export function createWizardService(options: {
       values: unknown,
       action: string,
       value?: string,
+      submittingViewId?: string,
     ) {
       const d = await get(c, id);
       editing(d, version);
       if (action === 'refresh_settings') {
         if (d.mode !== 'standalone') throw new Error('WRONG_STEP');
-        const snapshot = initialWizard(await backend.load(c), options.suggested(), now());
+        const snapshot = initialWizard(
+          await backend.load(c, d.group === 'region'),
+          options.suggested(),
+          now(),
+        );
+        if (d.group === 'region' && options.regionConnections) {
+          const linked = await options.regionConnections.status(c);
+          snapshot.regionConnection = {
+            connected: linked?.connected ?? false,
+            version: linked?.version ?? 0,
+          };
+          snapshot.regionLocked = !!snapshot.content.f3NationRegionId;
+        }
         const current = snapshot.content.seasons.find((s) => s.id === d.selectedSeasonId);
         if (current?.locked) throw new Error('SEASON_LOCKED');
         return drafts.replace(c, d, {
@@ -179,16 +226,45 @@ export function createWizardService(options: {
       let merged = mergeWizardValues(d, values);
       if (d.route.step === 'region' && action === 'next') {
         if (!merged.content.f3NationRegionId) throw new Error('F3_REGION_REQUIRED');
+        if (d.regionLocked && d.content.f3NationRegionId !== merged.content.f3NationRegionId)
+          throw Error('REGION_RELINK_FORBIDDEN');
         if (
           d.content.f3NationRegionId &&
           d.expectedRevision &&
           d.content.f3NationRegionId !== merged.content.f3NationRegionId
         )
           throw new Error('F3_REGION_HISTORY_READ_ONLY');
-        merged = linkWizardRegion(
-          merged,
-          await options.directory.region(merged.content.f3NationRegionId),
-        );
+        const regionId = merged.content.f3NationRegionId;
+        let catalog: F3Catalog | undefined;
+        if (options.regionConnections) {
+          if (!submittingViewId || d.viewId !== submittingViewId)
+            throw Error('DRAFT_VIEW_CONFLICT');
+          const key = submittedRegionKey(values);
+          let connection = d.regionConnection;
+          if (!connection) {
+            const current = await options.regionConnections.status(c);
+            if (!current?.connected || current.f3NationRegionId !== regionId)
+              throw Error('DRAFT_VERSION_CONFLICT');
+            connection = { connected: true, version: current.version };
+          }
+          if (key) {
+            const saved = await options.regionConnections.save(
+              c,
+              regionId,
+              key,
+              connection.version,
+              `wizard:${id}:${version}`,
+              true,
+            );
+            catalog = saved.catalog;
+            connection = { connected: true, version: saved.version };
+          } else if (!connection.connected) {
+            throw Error('REGIONAL_CONNECTION_REQUIRED');
+          }
+          merged.regionConnection = connection;
+          merged.regionLocked = true;
+        }
+        merged = linkWizardRegion(merged, catalog ?? (await options.directory.region(regionId, c)));
       }
       const next = applyWizardAction(merged, action, value);
       return drafts.replace(c, d, {

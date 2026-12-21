@@ -1,6 +1,7 @@
 import { find } from 'geo-tz';
 import { z } from 'zod';
 import type { ReadyConfiguration } from '../workspace-foundation/configuration.ts';
+import type { WorkspaceContext } from '../workspace-foundation/context.ts';
 import type { NationBackblastRoute } from '../workspace-foundation/f3-nation/backblast-route.ts';
 import type { F3NationClient } from '../workspace-foundation/f3-nation/client.ts';
 import { type F3Directory, f3Id, f3Pages } from '../workspace-foundation/f3-nation/directory.ts';
@@ -33,6 +34,7 @@ export function createOfficialSource(
       row: SourceRow,
       parsed: ParsedBackblast,
       beforeRead: (eventInstanceId: number) => Promise<T>,
+      context?: WorkspaceContext,
     ) {
       let mapped = config.aos.find((a) => a.active && a.channelId === row.channelId);
       let downrange = !!config.downrangeChannelId && row.channelId === config.downrangeChannelId;
@@ -82,7 +84,7 @@ export function createOfficialSource(
         );
         if (matches.length >= 100 || regions.length !== 1)
           throw new Error('OFFICIAL_EVENT_AMBIGUOUS');
-        const catalog = await directory.region(regions[0].id),
+        const catalog = await directory.region(regions[0].id, context),
           aos = catalog.aos.filter(
             (a) => a.name.toLocaleLowerCase() === aoLabel.toLocaleLowerCase(),
           );

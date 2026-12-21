@@ -62,7 +62,7 @@ test('foreign candidate names never authorize credit without an exact persisted 
               eventInstanceId: Number(path.split('/').at(-1)),
               isPlanned: false,
               user: { id: 1, f3Name: 'Pax' },
-              attendanceTypes: [{ type: 'PAX' }],
+              attendanceType: 'pax',
             },
           ],
         };
@@ -164,7 +164,7 @@ test('a centralized destination identifies the AO from the official event, inclu
               eventInstanceId: 30,
               isPlanned: false,
               user: { id: 1, f3Name: 'Pax' },
-              attendanceTypes: [{ type: 'PAX' }],
+              attendanceType: 'pax',
             },
           ],
         };

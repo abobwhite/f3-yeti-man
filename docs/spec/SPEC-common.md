@@ -136,7 +136,7 @@ function pointsForTemperature(
 }
 ```
 
-Application errors have stable codes such as `SEASON_LOCKED`, `ENTRY_ARCHIVED`, `VERSION_CONFLICT`, `DUPLICATE_ENTRY`, `VALIDATION_FAILED`, `SETUP_REQUIRED`, `CONFIG_VERSION_CONFLICT`, `SCORING_UPDATE_IN_PROGRESS`, and `NOT_FOUND_OR_FORBIDDEN`. User text is brief and actionable. Never include database errors, foreign names or tokens in user-visible errors.
+Application errors have stable codes such as `SEASON_LOCKED`, `ENTRY_ARCHIVED`, `VERSION_CONFLICT`, `DUPLICATE_ENTRY`, `VALIDATION_FAILED`, `SETUP_REQUIRED`, `CONFIG_VERSION_CONFLICT`, `SCORING_UPDATE_IN_PROGRESS`, and `NOT_FOUND_OR_FORBIDDEN`. User text is brief and actionable. Show modal-wide Slack errors in a red alert panel and use Slack’s red field validation for errors tied to individual inputs. Never include database errors, foreign names or tokens in user-visible errors.
 
 ## Testing strategy
 

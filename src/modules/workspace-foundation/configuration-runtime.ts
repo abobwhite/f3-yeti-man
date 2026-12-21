@@ -12,6 +12,7 @@ import { defaultDownrangeChannel } from './downrange-channel.ts';
 import type { F3Directory } from './f3-nation/directory.ts';
 import type { HomeResult } from './home-results.ts';
 import type { createOperationRepository, Operation } from './operations.ts';
+import type { RegionConnections } from './region-connections.ts';
 import { registerSetupHandlers } from './setup-handlers.ts';
 import { setupHome } from './setup-home.ts';
 import type { createTenantSlackClients } from './tenant-slack.ts';
@@ -25,6 +26,7 @@ export function registerConfigurationRuntime(options: {
   tenantSlack: ReturnType<typeof createTenantSlackClients>;
   operations: ReturnType<typeof createOperationRepository>;
   directory: F3Directory;
+  regionConnections?: Pick<RegionConnections, 'status' | 'save' | 'regionDetails'>;
   publishHome?(context: WorkspaceContext): Promise<void>;
   homeResult?(context: WorkspaceContext): Promise<HomeResult | undefined>;
   publishOutcome?(
@@ -53,6 +55,7 @@ export function registerConfigurationRuntime(options: {
     suggested: configuration.getSuggestedSetup,
     enqueue: options.operations.enqueue,
     directory: options.directory,
+    regionConnections: options.regionConnections,
     downrangeDefault: async (context, aoChannelIds) =>
       defaultDownrangeChannel(
         context,

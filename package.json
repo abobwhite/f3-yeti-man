@@ -45,5 +45,10 @@
   },
   "allowScripts": {
     "mongodb-memory-server@11.4.0": true
+  },
+  "overrides": {
+    "mongodb-memory-server-core": {
+      "mongodb": "7.9.1"
+    }
   }
 }

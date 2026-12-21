@@ -169,6 +169,9 @@ export function createConfigurationProvider(
   now = () => new Date(),
   directory: F3Directory = createF3Directory(createF3NationClient()),
 ) {
+  let connectionGuard:
+    | ((context: WorkspaceContext, regionId: number, session?: ClientSession) => Promise<unknown>)
+    | undefined;
   const configs = db.collection<z.infer<typeof storedConfigurationSchema>>('regionConfigurations');
   const policies = db.collection<{
     _id: string;
@@ -183,7 +186,7 @@ export function createConfigurationProvider(
     | ((context: WorkspaceContext, session?: ClientSession) => Promise<boolean>)
     | undefined;
 
-  async function rawConfiguration(context: WorkspaceContext, session?: ClientSession) {
+  async function storedConfiguration(context: WorkspaceContext, session?: ClientSession) {
     assertWorkspaceContext(context);
     await admin.assertActive(context, session);
     const raw = await configs.findOne(
@@ -192,9 +195,15 @@ export function createConfigurationProvider(
     );
     if (raw === null) return undefined;
     if (!raw.f3NationRegionId) return undefined;
-    const stored = storedConfigurationSchema.parse(raw);
+    return storedConfigurationSchema.parse(raw);
+  }
+
+  async function rawConfiguration(context: WorkspaceContext, session?: ClientSession) {
+    const stored = await storedConfiguration(context, session);
+    if (!stored) return undefined;
+    await connectionGuard?.(context, stored.f3NationRegionId, session);
     if (!directory) throw new Error('F3_API_UNAVAILABLE');
-    const catalog = await directory.region(stored.f3NationRegionId);
+    const catalog = await directory.region(stored.f3NationRegionId, context);
     return configurationSchema.parse({
       ...stored,
       regionName: catalog.name,
@@ -215,10 +224,14 @@ export function createConfigurationProvider(
     try {
       config = await rawConfiguration(context, session);
     } catch (error) {
-      if (!(error instanceof Error) || !error.message.startsWith('F3_')) throw error;
+      if (!(error instanceof Error) || !/^(F3_|REGIONAL_|REGION_)/.test(error.message)) throw error;
       return {
         ready: false,
-        missingSettings: ['F3 Nation App directory unavailable; retry configuration'],
+        missingSettings: [
+          /^(REGIONAL_|REGION_)/.test(error.message)
+            ? 'F3 Nation App regional API key (open Region settings to update it)'
+            : 'F3 Nation App directory unavailable; retry configuration',
+        ],
         configurationRevision: undefined,
         warnings: [],
       };
@@ -226,7 +239,7 @@ export function createConfigurationProvider(
     const missingSettings: string[] = [];
     if (!config) {
       missingSettings.push(
-        'F3 Nation App region and timezone',
+        'F3 Nation App region, regional API key, and timezone',
         'F3 Nation App workout AOs and Slack channel mappings',
         'Scoring bands',
         'Automatic Backblast replies review',
@@ -237,7 +250,7 @@ export function createConfigurationProvider(
       if (!config.aos.some((ao) => ao.active))
         missingSettings.push('F3 Nation App workout AOs and Slack channel mappings');
       {
-        const catalog = await directory.region(config.f3NationRegionId);
+        const catalog = await directory.region(config.f3NationRegionId, context);
         if (catalog.aos.some((a) => !config.aos.some((m) => m.active && m.f3NationAoId === a.id)))
           missingSettings.push('Slack channel mappings for all F3 Nation App AOs');
       }
@@ -276,7 +289,7 @@ export function createConfigurationProvider(
     const value = validateSetup(input);
     if (value.f3NationRegionId) {
       if (!directory) throw new Error('F3_API_UNAVAILABLE');
-      validateLinkedSetup(value, await directory.region(value.f3NationRegionId));
+      validateLinkedSetup(value, await directory.region(value.f3NationRegionId, context));
     }
     await requireMember(context, context.actorUserId, client, admin.assertActive);
     const prior = await rawConfiguration(context);
@@ -350,9 +363,10 @@ export function createConfigurationProvider(
   ) {
     await admin.requireAdmin(context, session);
     const value = validateSetup(input);
+    if (value.f3NationRegionId) await connectionGuard?.(context, value.f3NationRegionId, session);
     if (value.f3NationRegionId) {
       if (!directory) throw new Error('F3_API_UNAVAILABLE');
-      validateLinkedSetup(value, await directory.region(value.f3NationRegionId));
+      validateLinkedSetup(value, await directory.region(value.f3NationRegionId, context));
     }
     const prior = await rawConfiguration(context, session);
     if (prior?.scoringUpdate) throw new Error('SCORING_UPDATE_IN_PROGRESS');
@@ -704,7 +718,26 @@ export function createConfigurationProvider(
       validateSetup(value);
       return value;
     },
+    registerConnectionGuard(guard: NonNullable<typeof connectionGuard>) {
+      connectionGuard = guard;
+    },
     rawConfiguration,
+    async configurationForRegionEditor(
+      context: WorkspaceContext,
+    ): Promise<ReadyConfiguration | undefined> {
+      await admin.requireAdmin(context);
+      const stored = await storedConfiguration(context);
+      if (!stored) return undefined;
+      return configurationSchema.parse({
+        ...stored,
+        regionName: stored.regionName ?? `Region #${stored.f3NationRegionId}`,
+        aos: stored.aos.map((ao) => ({
+          ...ao,
+          name: ao.name ?? `F3 AO #${ao.f3NationAoId}`,
+          schedule: ao.schedule ?? {},
+        })),
+      });
+    },
     getSetupStatus: status,
     async readConfigured(context: WorkspaceContext, session: ClientSession) {
       const result = await status(context, session);

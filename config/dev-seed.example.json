@@ -1,6 +1,7 @@
 {
   "teamId": "T_REPLACE_WITH_SANDBOX_TEAM_ID",
   "f3NationRegionId": 12345,
+  "f3NationApiKey": "REPLACE_WITH_STAGING_REGIONAL_API_KEY",
   "timezone": "America/Chicago",
   "aos": [{ "f3NationAoId": 23456, "channelId": "C_REPLACE_WITH_AO_CHANNEL_ID" }],
   "automaticBackblastRepliesEnabled": false

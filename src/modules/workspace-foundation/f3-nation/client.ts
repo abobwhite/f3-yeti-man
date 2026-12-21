@@ -1,3 +1,5 @@
+import type { WorkspaceContext } from '../context.ts';
+
 type Options = { baseUrl?: string; apiKey?: string; fetch?: typeof fetch };
 const maximumBytes = 1_048_576;
 
@@ -87,4 +89,11 @@ export function createF3NationClient(options: Options = {}) {
     },
   };
 }
-export type F3NationClient = Pick<ReturnType<typeof createF3NationClient>, 'get'>;
+export type F3NationClient = { connectionVersion?: number } & Pick<
+  ReturnType<typeof createF3NationClient>,
+  'get'
+> & { forWorkspace?(context: WorkspaceContext): Promise<F3NationClient> };
+export const workspaceNationClient = (
+  api: F3NationClient,
+  context: WorkspaceContext,
+): Promise<F3NationClient> => (api.forWorkspace ? api.forWorkspace(context) : Promise.resolve(api));

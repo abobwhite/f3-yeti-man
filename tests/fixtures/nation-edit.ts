@@ -73,7 +73,7 @@ export async function nationEditFixture() {
               eventInstanceId: 30,
               isPlanned: false,
               user: { id: 1, f3Name: 'Names are not identity' },
-              attendanceTypes: [{ type: 'Q' }],
+              attendanceType: 'q',
             },
           ],
         };

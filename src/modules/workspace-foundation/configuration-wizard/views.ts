@@ -5,6 +5,7 @@ import {
   button,
   headerBlock,
   inputBlock,
+  modalErrorBlock,
   plainText,
   plainTextSections,
   sectionBlock,
@@ -20,6 +21,7 @@ import {
   selectMenu,
 } from '../../../shared/slack-form-blocks.ts';
 import { adminEditorBlocks } from '../admin-editor.ts';
+import { regionKeyInput } from '../region-connection-view.ts';
 import { days, steps, timezones, type Wizard } from './model.ts';
 import type { ConfigurationDraft } from './repository.ts';
 
@@ -48,24 +50,40 @@ export function settingsEditorBlocks(d: ConfigurationDraft): Block[] {
   const { content: c, route: r } = d;
   const blocks: Block[] = [];
   if (r.step === 'region') {
+    const regionId = c.f3NationRegionId;
+    const fallback = `Region #${regionId}`;
+    const regionLabel =
+      regionId && c.regionName !== fallback ? `${c.regionName} (#${regionId})` : c.regionName;
     const choices = [...timezones];
     if (!choices.some((t) => t.value === c.timezone))
       choices.push({ value: c.timezone, label: c.timezone });
     blocks.push(
-      inputBlock('f3_region', 'F3 Nation App region', {
-        type: 'external_select',
-        action_id: 'wizard_field_region',
-        min_query_length: 2,
-        placeholder: plainText('Search F3 Nation App regions'),
-        ...(c.f3NationRegionId
-          ? {
-              initial_option: {
-                text: plainText(`${c.regionName.slice(0, 50)} (#${c.f3NationRegionId})`),
-                value: String(c.f3NationRegionId),
-              },
-            }
-          : {}),
-      }),
+      ...(d.regionLocked
+        ? [sectionBlock(`*F3 Nation App region*\n${text(regionLabel)}`)]
+        : [
+            inputBlock('f3_region', 'F3 Nation App region', {
+              type: 'external_select',
+              action_id: 'wizard_field_region',
+              min_query_length: 2,
+              placeholder: plainText('Search F3 Nation App regions'),
+              ...(c.f3NationRegionId
+                ? {
+                    initial_option: {
+                      text: plainText(`${c.regionName.slice(0, 50)} (#${c.f3NationRegionId})`),
+                      value: String(c.f3NationRegionId),
+                    },
+                  }
+                : {}),
+            }),
+          ]),
+      ...(d.regionConnection
+        ? [
+            regionKeyInput(d.regionConnection.connected),
+            sectionBlock(
+              'Use an F3 Nation App key with edit access to this region. Next saves any key you enter so the app can load AOs. Your other changes are saved on confirmation.',
+            ),
+          ]
+        : []),
       sectionBlock(
         'AOs and workout schedules come from F3 Nation App. Confirm the competition timezone below.',
       ),
@@ -352,7 +370,8 @@ export function wizardView(d: ConfigurationDraft): ModalView {
   };
   const blocks: Block[] = [headerBlock(headings[r.step])];
   if (d.error) {
-    blocks.push(sectionBlock('*Changes were not saved:*'), ...plainTextSections(d.error));
+    if (r.step === 'region' && d.regionConnection) blocks.push(modalErrorBlock(d.error));
+    else blocks.push(sectionBlock('*Changes were not saved:*'), ...plainTextSections(d.error));
     if (d.mode === 'standalone')
       blocks.push(actionBlock(btn('Review current settings', 'refresh_settings')));
   }

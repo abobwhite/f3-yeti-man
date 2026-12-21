@@ -8,13 +8,36 @@ import { requirePublicLocalDestination } from '../workspace-foundation/channels.
 import type { createConfigurationProvider } from '../workspace-foundation/configuration.ts';
 import type { WorkspaceContext } from '../workspace-foundation/context.ts';
 import type { F3NationClient } from '../workspace-foundation/f3-nation/client.ts';
-import { type F3Directory, f3Id, f3Pages } from '../workspace-foundation/f3-nation/directory.ts';
+import { workspaceNationClient } from '../workspace-foundation/f3-nation/client.ts';
+import {
+  type F3Directory,
+  f3Id,
+  f3Pages,
+  f3Time,
+} from '../workspace-foundation/f3-nation/directory.ts';
 import type { IngestionSlack } from './automatic-capture.ts';
 import { createF3BackblastReader, type F3BackblastRead } from './f3-backblast.ts';
 import { createNationIdentities } from './identities.ts';
 import type { createSourceInbox } from './inbox.ts';
 import { createOfficialSource, sourceTimezone } from './official-source.ts';
 import { parseBackblast, trustedBotSchema } from './source.ts';
+
+const pickerInstanceSchema = z.object({
+  id: f3Id,
+  orgId: f3Id,
+  startDate: z.iso.date(),
+  startTime: z.string().nullable(),
+  name: z.string().nullish(),
+  isPrivate: z.boolean().optional(),
+  isActive: z.boolean().optional(),
+});
+const pickerDetailSchema = pickerInstanceSchema.extend({
+  org: z.object({ id: f3Id, parentId: f3Id }),
+  isPrivate: z.boolean(),
+  isActive: z.boolean(),
+  backblastTs: z.number().nonnegative().nullish(),
+});
+
 export function createManualNationWorkouts(options: {
   api: F3NationClient;
   directory: F3Directory;
@@ -31,14 +54,13 @@ export function createManualNationWorkouts(options: {
   ): Promise<NationReadToken>;
   now?: () => Date;
 }) {
-  const official = createOfficialSource(options.api, options.directory, options.now),
-    identities = createNationIdentities(options.api),
-    reader = createF3BackblastReader(options.api, options.now);
+  const identities = createNationIdentities(options.api);
   return {
     async entryTarget(
       context: WorkspaceContext,
       entryId: string,
     ): Promise<NationTarget | undefined> {
+      const api = await workspaceNationClient(options.api, context);
       const entry = await options.entries.getEntry(context, entryId);
       if (!entry.nationReference) return;
       const ref = entry.nationReference;
@@ -61,7 +83,7 @@ export function createManualNationWorkouts(options: {
           org: z.object({ id: f3Id, parentId: f3Id }),
         })
         .parse(
-          await options.api.get(
+          await api.get(
             `/v1/event-instance/id/${ref.eventInstanceId}`,
             { includeSlackChannelId: 'true' },
             true,
@@ -81,6 +103,7 @@ export function createManualNationWorkouts(options: {
       };
     },
     async refreshTarget(context: WorkspaceContext, target: NationTarget): Promise<NationTarget> {
+      if (target.kind === 'direct') return target;
       if (target.kind === 'attachment')
         return (await this.entryTarget(context, target.entryId)) ?? target;
       const source = await options.inbox.get(context, {
@@ -94,15 +117,16 @@ export function createManualNationWorkouts(options: {
         version: source.version,
       };
     },
-    async events(regionId: number, aoId: number, date: string) {
+    async events(regionId: number, aoId: number, date: string, context?: WorkspaceContext) {
+      const api = context ? await workspaceNationClient(options.api, context) : options.api;
       f3Id.parse(regionId);
       f3Id.parse(aoId);
       z.iso.date().parse(date);
-      const catalog = await options.directory.region(regionId);
+      const catalog = await options.directory.region(regionId, context);
       if (!catalog.aos.some((a) => a.id === aoId)) throw new Error('NATION_EVENT_CHANGED');
       const rows = await f3Pages(
         (page) =>
-          options.api.get(
+          api.get(
             '/v1/event-instance',
             {
               regionOrgId: String(regionId),
@@ -114,16 +138,7 @@ export function createManualNationWorkouts(options: {
             },
             true,
           ),
-        z.object({
-          id: f3Id,
-          orgId: f3Id,
-          startDate: z.iso.date(),
-          startTime: z.string(),
-          name: z.string().nullish(),
-          backblastTs: z.number().nullish(),
-          isPrivate: z.boolean().optional(),
-          isActive: z.boolean().optional(),
-        }),
+        pickerInstanceSchema,
         'eventInstances',
         'totalCount',
       );
@@ -133,7 +148,39 @@ export function createManualNationWorkouts(options: {
         new Set(rows.map((r) => r.id)).size !== rows.length
       )
         throw new Error('OFFICIAL_EVENT_AMBIGUOUS');
-      return rows.filter((r) => r.backblastTs && r.isPrivate !== true && r.isActive !== false);
+      // F3 Nation's list includes the scheduled start time. Posting evidence lives on the detail.
+      // Backblast-created instances have no scheduled time. A timed one-off can still qualify.
+      const scheduled = rows.filter(
+        (r) => r.startTime && r.isPrivate !== true && r.isActive !== false,
+      );
+      const posted: { id: number; startTime: string; name: string | null | undefined }[] = [];
+      const detailConcurrency = 8;
+      for (let i = 0; i < scheduled.length; i += detailConcurrency) {
+        const results = await Promise.allSettled(
+          scheduled.slice(i, i + detailConcurrency).map(async (row) => {
+            const detail = pickerDetailSchema.parse(
+              await api.get(`/v1/event-instance/id/${row.id}`, {}, true),
+            );
+            if (
+              detail.id !== row.id ||
+              detail.orgId !== aoId ||
+              detail.org.id !== aoId ||
+              detail.org.parentId !== regionId ||
+              detail.startDate !== date ||
+              !detail.startTime ||
+              !detail.backblastTs ||
+              !detail.isActive ||
+              detail.isPrivate
+            )
+              return undefined;
+            f3Time(detail.startTime);
+            return { id: detail.id, startTime: detail.startTime, name: detail.name ?? row.name };
+          }),
+        );
+        for (const result of results)
+          if (result.status === 'fulfilled' && result.value) posted.push(result.value);
+      }
+      return posted;
     },
     async load(context: WorkspaceContext, raw: NationTarget, resume = false) {
       const target = nationTargetSchema.parse(raw),
@@ -152,6 +199,10 @@ export function createManualNationWorkouts(options: {
         aoId: number,
         aoName: string,
         timezone: string;
+      const api = await workspaceNationClient(options.api, context),
+        official = createOfficialSource(api, options.directory, options.now),
+        reader = createF3BackblastReader(api, options.now);
+      let officialSource: { channelId: string; messageTs: string } | undefined;
       let route: NationInput['backblastRoute'];
       let fence: (session: ClientSession) => Promise<void>;
       let accepted: ((entryId: string, session: ClientSession) => Promise<void>) | undefined;
@@ -179,8 +230,12 @@ export function createManualNationWorkouts(options: {
           throw new Error('UNTRUSTED_SOURCE');
         const parsed = parseBackblast(rawMessage);
         if (!parsed) throw new Error('UNSUPPORTED_MESSAGE');
-        const match = await official.resolve(config, source, parsed, (id) =>
-          options.begin(context, id),
+        const match = await official.resolve(
+          config,
+          source,
+          parsed,
+          (id) => options.begin(context, id),
+          context,
         );
         ({ candidate, read, regionId, aoId, aoName, timezone } = match);
         route = match.backblastRoute;
@@ -188,25 +243,42 @@ export function createManualNationWorkouts(options: {
         accepted = (entryId, session) =>
           options.inbox.confirmManual(context, source, entryId, session);
       } else {
-        const entry = await options.entries.getEntry(context, target.entryId),
-          view = await options.views.get(context, target.entryId);
         if (
-          (!resume && entry.version !== target.entryVersion) ||
-          (resume &&
-            entry.version !== target.entryVersion &&
-            entry.nationReference?.eventInstanceId !== target.eventInstanceId) ||
-          entry.status !== 'active' ||
-          (entry.nationReference &&
-            entry.nationReference.eventInstanceId !== target.eventInstanceId)
+          target.kind === 'direct' &&
+          !(
+            target.channelId === config.downrangeChannelId ||
+            config.aos.some((a) => a.active && a.channelId === target.channelId)
+          )
         )
-          throw new Error('VERSION_CONFLICT');
-        if (
-          view?.canonical?.channelId !== target.channelId ||
-          view.canonical.messageTs !== target.messageTs ||
-          view.status === 'uncertain'
-        )
-          throw new Error('SOURCE_CHANGED');
-        const catalog = await options.directory.region(target.regionId),
+          throw Error('SOURCE_CONFIGURATION_CHANGED');
+        const entry =
+          target.kind === 'attachment'
+            ? await options.entries.getEntry(context, target.entryId)
+            : undefined;
+        const view =
+          target.kind === 'attachment'
+            ? await options.views.get(context, target.entryId)
+            : undefined;
+        if (target.kind === 'attachment') {
+          if (
+            !entry ||
+            (!resume && entry.version !== target.entryVersion) ||
+            (resume &&
+              entry.version !== target.entryVersion &&
+              entry.nationReference?.eventInstanceId !== target.eventInstanceId) ||
+            entry.status !== 'active' ||
+            (entry.nationReference &&
+              entry.nationReference.eventInstanceId !== target.eventInstanceId)
+          )
+            throw Error('VERSION_CONFLICT');
+          if (
+            view?.canonical?.channelId !== target.channelId ||
+            view.canonical.messageTs !== target.messageTs ||
+            view.status === 'uncertain'
+          )
+            throw Error('SOURCE_CHANGED');
+        }
+        const catalog = await options.directory.region(target.regionId, context),
           ao = catalog.aos.find((a) => a.id === target.aoId);
         if (!ao) throw new Error('NATION_EVENT_CHANGED');
         const event = z
@@ -214,12 +286,13 @@ export function createManualNationWorkouts(options: {
             id: f3Id,
             orgId: f3Id,
             startDate: z.iso.date(),
+            startTime: z.string().nullish(),
             slackChannels: z
               .object({ backblast: z.object({ channelId: z.string() }).nullish() })
               .optional(),
           })
           .parse(
-            await options.api.get(
+            await api.get(
               `/v1/event-instance/id/${target.eventInstanceId}`,
               { includeSlackChannelId: 'true' },
               true,
@@ -229,27 +302,47 @@ export function createManualNationWorkouts(options: {
           event.id !== target.eventInstanceId ||
           event.orgId !== target.aoId ||
           event.startDate !== target.localDate ||
-          !event.slackChannels?.backblast?.channelId
+          (target.kind === 'direct' && !event.startTime)
         )
           throw new Error('NATION_EVENT_CHANGED');
-        read = await options.begin(context, target.eventInstanceId, {
-          entryId: entry.entryId,
-          version: entry.version,
-        });
+        const sourceChannel = event.slackChannels?.backblast?.channelId;
+        if (!sourceChannel) throw new Error('NATION_BACKBLAST_CHANNEL_UNAVAILABLE');
+        read = await options.begin(
+          context,
+          target.eventInstanceId,
+          entry ? { entryId: entry.entryId, version: entry.version } : undefined,
+        );
+        if (target.kind === 'direct') {
+          if (read.version > 0 && !resume) throw Error('NATION_ENTRY_ALREADY_EXISTS');
+        }
         const result = await reader.read({
           regionId: target.regionId,
           aoId: target.aoId,
           localDate: target.localDate,
           eventInstanceId: target.eventInstanceId,
-          channelId: event.slackChannels.backblast.channelId,
+          channelId: sourceChannel,
         });
-        if (result.status !== 'candidate') throw new Error('OFFICIAL_EVENT_REVIEW');
+        if (result.status === 'review') {
+          if (result.reason === 'API_UNAVAILABLE') throw new Error('F3_API_UNAVAILABLE');
+          if (result.reason === 'NOT_BACKBLAST') throw new Error('NATION_BACKBLAST_NOT_POSTED');
+          throw new Error('NATION_EVENT_CHANGED');
+        }
         candidate = result;
+        if (target.kind === 'direct')
+          officialSource = {
+            channelId: sourceChannel,
+            messageTs: candidate.backblastMessageTs,
+          };
         regionId = target.regionId;
         aoId = target.aoId;
         aoName = ao.name;
         timezone = sourceTimezone(candidate, regionId === config.f3NationRegionId, config.timezone);
-        fence = (session) => options.views.fenceReference(context, entry.entryId, target, session);
+        fence =
+          target.kind === 'attachment' && entry
+            ? (session) => options.views.fenceReference(context, entry.entryId, target, session)
+            : async () => {
+                await options.assertActive(context);
+              };
       }
       if (candidate.attendees.length < Math.max(0, candidate.reportedPaxCount - candidate.fngCount))
         throw new Error('ACTUAL_ATTENDANCE_INCOMPLETE');
@@ -258,14 +351,16 @@ export function createManualNationWorkouts(options: {
         candidate.attendees,
         read.identities,
         slack,
+        context,
       );
-      const destination =
+      let destination = target.kind === 'direct' ? target.channelId : undefined;
+      if (
         target.kind === 'attachment' &&
         regionId !== config.f3NationRegionId &&
         config.downrangeChannelId
-          ? config.downrangeChannelId
-          : undefined;
-      if (destination && destination !== target.channelId)
+      )
+        destination = config.downrangeChannelId;
+      if (destination && (target.kind === 'direct' || destination !== target.channelId))
         await requirePublicLocalDestination(
           context,
           destination,
@@ -273,8 +368,11 @@ export function createManualNationWorkouts(options: {
           slack,
           options.assertActive,
         );
+      if (target.kind !== 'direct')
+        officialSource = { channelId: target.channelId, messageTs: target.messageTs };
+      if (!officialSource) throw Error('OFFICIAL_EVENT_REVIEW');
       const base = {
-        ...(target.kind === 'attachment'
+        ...(target.kind !== 'source'
           ? {
               linkOrigin: 'manual' as const,
               ...(destination ? { destinationChannelId: destination } : {}),
@@ -288,7 +386,7 @@ export function createManualNationWorkouts(options: {
         localDate: candidate.localDate,
         localStartTime: candidate.localStartTime,
         timezone,
-        source: { channelId: target.channelId, messageTs: target.messageTs },
+        source: officialSource,
         identities: local,
         fetchedAt: candidate.fetchedAt,
       };

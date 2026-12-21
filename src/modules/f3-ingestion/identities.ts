@@ -1,6 +1,8 @@
 import { z } from 'zod';
 import type { NationReference } from '../entry-capture/nation-capture.ts';
+import type { WorkspaceContext } from '../workspace-foundation/context.ts';
 import type { F3NationClient } from '../workspace-foundation/f3-nation/client.ts';
+import { workspaceNationClient } from '../workspace-foundation/f3-nation/client.ts';
 import type { ExternalAttendee } from './f3-backblast.ts';
 
 const memberSchema = z.object({
@@ -19,10 +21,11 @@ export type IdentitySlack = {
 export function createNationIdentities(api: F3NationClient, now = () => Date.now()) {
   const cache = new Map<string, { expires: number; links: Map<number, string> }>();
   const inflight = new Map<string, Promise<Map<number, string>>>();
-  async function roster(teamId: string, slack: IdentitySlack) {
-    const cached = cache.get(teamId);
+  async function roster(teamId: string, slack: IdentitySlack, client: F3NationClient) {
+    const cacheKey = `${teamId}:${client.connectionVersion ?? 0}`;
+    const cached = cache.get(cacheKey);
     if (cached && cached.expires > now()) return cached.links;
-    const pending = inflight.get(teamId);
+    const pending = inflight.get(cacheKey);
     if (pending) return pending;
     const work = (async () => {
       const members: z.infer<typeof memberSchema>[] = [];
@@ -65,7 +68,7 @@ export function createNationIdentities(api: F3NationClient, now = () => Date.now
             const member = members[index];
             let raw: unknown;
             try {
-              raw = await api.get(`/v1/slack/user/${teamId}/${member.id}`, {}, true);
+              raw = await client.get(`/v1/slack/user/${teamId}/${member.id}`, {}, true);
             } catch (error) {
               if (
                 typeof error === 'object' &&
@@ -86,14 +89,14 @@ export function createNationIdentities(api: F3NationClient, now = () => Date.now
         }),
       );
       if (cache.size >= 100) cache.delete(cache.keys().next().value as string);
-      cache.set(teamId, { expires: now() + 600000, links });
+      cache.set(cacheKey, { expires: now() + 600000, links });
       return links;
     })();
-    inflight.set(teamId, work);
+    inflight.set(cacheKey, work);
     try {
       return await work;
     } finally {
-      inflight.delete(teamId);
+      inflight.delete(cacheKey);
     }
   }
   return {
@@ -102,8 +105,11 @@ export function createNationIdentities(api: F3NationClient, now = () => Date.now
       attendees: ExternalAttendee[],
       historical: NationReference['identities'],
       slack: IdentitySlack,
+      context?: WorkspaceContext,
     ) {
-      const links = await roster(teamId, slack),
+      if (context && context.teamId !== teamId) throw Error('LOCAL_MEMBER_CHANGED');
+      const client = context ? await workspaceNationClient(api, context) : api;
+      const links = await roster(teamId, slack, client),
         old = new Map(historical.map((h) => [h.f3UserId, h.userId]));
       const result: NationReference['identities'] = [];
       for (const attendee of attendees) {

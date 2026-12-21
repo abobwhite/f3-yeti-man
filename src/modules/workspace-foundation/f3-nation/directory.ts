@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { WorkspaceContext } from '../context.ts';
 import type { F3NationClient } from './client.ts';
 
 export const f3Id = z.number().int().positive().safe();
@@ -30,7 +31,7 @@ export type F3Ao = F3Region & {
 export type F3Catalog = F3Region & { aos: F3Ao[] };
 export type F3Directory = {
   searchRegions(term: string): Promise<F3Region[]>;
-  region(id: number): Promise<F3Catalog>;
+  region(id: number, context?: WorkspaceContext): Promise<F3Catalog>;
 };
 
 export function f3Time(value: string): string {
@@ -43,6 +44,14 @@ export function parseF3<T>(schema: z.ZodType<T>, value: unknown): T {
   if (!parsed.success) throw new Error('F3_API_INVALID_RESPONSE');
   return parsed.data;
 }
+export async function readF3Region(api: F3NationClient, id: number): Promise<F3Region> {
+  f3Id.parse(id);
+  const { org } = parseF3(z.object({ org: orgSchema }), await api.get(`/v1/org/id/${id}`));
+  if (org.id !== id || org.orgType !== 'region' || !org.isActive)
+    throw new Error('F3_API_INVALID_RESPONSE');
+  return { id: org.id, name: org.name };
+}
+
 /** Complete bounded lists; never present a truncated catalog as a configured region. */
 export async function f3Pages<T>(
   load: (page: number) => Promise<unknown>,
@@ -88,9 +97,7 @@ export function createF3Directory(api: F3NationClient, now = () => Date.now()): 
       f3Id.parse(id);
       const cached = cache.get(id);
       if (cached && cached.expires > now()) return structuredClone(cached.value);
-      const { org } = parseF3(z.object({ org: orgSchema }), await api.get(`/v1/org/id/${id}`));
-      if (org.id !== id || org.orgType !== 'region' || !org.isActive)
-        throw new Error('F3_API_INVALID_RESPONSE');
+      const region = await readF3Region(api, id);
       // Authenticated AO reads can supply metadata omitted by public reads.
       const orgs = await f3Pages(
         (p) =>
@@ -154,7 +161,7 @@ export function createF3Directory(api: F3NationClient, now = () => Date.now()): 
       }
       const workoutAos = aos.filter((a) => workoutAoIds.has(a.id));
       if (workoutAos.length > 100) throw new Error('F3_API_INCOMPLETE');
-      const value = { id, name: org.name, aos: workoutAos };
+      const value = { ...region, aos: workoutAos };
       if (cache.size >= 100) cache.delete(cache.keys().next().value as number);
       cache.set(id, { expires: now() + 60_000, value });
       return structuredClone(value);

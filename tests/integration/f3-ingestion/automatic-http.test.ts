@@ -99,7 +99,7 @@ test('signed centralized Backblast intake identifies two official AOs, threads s
             eventInstanceId: instanceId,
             isPlanned: false,
             user: { id: userId, f3Name: 'Name is not identity' },
-            attendanceTypes: [{ type: userId === 1 ? 'Q' : 'PAX' }],
+            attendanceType: userId === 1 ? 'q' : 'pax',
           })),
         };
     },

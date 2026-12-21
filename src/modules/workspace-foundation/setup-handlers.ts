@@ -274,7 +274,7 @@ export function registerSetupHandlers(options: {
       });
     }
   });
-  app.view('yeti_setup_submit', async ({ ack, body, view }) => {
+  app.view('yeti_setup_submit', async ({ ack, body, view, client }) => {
     let context: WorkspaceContext | undefined,
       meta: ReturnType<typeof readWizardMetadata> | undefined;
     try {
@@ -294,10 +294,39 @@ export function registerSetupHandlers(options: {
         });
         return;
       }
-      const next =
+      const actor = context;
+      const { id, version } = meta;
+      const advance = () =>
         current.route.step === 'review'
-          ? await wizard.queue(context, meta.id, meta.version, view.id)
-          : await wizard.change(context, meta.id, meta.version, view.state.values, 'next');
+          ? wizard.queue(actor, id, version, view.id)
+          : wizard.change(actor, id, version, view.state.values, 'next', undefined, view.id);
+      if (current.route.step === 'region' && current.regionConnection) {
+        // Credential validation and the AO catalog may exceed Slack's submission deadline.
+        const work = advance().then(wizardView, (error) =>
+          recover(error, context, meta, view.state.values, view.id),
+        );
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const result = await Promise.race([
+          work,
+          new Promise<undefined>((resolve) => {
+            timer = setTimeout(() => resolve(undefined), 1600);
+          }),
+        ]);
+        if (timer) clearTimeout(timer);
+        if (result) {
+          await ack({ response_action: 'update', view: result });
+          return;
+        }
+        await ack({
+          response_action: 'update',
+          view: messageView('Validating the F3 Nation App connection and loading AOs…'),
+        });
+        void work
+          .then((result) => client.views.update({ view_id: view.id, view: result }))
+          .catch(() => app.logger.info('Reopen configuration to continue the region step.'));
+        return;
+      }
+      const next = await advance();
       if (next.status === 'queued') await ack({ response_action: 'clear' });
       else await ack({ response_action: 'update', view: wizardView(next) });
     } catch (error) {

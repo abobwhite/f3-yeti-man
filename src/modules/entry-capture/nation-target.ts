@@ -8,6 +8,14 @@ const ref = {
 export const nationTargetSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('source'), ...ref, version: z.number().int().positive() }),
   z.object({
+    kind: z.literal('direct'),
+    channelId: z.string().regex(/^C[A-Z0-9]+$/),
+    eventInstanceId: f3Id,
+    regionId: f3Id,
+    aoId: f3Id,
+    localDate: z.iso.date(),
+  }),
+  z.object({
     kind: z.literal('attachment'),
     ...ref,
     entryId: z.uuid(),
@@ -43,5 +51,6 @@ export interface NationWorkouts {
     regionId: number,
     aoId: number,
     date: string,
+    context?: WorkspaceContext,
   ): Promise<{ id: number; startTime: string; name?: string | null }[]>;
 }

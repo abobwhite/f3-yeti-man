@@ -32,9 +32,17 @@ export function createAdminConfiguration(
       (await configuration.getSetupStatus(context)).ready,
     prepare: configuration.prepareConfiguration,
     prepareAdmins: admins?.prepareSelection,
-    async load(context: WorkspaceContext) {
+    async load(context: WorkspaceContext, regionEditor = false) {
       await contexts.requireAdmin(context);
-      const current = await configuration.rawConfiguration(context);
+      const current = await configuration.rawConfiguration(context).catch((error) => {
+        if (
+          regionEditor &&
+          error instanceof Error &&
+          /^(F3_|REGIONAL_|REGION_)/.test(error.message)
+        )
+          return undefined;
+        throw error;
+      });
       let catalog = await seasons.listSeasons(context);
       if (current)
         catalog = await contexts.withAdminCommit(context, async (session) => {
@@ -54,7 +62,9 @@ export function createAdminConfiguration(
           return result;
         });
       return {
-        configuration: current,
+        configuration:
+          current ??
+          (regionEditor ? await configuration.configurationForRegionEditor(context) : undefined),
         ...(admins ? { admins: await admins.load(context) } : {}),
         seasons: catalog.map(
           (s) =>

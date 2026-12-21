@@ -39,6 +39,13 @@ export const timezones = [
 const text = z.string().max(3000);
 const workoutSchema = z.object({ id: z.uuid(), day: text, time: text });
 export const wizardSchema = z.object({
+  regionLocked: z.boolean().optional(),
+  regionConnection: z
+    .object({
+      version: z.number().int().nonnegative(),
+      connected: z.boolean(),
+    })
+    .optional(),
   adminsReviewed: z.boolean().default(false),
   mode: z.enum(['initial-setup', 'standalone', 'view-only']).default('initial-setup'),
   group: z.enum(['region', 'aos', 'seasons', 'scoring', 'integrations']).optional(),
