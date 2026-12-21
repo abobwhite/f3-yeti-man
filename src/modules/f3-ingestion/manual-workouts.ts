@@ -9,13 +9,35 @@ import type { createConfigurationProvider } from '../workspace-foundation/config
 import type { WorkspaceContext } from '../workspace-foundation/context.ts';
 import type { F3NationClient } from '../workspace-foundation/f3-nation/client.ts';
 import { workspaceNationClient } from '../workspace-foundation/f3-nation/client.ts';
-import { type F3Directory, f3Id, f3Pages } from '../workspace-foundation/f3-nation/directory.ts';
+import {
+  type F3Directory,
+  f3Id,
+  f3Pages,
+  f3Time,
+} from '../workspace-foundation/f3-nation/directory.ts';
 import type { IngestionSlack } from './automatic-capture.ts';
 import { createF3BackblastReader, type F3BackblastRead } from './f3-backblast.ts';
 import { createNationIdentities } from './identities.ts';
 import type { createSourceInbox } from './inbox.ts';
 import { createOfficialSource, sourceTimezone } from './official-source.ts';
 import { parseBackblast, trustedBotSchema } from './source.ts';
+
+const pickerInstanceSchema = z.object({
+  id: f3Id,
+  orgId: f3Id,
+  startDate: z.iso.date(),
+  startTime: z.string().nullable(),
+  name: z.string().nullish(),
+  isPrivate: z.boolean().optional(),
+  isActive: z.boolean().optional(),
+});
+const pickerDetailSchema = pickerInstanceSchema.extend({
+  org: z.object({ id: f3Id, parentId: f3Id }),
+  isPrivate: z.boolean(),
+  isActive: z.boolean(),
+  backblastTs: z.number().nonnegative().nullish(),
+});
+
 export function createManualNationWorkouts(options: {
   api: F3NationClient;
   directory: F3Directory;
@@ -116,16 +138,7 @@ export function createManualNationWorkouts(options: {
             },
             true,
           ),
-        z.object({
-          id: f3Id,
-          orgId: f3Id,
-          startDate: z.iso.date(),
-          startTime: z.string(),
-          name: z.string().nullish(),
-          backblastTs: z.number().nullish(),
-          isPrivate: z.boolean().optional(),
-          isActive: z.boolean().optional(),
-        }),
+        pickerInstanceSchema,
         'eventInstances',
         'totalCount',
       );
@@ -135,7 +148,39 @@ export function createManualNationWorkouts(options: {
         new Set(rows.map((r) => r.id)).size !== rows.length
       )
         throw new Error('OFFICIAL_EVENT_AMBIGUOUS');
-      return rows.filter((r) => r.backblastTs && r.isPrivate !== true && r.isActive !== false);
+      // F3 Nation's list includes the scheduled start time. Posting evidence lives on the detail.
+      // Backblast-created instances have no scheduled time. A timed one-off can still qualify.
+      const scheduled = rows.filter(
+        (r) => r.startTime && r.isPrivate !== true && r.isActive !== false,
+      );
+      const posted: { id: number; startTime: string; name: string | null | undefined }[] = [];
+      const detailConcurrency = 8;
+      for (let i = 0; i < scheduled.length; i += detailConcurrency) {
+        const results = await Promise.allSettled(
+          scheduled.slice(i, i + detailConcurrency).map(async (row) => {
+            const detail = pickerDetailSchema.parse(
+              await api.get(`/v1/event-instance/id/${row.id}`, {}, true),
+            );
+            if (
+              detail.id !== row.id ||
+              detail.orgId !== aoId ||
+              detail.org.id !== aoId ||
+              detail.org.parentId !== regionId ||
+              detail.startDate !== date ||
+              !detail.startTime ||
+              !detail.backblastTs ||
+              !detail.isActive ||
+              detail.isPrivate
+            )
+              return undefined;
+            f3Time(detail.startTime);
+            return { id: detail.id, startTime: detail.startTime, name: detail.name ?? row.name };
+          }),
+        );
+        for (const result of results)
+          if (result.status === 'fulfilled' && result.value) posted.push(result.value);
+      }
+      return posted;
     },
     async load(context: WorkspaceContext, raw: NationTarget, resume = false) {
       const target = nationTargetSchema.parse(raw),
@@ -241,7 +286,7 @@ export function createManualNationWorkouts(options: {
             id: f3Id,
             orgId: f3Id,
             startDate: z.iso.date(),
-            backblastTs: z.number().nullish(),
+            startTime: z.string().nullish(),
             slackChannels: z
               .object({ backblast: z.object({ channelId: z.string() }).nullish() })
               .optional(),
@@ -257,6 +302,7 @@ export function createManualNationWorkouts(options: {
           event.id !== target.eventInstanceId ||
           event.orgId !== target.aoId ||
           event.startDate !== target.localDate ||
+          (target.kind === 'direct' && !event.startTime) ||
           !event.slackChannels?.backblast?.channelId
         )
           throw new Error('NATION_EVENT_CHANGED');

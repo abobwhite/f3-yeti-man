@@ -16,7 +16,7 @@ Existing installations must explicitly connect a regional key; preserve configur
 
 ## Direct downrange entry
 
-F3API-18: Home offers Add downrange entry for eligible members after setup. Search official region → AO → date → posted event instance, including nonparticipating regions. Choose the result channel (configured downrange channel by default, otherwise a configured local AO channel). No local placeholder or downrange cross-post is required. Preview current official weather, verified local attendance, timezone/date, score and destination before explicit Save.
+F3API-18: Home offers Add downrange entry for eligible members after setup. Search official region → AO → date → scheduled, posted event instance, including nonparticipating regions. Use the instance list to find workouts with a scheduled start time, including timed one-offs. Verify the posted Backblast timestamp and public, active status from each instance’s details before offering it for selection. Choose the result channel (configured downrange channel by default, otherwise a configured local AO channel). No local placeholder or downrange cross-post is required. Preview current official weather, verified local attendance, timezone/date, score and destination before explicit Save.
 
 Keep the competition tenant in the current workspace. Record the actual original official Backblast channel/timestamp as source provenance; never invent a Slack message. A result posted into a different local channel is a new top-level summary, not a thread under a foreign timestamp. Require a current verified local public/writable destination that remains configured at commit.
 

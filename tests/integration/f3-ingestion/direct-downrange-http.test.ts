@@ -78,8 +78,26 @@ test('signed Home Add downrange searches a foreign official event and saves dire
           ],
           totalCount: 1,
         };
-      if (url.pathname === '/v1/event-instance') return { eventInstances: [event], totalCount: 1 };
-      if (url.pathname === '/v1/event-instance/id/501') return event;
+      if (url.pathname === '/v1/event-instance')
+        return {
+          eventInstances: [
+            { id: 501, orgId: 88, startDate: day, startTime: '0530', name: 'Scheduled and posted' },
+            { id: 502, orgId: 88, startDate: day, startTime: null, name: 'Unscheduled and posted' },
+            {
+              id: 503,
+              orgId: 88,
+              startDate: day,
+              startTime: '0630',
+              name: 'Scheduled and unposted',
+            },
+          ],
+          totalCount: 3,
+        };
+      if (url.pathname === '/v1/event-instance/id/501') return { ...event, seriesId: null };
+      if (url.pathname === '/v1/event-instance/id/502')
+        return { ...event, id: 502, startTime: null };
+      if (url.pathname === '/v1/event-instance/id/503')
+        return { ...event, id: 503, startTime: '0630', backblastTs: null };
       if (url.pathname === '/v1/attendance/event-instance/501')
         return {
           attendance: [
@@ -151,6 +169,17 @@ test('signed Home Add downrange searches a foreign official event and saves dire
     view = current();
     const meta = JSON.parse(String(view.private_metadata));
     const block = `nation_event_99_88_${day}_${meta.generation}`;
+    const backblasts = await s.payload('block_suggestion', 'UPAX', {
+      action_id: 'yeti_nation_event',
+      block_id: block,
+      value: '',
+      view,
+    });
+    assert.deepEqual(
+      (await backblasts.json()).options.map((option: { value: string }) => option.value),
+      ['501'],
+    );
+    assert.ok(!s.f3Requests.some((request) => request.pathname === '/v1/event-instance/id/502'));
     await s.payload('view_submission', 'UPAX', {
       view: {
         ...view,
