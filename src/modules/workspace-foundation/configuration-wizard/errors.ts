@@ -20,6 +20,9 @@ export function wizardError(error: unknown): string | undefined {
   if (error instanceof Error && error.name === 'ZodError')
     return 'Check all required fields, whole-number scoring ranges and season dates.';
   const messages: Record<string, string> = {
+    BACKFILL_INVALID_SEASON:
+      'Select an unlocked season that has started, or leave Import past workouts blank.',
+
     REGIONAL_CONNECTION_REQUIRED:
       'Enter a regional API key with edit access to the selected F3 Nation App region.',
     REGIONAL_KEY_EDITOR_REQUIRED:

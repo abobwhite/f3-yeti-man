@@ -94,7 +94,10 @@ export function createNationEditRepository(db: Db, now = () => new Date()) {
       return row;
     },
     async latest(context: WorkspaceContext) {
-      const row = await rows.findOne(scope(context), { sort: { createdAt: -1, operationId: -1 } });
+      const row = await rows.findOne(
+        { ...scope(context), 'target.backfill': { $exists: false } },
+        { sort: { createdAt: -1, operationId: -1 } },
+      );
       if (!row) throw new Error('NOT_FOUND_OR_FORBIDDEN');
       return row;
     },

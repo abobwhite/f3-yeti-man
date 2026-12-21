@@ -298,7 +298,7 @@ export function registerSetupHandlers(options: {
       const { id, version } = meta;
       const advance = () =>
         current.route.step === 'review'
-          ? wizard.queue(actor, id, version, view.id)
+          ? wizard.queue(actor, id, version, view.id, view.state.values)
           : wizard.change(actor, id, version, view.state.values, 'next', undefined, view.id);
       if (current.route.step === 'region' && current.regionConnection) {
         // Credential validation and the AO catalog may exceed Slack's submission deadline.

@@ -27,6 +27,7 @@ export function registerConfigurationRuntime(options: {
   operations: ReturnType<typeof createOperationRepository>;
   directory: F3Directory;
   regionConnections?: Pick<RegionConnections, 'status' | 'save' | 'regionDetails'>;
+  startBackfill?: Parameters<typeof createWizardService>[0]['startBackfill'];
   publishHome?(context: WorkspaceContext): Promise<void>;
   homeResult?(context: WorkspaceContext): Promise<HomeResult | undefined>;
   publishOutcome?(
@@ -56,6 +57,7 @@ export function registerConfigurationRuntime(options: {
     enqueue: options.operations.enqueue,
     directory: options.directory,
     regionConnections: options.regionConnections,
+    startBackfill: options.startBackfill,
     downrangeDefault: async (context, aoChannelIds) =>
       defaultDownrangeChannel(
         context,

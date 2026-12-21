@@ -1,5 +1,6 @@
 import type { Block, InputBlock, ModalView } from '@slack/types';
 import { displayPoints, displayTime, displayWorkoutDate } from '../../../shared/date-format.ts';
+import { regionLocalDate } from '../../../shared/season-selector.ts';
 import {
   actionBlock,
   button,
@@ -315,6 +316,31 @@ export function settingsEditorBlocks(d: ConfigurationDraft): Block[] {
     blocks.push(source, downrange);
   }
   if (r.step === 'review') {
+    const today = regionLocalDate(new Date(), c.timezone);
+    const eligible = c.seasons
+      .filter((season) => !season.locked && season.startDate <= today)
+      .slice(0, 100);
+    if (d.mode === 'initial-setup' && eligible.length) {
+      const backfill: InputBlock = {
+        ...inputBlock(
+          'backfill_season',
+          'Import past workouts',
+          selectMenu(
+            'value',
+            eligible.map((s) => ({
+              value: s.id,
+              label: s.label.slice(0, 75),
+            })),
+            d.backfillSeasonId,
+          ),
+        ),
+        optional: true,
+        hint: plainText(
+          'Choose a started season to import posted workouts in this region. Leave blank to skip. You can enter missing temperatures in bulk from Home.',
+        ),
+      };
+      blocks.push(backfill);
+    }
     blocks.push(
       sectionBlock(
         `*${text(c.regionName)}*\nTimezone: ${text(timezones.find((t) => t.value === c.timezone)?.label ?? c.timezone)}\n${c.aos.filter((a) => a.active).length} active AOs · ${c.seasons.length} seasons · ${c.bands.length} scoring bands\nAutomatic Backblast replies: ${c.replies ? 'On' : 'Off'}${c.sourceUserId ? `\nF3 F3 Nation App user: <@${c.sourceUserId}>` : ''}\nDownrange channel: ${c.downrangeChannelId ? `<#${c.downrangeChannelId}>` : 'Disabled'}`,

@@ -1,4 +1,5 @@
 import type { ClientSession } from 'mongodb';
+import { regionLocalDate } from '../../../shared/season-selector.ts';
 import type { ChannelClient } from '../channels.ts';
 import { type SetupInput, validateSetup } from '../configuration.ts';
 import type { createWorkspaceContextProvider, WorkspaceContext } from '../context.ts';
@@ -13,6 +14,19 @@ import { applyWizardAction, initialWizard, mergeWizardValues, wizardProposal } f
 import type { ConfigurationDraft, WizardRepository } from './repository.ts';
 import type { AdminBackend, SettingsGroup } from './types.ts';
 
+type BackfillStart = (
+  context: WorkspaceContext,
+  selection: {
+    id: string;
+    label: string;
+    startDate: string;
+    endDate: string;
+    timezone: string;
+    cutoff: Date;
+  },
+  session: ClientSession,
+) => Promise<void>;
+
 type Contexts = Pick<
   ReturnType<typeof createWorkspaceContextProvider>,
   'requireAdmin' | 'withAdminCommit'
@@ -26,6 +40,7 @@ export function createWizardService(options: {
   now?: () => Date;
   directory: F3Directory;
   regionConnections?: Pick<RegionConnections, 'status' | 'save' | 'regionDetails'>;
+  startBackfill?: BackfillStart;
   downrangeDefault?(
     context: WorkspaceContext,
     aoChannelIds: readonly string[],
@@ -298,7 +313,13 @@ export function createWizardService(options: {
       if (d.status === 'editing' && d.version === version && d.viewId === viewId)
         await drafts.replace(c, d, { ...d, version: d.version + 1, status: 'cancelled' });
     },
-    async queue(c: WorkspaceContext, id: string, version: number, viewId: string) {
+    async queue(
+      c: WorkspaceContext,
+      id: string,
+      version: number,
+      viewId: string,
+      values?: { backfill_season?: { value?: { selected_option?: { value: string } | null } } },
+    ) {
       const preparedDraft = await get(c, id);
       return contexts.withAdminCommit(c, async (session) => {
         let d = await get(c, id, session);
@@ -318,13 +339,29 @@ export function createWizardService(options: {
           );
         if (!d.content.f3NationRegionId) throw new Error('F3_REGION_REQUIRED');
         validateSetup(wizardProposal(d).configuration);
+        const cutoff = now();
+        const backfillSeasonId =
+          d.mode === 'initial-setup' && options.startBackfill
+            ? values?.backfill_season?.value?.selected_option?.value
+            : undefined;
+        if (
+          backfillSeasonId &&
+          !d.content.seasons.some(
+            (season) =>
+              season.id === backfillSeasonId &&
+              !season.locked &&
+              season.startDate <= regionLocalDate(cutoff, d.content.timezone),
+          )
+        )
+          throw new Error('BACKFILL_INVALID_SEASON');
         const operationKey = `configuration:${id}:${version}`;
         const next = await drafts.replace(
           c,
           d,
           {
             ...d,
-            actionStartedAt: now(),
+            actionStartedAt: cutoff,
+            backfillSeasonId,
             status: 'queued',
             version: d.version + 1,
             operationKey,
@@ -368,6 +405,28 @@ export function createWizardService(options: {
           if (current.status !== 'queued' || current.operationKey !== operationKey)
             throw new Error('STALE_CONFIGURATION_OPERATION');
           await backend.save(c, { ...proposal, configuration: prepared }, session);
+          if (
+            current.mode === 'initial-setup' &&
+            current.backfillSeasonId &&
+            options.startBackfill
+          ) {
+            const season = current.content.seasons.find(
+              (season) => season.id === current.backfillSeasonId,
+            );
+            if (!season || !current.actionStartedAt) throw new Error('BACKFILL_INVALID_SEASON');
+            await options.startBackfill(
+              c,
+              {
+                id: season.id,
+                label: season.label,
+                startDate: season.startDate,
+                endDate: season.endDate,
+                timezone: prepared.timezone,
+                cutoff: current.actionStartedAt,
+              },
+              session,
+            );
+          }
           return drafts.replace(
             c,
             current,

@@ -74,6 +74,11 @@ import {
 import { createSourceInbox, provisionIngestionIndexes } from './modules/f3-ingestion/inbox.ts';
 import { createManualLinkRefresh } from './modules/f3-ingestion/manual-link-refresh.ts';
 import { createManualNationWorkouts } from './modules/f3-ingestion/manual-workouts.ts';
+import {
+  createSeasonBackfill,
+  provisionSeasonBackfillIndexes,
+} from './modules/f3-ingestion/season-backfill.ts';
+import { registerSeasonBackfillRuntime } from './modules/f3-ingestion/season-backfill-runtime.ts';
 import { createAutomationDrafts } from './modules/reporting/automation-drafts.ts';
 import { createAutomationEngine } from './modules/reporting/automation-engine.ts';
 import { registerAutomationRuntime } from './modules/reporting/automation-runtime.ts';
@@ -225,6 +230,7 @@ try {
     .createIndexes([{ key: { expiresAt: 1 }, expireAfterSeconds: 0 }]);
   await provisionEntryIndexes(database.db);
   await provisionIngestionIndexes(database.db);
+  await provisionSeasonBackfillIndexes(database.db);
   await provisionSourceResultIndexes(database.db);
   await provisionScoreGenerationIndexes(database.db);
   await provisionMessageViewIndexes(database.db);
@@ -526,6 +532,7 @@ async function adminPanelBlocks(context: WorkspaceContext, seasonPage = 0, setup
     ...seasonAdminHomeBlocks(catalog, seasonPage),
     ...browserHomeBlocks(),
     ...automationHomeBlocks(),
+    ...(await backfillHome(context)),
   ];
 }
 async function publishAdminOutcome(
@@ -865,6 +872,7 @@ export const automaticIngestion = createAutomaticIngestion({
   slack: nationSlack,
 });
 receiveNationMessage = automaticIngestion.receive;
+let stopBackfill: (() => Promise<void>) | undefined;
 let stopIngestion: (() => Promise<void>) | undefined;
 let stopSourceResults: (() => Promise<void>) | undefined;
 
@@ -904,6 +912,7 @@ const manualNationWorkouts = createManualNationWorkouts({
   assertActive: workspaceContexts.assertActive,
   slack: nationSlack,
   begin: manualNationLedger.begin,
+  authorizeBackfill: (...args) => seasonBackfill.authorize(...args),
 });
 async function writerFor(input: WeatherAddition) {
   const context = await workspaceContexts.resolveWorkspaceContext({
@@ -934,6 +943,23 @@ export const nationEdits = createNationEdits({
   authorizeLocal: authorizeNationMember,
   assertActive: workspaceContexts.assertActive,
   resolveNationActor,
+});
+const seasonBackfill = createSeasonBackfill({
+  db: database.db,
+  configuration,
+  api: regionConnections.client,
+  edits: nationEdits,
+  resolve: (teamId, actorUserId) =>
+    workspaceContexts.resolveWorkspaceContext({ teamId, actorUserId, appId }),
+  requireAdmin: workspaceContexts.requireAdmin,
+  withAdminCommit: workspaceContexts.withAdminCommit,
+  notify: queueHome,
+});
+const backfillHome = registerSeasonBackfillRuntime({
+  app,
+  backfill: seasonBackfill,
+  resolve: (teamId, actorUserId) =>
+    workspaceContexts.resolveWorkspaceContext({ teamId, actorUserId, appId }),
 });
 const nationEditor = registerNationEditRuntime({
   authorizeLocal: authorizeNationMember,
@@ -1250,6 +1276,7 @@ export function stopApp(): Promise<void> {
     const workers = [
       stopSummaries,
       stopIngestion,
+      stopBackfill,
       stopNationEdits,
       stopManualLinkRefresh,
       stopSourceResults,
@@ -1320,6 +1347,7 @@ operationHandlers['configuration-save'] = registerConfigurationRuntime({
   contexts: workspaceContexts,
   configuration,
   adminPanels: adminPanelBlocks,
+  startBackfill: seasonBackfill.start,
   homeResult: homeResults.read,
   publishHome: queueHome,
   publishOutcome: publishAdminOutcome,
@@ -1412,6 +1440,9 @@ try {
   );
   stopNationEdits = startSummaryWorker(nationEdits.runOnce, () =>
     app.logger.info('F3 Nation App edit retained for recovery.'),
+  );
+  stopBackfill = startSummaryWorker(seasonBackfill.runOnce, () =>
+    app.logger.info('Season backfill retained for recovery.'),
   );
   stopIngestion = startSummaryWorker(automaticIngestion.runOnce, () =>
     app.logger.error('Automatic capture retry pending.'),

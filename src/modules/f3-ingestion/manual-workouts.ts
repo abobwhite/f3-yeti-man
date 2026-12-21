@@ -52,6 +52,11 @@ export function createManualNationWorkouts(options: {
     id: number,
     adoption?: { entryId: string; version: number },
   ): Promise<NationReadToken>;
+  authorizeBackfill?(
+    context: WorkspaceContext,
+    target: Extract<NationTarget, { kind: 'direct' }>,
+    session?: ClientSession,
+  ): Promise<void>;
   now?: () => Date;
 }) {
   const identities = createNationIdentities(options.api);
@@ -183,16 +188,24 @@ export function createManualNationWorkouts(options: {
       return posted;
     },
     async load(context: WorkspaceContext, raw: NationTarget, resume = false) {
-      const target = nationTargetSchema.parse(raw),
-        config = await options.configuration.assertConfigured(context),
+      const target = nationTargetSchema.parse(raw);
+      const backfill = target.kind === 'direct' ? target.backfill : undefined;
+      const verifyBackfill = async (session?: ClientSession) => {
+        if (!backfill || target.kind !== 'direct' || !options.authorizeBackfill)
+          throw Error('BACKFILL_NOT_AUTHORIZED');
+        await options.authorizeBackfill(context, target, session);
+      };
+      if (backfill) await verifyBackfill();
+      const config = await options.configuration.assertConfigured(context),
         slack = await options.slack(context);
-      await requirePublicLocalDestination(
-        context,
-        target.channelId,
-        context.actorUserId,
-        slack,
-        options.assertActive,
-      );
+      if (!backfill)
+        await requirePublicLocalDestination(
+          context,
+          target.channelId,
+          context.actorUserId,
+          slack,
+          options.assertActive,
+        );
       let candidate: Extract<F3BackblastRead, { status: 'candidate' }>,
         read: NationReadToken,
         regionId: number,
@@ -278,6 +291,15 @@ export function createManualNationWorkouts(options: {
           )
             throw Error('SOURCE_CHANGED');
         }
+        if (
+          backfill &&
+          (target.regionId !== config.f3NationRegionId ||
+            !config.aos.some(
+              (ao) =>
+                ao.active && ao.f3NationAoId === target.aoId && ao.channelId === target.channelId,
+            ))
+        )
+          throw Error('BACKFILL_OUTSIDE_WINDOW');
         const catalog = await options.directory.region(target.regionId, context),
           ao = catalog.aos.find((a) => a.id === target.aoId);
         if (!ao) throw new Error('NATION_EVENT_CHANGED');
@@ -287,6 +309,9 @@ export function createManualNationWorkouts(options: {
             orgId: f3Id,
             startDate: z.iso.date(),
             startTime: z.string().nullish(),
+            backblastTs: z.number().nonnegative().nullish(),
+            isPrivate: z.boolean().optional(),
+            isActive: z.boolean().optional(),
             slackChannels: z
               .object({ backblast: z.object({ channelId: z.string() }).nullish() })
               .optional(),
@@ -305,6 +330,8 @@ export function createManualNationWorkouts(options: {
           (target.kind === 'direct' && !event.startTime)
         )
           throw new Error('NATION_EVENT_CHANGED');
+        if (backfill && (!event.backblastTs || event.isPrivate || event.isActive === false))
+          throw Error('NATION_BACKBLAST_NOT_POSTED');
         const sourceChannel = event.slackChannels?.backblast?.channelId;
         if (!sourceChannel) throw new Error('NATION_BACKBLAST_CHANNEL_UNAVAILABLE');
         read = await options.begin(
@@ -328,6 +355,8 @@ export function createManualNationWorkouts(options: {
           throw new Error('NATION_EVENT_CHANGED');
         }
         candidate = result;
+        if (backfill && Number(candidate.backblastMessageTs) * 1000 > Date.parse(backfill.cutoff))
+          throw Error('BACKFILL_OUTSIDE_WINDOW');
         if (target.kind === 'direct')
           officialSource = {
             channelId: sourceChannel,
@@ -337,8 +366,9 @@ export function createManualNationWorkouts(options: {
         aoId = target.aoId;
         aoName = ao.name;
         timezone = sourceTimezone(candidate, regionId === config.f3NationRegionId, config.timezone);
-        fence =
-          target.kind === 'attachment' && entry
+        fence = backfill
+          ? verifyBackfill
+          : target.kind === 'attachment' && entry
             ? (session) => options.views.fenceReference(context, entry.entryId, target, session)
             : async () => {
                 await options.assertActive(context);
@@ -353,6 +383,8 @@ export function createManualNationWorkouts(options: {
         slack,
         context,
       );
+      if (backfill && (!local.length || local.length < candidate.attendees.length))
+        throw Error('BACKFILL_ATTENDANCE_UNRESOLVED');
       let destination = target.kind === 'direct' ? target.channelId : undefined;
       if (
         target.kind === 'attachment' &&
@@ -360,7 +392,11 @@ export function createManualNationWorkouts(options: {
         config.downrangeChannelId
       )
         destination = config.downrangeChannelId;
-      if (destination && (target.kind === 'direct' || destination !== target.channelId))
+      if (
+        !backfill &&
+        destination &&
+        (target.kind === 'direct' || destination !== target.channelId)
+      )
         await requirePublicLocalDestination(
           context,
           destination,
