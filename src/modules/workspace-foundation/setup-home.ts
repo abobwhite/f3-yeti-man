@@ -10,6 +10,7 @@ import { escapeSlackText } from '../../shared/slack-form-blocks.ts';
 import { type HomeResult, homeResultBlocks } from './home-results.ts';
 import type { SetupStatus } from './setup-status.ts';
 import { setupRequiredMessage } from './setup-status.ts';
+export type AdminHomeStatus = { blocks?: Block[]; history?: Block };
 export function setupHome(
   status: SetupStatus,
   isAdmin: boolean,
@@ -17,6 +18,7 @@ export function setupHome(
   resumeDraft?: string,
   adminBlocks: Block[] = [],
   result?: HomeResult,
+  adminStatus?: AdminHomeStatus,
 ) {
   return singleListView({
     type: 'home' as const,
@@ -33,6 +35,7 @@ export function setupHome(
                 : undefined))
           : undefined,
       ),
+      ...(isAdmin ? (adminStatus?.blocks ?? []) : []),
       headerBlock('F3 Yeti Man configuration'),
       ...(!status.ready
         ? [sectionBlock(setupRequiredMessage(status))]
@@ -50,6 +53,7 @@ export function setupHome(
                   ),
                 ]
               : []),
+            ...(adminStatus?.history ? [adminStatus.history] : []),
             ...adminBlocks,
           ]
         : []),

@@ -3,6 +3,7 @@ import { defaultCallbackFailure } from '@slack/oauth';
 import { WebClient } from '@slack/web-api';
 import { config } from 'dotenv';
 import { Router } from 'express';
+import { z } from 'zod';
 import { createDevConfigurationSeed, loadDevSeed } from './dev/configuration-seed.ts';
 import { registerAdminBrowser } from './modules/entry-capture/admin-browser.ts';
 import { createBrowserState } from './modules/entry-capture/browser-state.ts';
@@ -532,7 +533,6 @@ async function adminPanelBlocks(context: WorkspaceContext, seasonPage = 0, setup
     ...seasonAdminHomeBlocks(catalog, seasonPage),
     ...browserHomeBlocks(),
     ...automationHomeBlocks(),
-    ...(await backfillHome(context)),
   ];
 }
 async function publishAdminOutcome(
@@ -594,6 +594,7 @@ operationHandlers['home-refresh'] = async (job) => {
         draft?.status === 'editing' ? draft._id : undefined,
         isAdmin ? await adminPanelBlocks(context, page, status.ready) : [],
         isAdmin ? await homeResults.read(context) : undefined,
+        isAdmin ? await backfillHome(context) : undefined,
       );
     },
     (view) =>
@@ -953,6 +954,16 @@ const seasonBackfill = createSeasonBackfill({
     workspaceContexts.resolveWorkspaceContext({ teamId, actorUserId, appId }),
   requireAdmin: workspaceContexts.requireAdmin,
   withAdminCommit: workspaceContexts.withAdminCommit,
+  queueOutcome: (context, transitionId, message, session) =>
+    operations.enqueue(
+      context,
+      {
+        operationKey: `season-backfill-outcome:${transitionId}`,
+        type: 'season-backfill-outcome',
+        payloadRef: JSON.stringify({ userId: context.actorUserId, message }),
+      },
+      session,
+    ),
   notify: queueHome,
 });
 const backfillHome = registerSeasonBackfillRuntime({
@@ -1017,6 +1028,57 @@ const privateReceiptSlack = new WebClient(undefined, {
   retryConfig: { retries: 0 },
   rejectRateLimitedCalls: true,
 });
+operationHandlers['season-backfill-outcome'] = async (job) => {
+  const { userId, message } = z
+    .object({
+      userId: z.string().regex(/^[UW][A-Z0-9]+$/),
+      message: z.string().min(1).max(400),
+    })
+    .parse(JSON.parse(job.payloadRef));
+  const context = await workspaceContexts.resolveWorkspaceContext({
+    teamId: job.teamId,
+    actorUserId: userId,
+    appId,
+  });
+  if (context.regionId !== job.regionId)
+    return { status: 'failed', resultCode: 'BACKFILL_OUTCOME_FORBIDDEN' };
+  await workspaceContexts.requireAdmin(context);
+  await requireMember(
+    context,
+    userId,
+    await tenantSlack.channels(context),
+    workspaceContexts.assertActive,
+  );
+  const token = await tenantSlack.token(context.teamId);
+  const wait = await operations.reserveDeliverySlot(job, new Date(), 1100);
+  if (wait > 0) return { status: 'pending', resultCode: 'BACKFILL_DM_WAIT', retryAfterMs: wait };
+  if (!(await operations.markSending(job)))
+    return { status: 'failed', resultCode: 'BACKFILL_DM_LEASE_LOST' };
+  try {
+    const result = await privateReceiptSlack.chat.postMessage({
+      token,
+      channel: userId,
+      text: message,
+      mrkdwn: false,
+      unfurl_links: false,
+      unfurl_media: false,
+    });
+    if (!result.ok || !result.channel?.startsWith('D') || !result.ts)
+      return { status: 'uncertain', resultCode: 'BACKFILL_DM_OUTCOME_UNKNOWN' };
+    return { status: 'succeeded', resultCode: 'BACKFILL_DM_SENT', resultRef: result.ts };
+  } catch (error) {
+    const seconds =
+      typeof error === 'object' && error !== null && 'retryAfter' in error
+        ? Number(error.retryAfter)
+        : NaN;
+    if (Number.isFinite(seconds) && seconds > 0) {
+      const retryAfterMs = Math.min(300_000, Math.ceil(seconds * 1000));
+      await operations.deferDeliverySlot(job, new Date(Date.now() + retryAfterMs));
+      return { status: 'pending', resultCode: 'SLACK_RATE_LIMITED', retryAfterMs };
+    }
+    return { status: 'uncertain', resultCode: 'BACKFILL_DM_OUTCOME_UNKNOWN' };
+  }
+};
 export const privateReceipts = createPrivateReceiptDelivery({
   repository: createPrivateReceiptRepository(database.db),
   resolve: (row) =>
@@ -1348,6 +1410,7 @@ operationHandlers['configuration-save'] = registerConfigurationRuntime({
   configuration,
   adminPanels: adminPanelBlocks,
   startBackfill: seasonBackfill.start,
+  adminStatus: backfillHome,
   homeResult: homeResults.read,
   publishHome: queueHome,
   publishOutcome: publishAdminOutcome,

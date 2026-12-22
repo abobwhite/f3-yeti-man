@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { canFillMissingNationTemperature } from '../../../src/modules/entry-capture/nation-edit-rules.ts';
-import { backfillTemperature } from '../../../src/modules/f3-ingestion/season-backfill.ts';
+import {
+  backfillOutcomeText,
+  backfillTemperature,
+} from '../../../src/modules/f3-ingestion/season-backfill.ts';
 
 test('bulk temperature input accepts the single-workout rules and rejects invalid readings', () => {
   assert.equal(backfillTemperature(' -10.5 '), -10.5);
@@ -20,4 +23,14 @@ test('missing and unavailable readings offer bulk entry, while malformed data go
     canFillMissingNationTemperature({ status: 'review', reason: 'OUT_OF_RANGE' }),
     false,
   );
+});
+
+test('private notices distinguish paused, needs-input, and completed imports', () => {
+  const counts = { queued: 0, saved: 2, skipped: 1, weather: 0, review: 0 };
+  assert.match(backfillOutcomeText('failed', 'Winter', counts), /error.*retry/);
+  assert.match(
+    backfillOutcomeText('waiting', 'Winter', { ...counts, weather: 2, review: 3 }),
+    /needs your input.*enter temperatures.*review/,
+  );
+  assert.match(backfillOutcomeText('waiting', 'Winter', counts), /is complete.*2 imported/);
 });

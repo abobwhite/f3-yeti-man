@@ -336,7 +336,7 @@ export function settingsEditorBlocks(d: ConfigurationDraft): Block[] {
         ),
         optional: true,
         hint: plainText(
-          'Choose a started season to import posted workouts in this region. Leave blank to skip. You can enter missing temperatures in bulk from Home.',
+          'Choose a started season to import in the background. Yeti Man will DM you when the import finishes or needs attention. Leave blank to skip.',
         ),
       };
       blocks.push(backfill);

@@ -111,13 +111,19 @@ export function registerSeasonBackfillRuntime(options: {
   }
 
   app.action<BlockAction>(
-    /^yeti_backfill_(weather|review|retry|page)$/,
+    /^yeti_backfill_(weather|review|retry|page|clear|history)$/,
     async ({ ack, body, client }) => {
       await ack();
       if (!body.team?.id) return;
       const action = body.actions[0];
       if (!action) return;
       const kind = action.action_id.slice('yeti_backfill_'.length);
+      if (kind === 'clear') {
+        const context = await options.resolve(body.team.id, body.user.id);
+        if ('value' in action && action.value)
+          await backfill.clear(context, z.uuid().parse(action.value));
+        return;
+      }
       if (kind === 'retry') {
         await backfill.retry(await options.resolve(body.team.id, body.user.id));
         return;
@@ -133,6 +139,16 @@ export function registerSeasonBackfillRuntime(options: {
       if (!viewId) return;
       try {
         const context = await options.resolve(body.team.id, body.user.id);
+        if (kind === 'history') {
+          const summary = await backfill.summary(context);
+          await client.views.update({
+            view_id: viewId,
+            view: modal(
+              summary ? backfillResultBlocks(summary) : [sectionBlock('No season import has run.')],
+            ),
+          });
+          return;
+        }
         const page = kind === 'page' && 'value' in action ? Number(action.value) : 0;
         const view = await detail(
           context,
@@ -179,7 +195,7 @@ export function registerSeasonBackfillRuntime(options: {
       return modal([
         sectionBlock(
           values.size
-            ? 'Temperatures submitted. Check Admin Home for progress and results.'
+            ? 'Temperatures submitted. Saving continues in the background. Check Admin Home for progress and results.'
             : 'No temperatures entered. You can return from Admin Home anytime.',
         ),
       ]);
@@ -201,26 +217,43 @@ export function registerSeasonBackfillRuntime(options: {
 
   return async (context: WorkspaceContext) => {
     const summary = await backfill.summary(context);
-    if (!summary) return [];
-    const { run, counts } = summary;
-    const status = {
-      running: 'In progress',
-      failed: '🔴 Scan paused. Check the F3 Nation App connection, then retry.',
-      waiting: counts.weather || counts.review ? 'Waiting for review' : 'Complete',
-    }[run.phase];
-    const actions = [
-      ...(counts.weather ? [button('Enter temperatures', 'yeti_backfill_weather')] : []),
-      ...(counts.review ? [button('Review workouts', 'yeti_backfill_review')] : []),
-      ...(run.phase === 'failed' || (run.phase === 'waiting' && counts.review)
-        ? [button('Retry', 'yeti_backfill_retry')]
-        : []),
-    ];
-    return [
-      { type: 'divider' as const },
-      sectionBlock(
-        `*Season backfill · ${escapeSlackText(run.label)}*\n${status}\n${counts.saved} imported · ${counts.skipped} skipped · ${counts.weather} missing temperatures · ${counts.review} to review${counts.queued ? ` · ${counts.queued} queued` : ''}`,
-      ),
-      ...(actions.length ? [actionBlock(...actions)] : []),
-    ];
+    if (!summary) return {};
+    if (summary.run.clearedBy?.includes(context.actorUserId))
+      return { history: actionBlock(button('Backfill results', 'yeti_backfill_history')) };
+    return { blocks: [...backfillResultBlocks(summary, true), { type: 'divider' as const }] };
   };
+}
+
+export function backfillResultBlocks(
+  {
+    run,
+    counts,
+  }: NonNullable<Awaited<ReturnType<ReturnType<typeof createSeasonBackfill>['summary']>>>,
+  allowClear = false,
+) {
+  const complete = run.phase === 'waiting' && !counts.weather && !counts.review && !counts.queued;
+  const status = {
+    running:
+      'Importing in the background. Yeti Man will DM the admin running the import when it finishes or needs attention.',
+    failed: '🔴 Import paused after an error. Check the F3 Nation App connection, then retry.',
+    waiting: complete
+      ? '🟢 Import complete'
+      : counts.review
+        ? 'Workouts need review'
+        : 'Ready for missing temperatures',
+  }[run.phase];
+  const actions = [
+    ...(counts.weather ? [button('Enter temperatures', 'yeti_backfill_weather')] : []),
+    ...(counts.review ? [button('Review workouts', 'yeti_backfill_review')] : []),
+    ...(run.phase === 'failed' || (run.phase === 'waiting' && counts.review)
+      ? [button('Retry', 'yeti_backfill_retry')]
+      : []),
+    ...(complete && allowClear ? [button('Clear', 'yeti_backfill_clear', run._id)] : []),
+  ];
+  return [
+    sectionBlock(
+      `*Season backfill · ${escapeSlackText(run.label)}*\n${status}\n${counts.saved} imported · ${counts.skipped} skipped · ${counts.weather} missing temperatures · ${counts.review} to review${counts.queued ? ` · ${counts.queued} queued` : ''}`,
+    ),
+    ...(actions.length ? [actionBlock(...actions)] : []),
+  ];
 }

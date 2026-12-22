@@ -37,10 +37,12 @@ type Run = BackfillSelection & {
   actorUserId: string;
   cursor: string;
   phase: 'running' | 'waiting' | 'failed';
+  clearedBy?: string[];
   lease?: string;
   leaseUntil?: Date;
   availableAt: Date;
 };
+export type BackfillCounts = Record<ItemStatus, number>;
 type ItemStatus = 'queued' | 'weather' | 'review' | 'saved' | 'skipped';
 type Direct = Extract<NationTarget, { kind: 'direct' }>;
 export type BackfillItem = {
@@ -82,6 +84,22 @@ function nextDate(date: string) {
 export function backfillTemperature(value: string): number {
   return parseNationTemperature(value);
 }
+export function backfillOutcomeText(
+  phase: 'waiting' | 'failed',
+  label: string,
+  counts: BackfillCounts,
+) {
+  const subject = `Season backfill for ${label.slice(0, 75)}`;
+  if (phase === 'failed')
+    return `${subject} paused after an error. Open Yeti Man Home to retry. ${counts.saved} workouts imported so far.`;
+  const next = [];
+  if (counts.weather) next.push(`enter temperatures for ${counts.weather} workouts`);
+  if (counts.review) next.push(`review ${counts.review} workouts`);
+  const total = `${counts.saved} imported · ${counts.skipped} skipped`;
+  return next.length
+    ? `${subject} needs your input. Open Yeti Man Home to ${next.join(' and ')}. ${total}.`
+    : `${subject} is complete. ${total}. See Yeti Man Home for results.`;
+}
 export async function provisionSeasonBackfillIndexes(db: Db) {
   await db
     .collection('seasonBackfillRuns')
@@ -108,6 +126,12 @@ export function createSeasonBackfill(options: {
   resolve(teamId: string, actorUserId: string): Promise<WorkspaceContext>;
   requireAdmin(context: WorkspaceContext, session?: ClientSession): Promise<unknown>;
   withAdminCommit: ReturnType<typeof createWorkspaceContextProvider>['withAdminCommit'];
+  queueOutcome?(
+    context: WorkspaceContext,
+    transitionId: string,
+    text: string,
+    session: ClientSession,
+  ): Promise<unknown>;
   notify(context: WorkspaceContext): Promise<void>;
   now?: () => Date;
 }) {
@@ -120,6 +144,16 @@ export function createSeasonBackfill(options: {
   function scope(context: WorkspaceContext) {
     assertWorkspaceContext(context);
     return { teamId: context.teamId, regionId: context.regionId };
+  }
+
+  async function countItems(runId: string, session?: ClientSession): Promise<BackfillCounts> {
+    const counts = { queued: 0, weather: 0, review: 0, saved: 0, skipped: 0 };
+    for await (const row of items.aggregate<{ _id: ItemStatus; count: number }>(
+      [{ $match: { runId } }, { $group: { _id: '$status', count: { $sum: 1 } } }],
+      { session },
+    ))
+      counts[row._id] = row.count;
+    return counts;
   }
 
   async function scan(context: WorkspaceContext, run: Run) {
@@ -286,13 +320,24 @@ export function createSeasonBackfill(options: {
       await options.requireAdmin(context);
       const run = await runs.findOne(scope(context));
       if (!run) return;
-      const counts = { queued: 0, weather: 0, review: 0, saved: 0, skipped: 0 };
-      for await (const row of items.aggregate<{ _id: ItemStatus; count: number }>([
-        { $match: { runId: run._id } },
-        { $group: { _id: '$status', count: { $sum: 1 } } },
-      ]))
-        counts[row._id] = row.count;
-      return { run, counts };
+      return { run, counts: await countItems(run._id) };
+    },
+    async clear(context: WorkspaceContext, runId: string) {
+      await options.withAdminCommit(context, async (session) => {
+        const run = await runs.findOne(
+          { _id: runId, ...scope(context), phase: 'waiting' },
+          { session },
+        );
+        if (!run) return;
+        const counts = await countItems(runId, session);
+        if (!counts.weather && !counts.review && !counts.queued)
+          await runs.updateOne(
+            { _id: runId },
+            { $addToSet: { clearedBy: context.actorUserId } },
+            { session },
+          );
+      });
+      await options.notify(context);
     },
     async page(context: WorkspaceContext, status: 'weather' | 'review', page: number) {
       await options.requireAdmin(context);
@@ -342,6 +387,7 @@ export function createSeasonBackfill(options: {
             { session },
           );
       });
+      if (values.size) await options.notify(context).catch(() => {});
     },
     async retry(context: WorkspaceContext) {
       await options.withAdminCommit(context, async (session) => {
@@ -351,6 +397,11 @@ export function createSeasonBackfill(options: {
           { session },
         );
         if (!run || run.lease) return;
+        if (
+          run.phase === 'waiting' &&
+          !(await items.findOne({ runId: run._id, status: 'review' }, { session }))
+        )
+          return;
         await items.updateMany(
           { runId: run._id, status: { $in: ['review', 'queued'] }, request: { $exists: false } },
           { $set: { status: 'queued', actorUserId: context.actorUserId, availableAt: now() } },
@@ -415,26 +466,29 @@ export function createSeasonBackfill(options: {
         phase = 'failed';
       } finally {
         clearInterval(heartbeat);
-        // Read and release in one transaction so incoming temperatures cannot be lost at idle.
-        await db.client.withSession((session) =>
+        // Keep the outcome and its private notification together across worker restarts.
+        phase = await db.client.withSession((session) =>
           session.withTransaction(async () => {
-            if (
-              phase === 'waiting' &&
-              (await items.findOne({ runId: run._id, status: 'queued' }, { session }))
-            )
-              phase = 'running';
-            await runs.updateOne(
+            const counts = phase === 'running' ? undefined : await countItems(run._id, session);
+            const nextPhase = phase === 'waiting' && counts?.queued ? 'running' : phase;
+            const released = await runs.updateOne(
               owned,
-              {
-                $set: { phase, availableAt },
-                $unset: { lease: '', leaseUntil: '' },
-              },
+              { $set: { phase: nextPhase, availableAt }, $unset: { lease: '', leaseUntil: '' } },
               { session },
             );
+            if (!released.matchedCount) return 'running';
+            if (context?.regionId === run.regionId && counts && nextPhase !== 'running')
+              await options.queueOutcome?.(
+                context,
+                lease,
+                backfillOutcomeText(nextPhase, run.label, counts),
+                session,
+              );
+            return nextPhase;
           }),
         );
       }
-      if (context && phase !== 'running') await options.notify(context);
+      if (context?.regionId === run.regionId && phase !== 'running') await options.notify(context);
     },
   };
 }

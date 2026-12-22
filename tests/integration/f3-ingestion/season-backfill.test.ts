@@ -40,6 +40,16 @@ async function setup() {
     resolve: f.editOptions.resolve,
     requireAdmin: f.contexts.requireAdmin,
     withAdminCommit: f.contexts.withAdminCommit,
+    queueOutcome: (context, transitionId, message, session) =>
+      f.operations.enqueue(
+        context,
+        {
+          operationKey: `season-backfill-outcome:${transitionId}`,
+          type: 'season-backfill-outcome',
+          payloadRef: JSON.stringify({ userId: context.actorUserId, message }),
+        },
+        session,
+      ),
     notify: async () => {
       notifications++;
     },
@@ -77,6 +87,13 @@ async function setup() {
     cycle,
     scanDates,
     notifications: () => notifications,
+    async outcomes() {
+      const jobs = await f.db
+        .collection('operationalJobs')
+        .find({ type: 'season-backfill-outcome' })
+        .toArray();
+      return jobs.map((job) => JSON.parse(job.payloadRef));
+    },
     failScan(value: boolean) {
       failScan = value;
     },
@@ -95,12 +112,22 @@ test('backfill checkpoints after a scan error, collects missing temperature, and
     f.failScan(true);
     await f.cycle(1);
     assert.equal((await f.backfill.summary(f.context))?.run.phase, 'failed');
+    assert.deepEqual(
+      (await f.outcomes()).map((outcome) => outcome.userId),
+      ['UADMIN'],
+    );
+    assert.match((await f.outcomes())[0].message, /paused after an error/);
     f.failScan(false);
     await f.backfill.retry(f.context);
     await f.cycle(5);
     assert.deepEqual(f.scanDates, ['2026-11-22', '2026-11-23', '2026-11-23']);
     const page = await f.backfill.page(f.context, 'weather', 0);
     assert.equal(page.rows.length, 1);
+    assert.ok(
+      (await f.outcomes()).some((outcome) => outcome.message.includes('enter temperatures')),
+    );
+    await f.backfill.clear(f.context, page.run._id);
+    assert.equal((await f.backfill.summary(f.context))?.run.clearedBy, undefined);
     assert.equal(page.rows[0]?.startTime, '05:30');
     assert.equal(page.rows[0]?.target.eventInstanceId, 30);
     assert.equal(f.writes(), 0);
@@ -136,9 +163,16 @@ test('backfill checkpoints after a scan error, collects missing temperature, and
     assert.equal(await f.db.collection('entryRevisions').countDocuments(), 1);
     assert.equal(await f.db.collection('messageOutbox').countDocuments(), 0);
     assert.ok(f.notifications() > 0);
+    const outcomes = await f.outcomes();
+    assert.equal(outcomes.filter((outcome) => outcome.message.includes('is complete')).length, 1);
+    await assert.rejects(f.backfill.clear(f.other, page.run._id), /ADMIN|FORBIDDEN/i);
+    await f.backfill.clear(f.context, page.run._id);
+    assert.deepEqual((await f.backfill.summary(f.context))?.run.clearedBy, ['UADMIN']);
+    assert.equal((await f.backfill.summary(f.context))?.counts.saved, 1);
     await f.backfill.retry(f.context);
     await f.cycle(3);
     assert.equal(f.writes(), 1);
+    assert.deepEqual(await f.outcomes(), outcomes);
   } finally {
     await f.harness.close();
   }

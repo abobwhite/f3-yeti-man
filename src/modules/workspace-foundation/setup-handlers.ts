@@ -13,7 +13,7 @@ import { configurationStatusView, wizardView } from './configuration-wizard/view
 import type { createWorkspaceContextProvider, WorkspaceContext } from './context.ts';
 import type { HomeResult } from './home-results.ts';
 import { requireMember } from './members.ts';
-import { setupHome } from './setup-home.ts';
+import { type AdminHomeStatus, setupHome } from './setup-home.ts';
 
 export function readWizardMetadata(value: string) {
   try {
@@ -50,6 +50,7 @@ export function registerSetupHandlers(options: {
     draft: ConfigurationDraft,
     viewId: string,
   ): Promise<ModalView>;
+  adminStatus?(context: WorkspaceContext): Promise<AdminHomeStatus>;
   adminPanels?: (context: WorkspaceContext) => Promise<Block[]>;
 }) {
   const { app, contexts, configuration, wizard } = options;
@@ -112,6 +113,7 @@ export function registerSetupHandlers(options: {
         last?.status === 'editing' ? last._id : undefined,
         isAdmin ? await options.adminPanels?.(context) : undefined,
         isAdmin ? await options.homeResult?.(context) : undefined,
+        isAdmin ? await options.adminStatus?.(context) : undefined,
       ),
     });
   });

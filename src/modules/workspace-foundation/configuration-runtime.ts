@@ -14,7 +14,7 @@ import type { HomeResult } from './home-results.ts';
 import type { createOperationRepository, Operation } from './operations.ts';
 import type { RegionConnections } from './region-connections.ts';
 import { registerSetupHandlers } from './setup-handlers.ts';
-import { setupHome } from './setup-home.ts';
+import { type AdminHomeStatus, setupHome } from './setup-home.ts';
 import type { createTenantSlackClients } from './tenant-slack.ts';
 export function registerConfigurationRuntime(options: {
   app: App;
@@ -45,6 +45,7 @@ export function registerConfigurationRuntime(options: {
     draft: ConfigurationDraft,
     viewId: string,
   ): Promise<ModalView>;
+  adminStatus?(context: WorkspaceContext): Promise<AdminHomeStatus>;
   adminPanels?: (context: WorkspaceContext) => Promise<Block[]>;
 }) {
   const { app, contexts, configuration, tenantSlack } = options;
@@ -97,7 +98,9 @@ export function registerConfigurationRuntime(options: {
           await options.publishOutcome(
             context,
             draft.status === 'saved'
-              ? `${scope} saved.`
+              ? draft.backfillSeasonId
+                ? `${scope} saved. Your season import will run in the background. Yeti Man will DM you when it finishes or needs attention.`
+                : `${scope} saved.`
               : `${scope} was not saved. ${draft.error ?? 'Reopen the affected settings section to retry.'}`,
             {
               id: draft.operationKey ?? draft._id,
@@ -122,6 +125,8 @@ export function registerConfigurationRuntime(options: {
             draft.status === 'saved' ? 'Configuration saved.' : draft.error,
             draft.status === 'editing' ? draft._id : undefined,
             await options.adminPanels?.(context),
+            undefined,
+            await options.adminStatus?.(context),
           ),
         });
       } catch {
