@@ -6,7 +6,7 @@ import {
   temperatureSnapshotSchema,
 } from '../../shared/temperature-snapshot.ts';
 import type { Entry } from './entry-repository.ts';
-import { nationReferenceSchema } from './nation-reference.ts';
+import { type NationReference, nationReferenceSchema } from './nation-reference.ts';
 import { validateWorkoutReference } from './workout-reference.ts';
 export const nationInputSchema = nationReferenceSchema
   .omit({ identities: true })
@@ -28,6 +28,25 @@ export const nationInputSchema = nationReferenceSchema
     { message: 'F3 Nation App weather provenance must match its source.' },
   );
 export type NationInput = z.infer<typeof nationInputSchema>;
+/** Source aliases retain the accepted provenance while weather and attendance may advance. */
+export function canonicalNationInput(
+  input: NationInput,
+  prior: NationReference | undefined,
+  manual: boolean,
+): NationInput {
+  if (!prior) return input;
+  const next = { ...input, source: prior.source };
+  if (prior.linkOrigin === 'manual') {
+    next.linkOrigin = 'manual';
+    delete next.trustedBotUserId;
+    if (prior.trustedBotUserId) next.trustedBotUserId = prior.trustedBotUserId;
+  }
+  if (!manual && prior.destinationChannelId) next.destinationChannelId = prior.destinationChannelId;
+  delete next.backblastRoute;
+  if (prior.backblastRoute) next.backblastRoute = prior.backblastRoute;
+  return next;
+}
+
 export function nationFacts(
   raw: unknown,
   localAoId: string,

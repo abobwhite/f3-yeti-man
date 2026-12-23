@@ -9,9 +9,18 @@ import {
   type WorkspaceContext,
 } from '../workspace-foundation/context.ts';
 import { matchesNationBackblastRoute } from '../workspace-foundation/f3-nation/backblast-route.ts';
+import {
+  backfillAuditReason,
+  createBackfillRefreshMigration,
+} from './backfill-refresh-migration.ts';
 import { createEntryRepository, type Entry, entrySchema } from './entry-repository.ts';
 import { assertSaveRetryAllowed } from './entry-rules.ts';
-import { nationFacts, nationInputSchema, sameNationFacts } from './nation-entry-rules.ts';
+import {
+  canonicalNationInput,
+  nationFacts,
+  nationInputSchema,
+  sameNationFacts,
+} from './nation-entry-rules.ts';
 import { pointsForTemperature, sumPoints } from './scoring.ts';
 import { fenceOpenSeasons } from './season-fence.ts';
 import { seasonPolicyConfiguration } from './season-policy.ts';
@@ -26,6 +35,7 @@ type Binding = {
   generation: number;
   entryId?: string;
   manual?: boolean;
+  quiet?: boolean;
   nextRefreshAt?: Date;
   refreshLeaseId?: string;
   refreshLeaseUntil?: Date;
@@ -37,6 +47,7 @@ export type ManualNationRefresh = {
   eventInstanceId: number;
   entryId: string;
   refreshLeaseId: string;
+  quiet?: boolean;
 };
 export type NationReadToken = {
   actorUserId?: string;
@@ -99,6 +110,7 @@ export function createNationEntryProvider({
   manual?: boolean;
 }) {
   const bindings = db.collection<Binding>('nationEntryBindings');
+  const upgradeBackfillRefresh = createBackfillRefreshMigration(db, now);
   const entries = createEntryRepository(db),
     seasons = createSeasonRepository(db);
   const scope = (c: WorkspaceContext) => {
@@ -113,6 +125,17 @@ export function createNationEntryProvider({
     if (!foundation.readManualConfiguration) throw new Error('MANUAL_NATION_UNAVAILABLE');
     return foundation.readManualConfiguration(context, revision, session);
   };
+  async function importedEntry(context: WorkspaceContext, entryId: string, session: ClientSession) {
+    return !!(await db.collection('entryRevisions').findOne(
+      {
+        ...scope(context),
+        entryId,
+        version: 1,
+        reason: backfillAuditReason,
+      },
+      { session, projection: { _id: 1 } },
+    ));
+  }
   async function transact<T>(
     context: WorkspaceContext,
     backfill: BackfillWindow | undefined,
@@ -138,8 +161,26 @@ export function createNationEntryProvider({
     }
   }
   return {
+    async suppressAutomaticSummary(
+      context: WorkspaceContext,
+      entryId: string,
+      eventInstanceId: number,
+    ) {
+      const tenant = scope(context);
+      return client.withSession((session) =>
+        session.withTransaction(async () => {
+          await foundation.fenceActive(context, session);
+          const binding = await bindings.findOne(
+            { _id: key(context, eventInstanceId), ...tenant, entryId: z.uuid().parse(entryId) },
+            { session },
+          );
+          return !!binding && (binding.quiet ?? (await importedEntry(context, entryId, session)));
+        }),
+      );
+    },
     /** Advance before remote reads, including no-op reads, so late results cannot overwrite newer reads. */
     async nextManualRefresh(): Promise<ManualNationRefresh | null> {
+      await upgradeBackfillRefresh();
       const row = await bindings.findOneAndUpdate(
         {
           manual: true,
@@ -163,6 +204,7 @@ export function createNationEntryProvider({
             eventInstanceId: row.eventInstanceId,
             entryId: row.entryId,
             refreshLeaseId: row.refreshLeaseId,
+            ...(row.quiet ? { quiet: true } : {}),
           }
         : null;
     },
@@ -411,28 +453,22 @@ export function createNationEntryProvider({
               ))
           )
             throw new Error('SOURCE_CONFIGURATION_CHANGED');
-          const lockedRead = await bindings.updateOne(
+          const lockedRead = await bindings.findOneAndUpdate(
             { _id: key(context, input.eventInstanceId), ...tenant, generation: read.generation },
             { $inc: { commitFence: 1 } },
-            { session },
+            { session, returnDocument: 'before' },
           );
-          if (lockedRead.matchedCount !== 1) throw new Error('STALE_NATION_READ');
+          if (!lockedRead) throw new Error('STALE_NATION_READ');
           await fenceSource(session);
           if ((before?.version ?? 0) !== read.version) throw new Error('VERSION_CONFLICT');
           if (before?.status === 'archived')
             return { status: 'archived' as const, entryId: before.entryId };
           if (backfill && before) return { status: 'unchanged' as const, entryId: before.entryId };
-          const canonicalInput = { ...input };
-          if (before?.nationReference) {
-            canonicalInput.source = before.nationReference.source;
-            if (before.nationReference.linkOrigin === 'manual')
-              canonicalInput.linkOrigin = 'manual';
-            if (!manual && before.nationReference.destinationChannelId)
-              canonicalInput.destinationChannelId = before.nationReference.destinationChannelId;
-            delete canonicalInput.backblastRoute;
-            if (before.nationReference.backblastRoute)
-              canonicalInput.backblastRoute = before.nationReference.backblastRoute;
-          }
+          const quiet =
+            !!backfill ||
+            (lockedRead.quiet ??
+              (!!before && (await importedEntry(context, before.entryId, session))));
+          const canonicalInput = canonicalNationInput(input, before?.nationReference, manual);
           if (
             canonicalInput.destinationChannelId &&
             !(
@@ -572,11 +608,11 @@ export function createNationEntryProvider({
             after,
             receipt,
             backfill
-              ? 'Season backfill from F3 Nation App'
+              ? backfillAuditReason
               : manual
                 ? 'Explicit F3 Nation App fact adoption'
                 : 'Automatic F3 Nation App weather/actual-attendance synchronization',
-            backfill
+            quiet
               ? undefined
               : (facts.nationReference.destinationChannelId ?? input.source.channelId),
             sourceEntry ? undefined : source,
@@ -588,7 +624,8 @@ export function createNationEntryProvider({
             {
               $set: {
                 entryId,
-                ...(!backfill && facts.nationReference.linkOrigin === 'manual'
+                quiet,
+                ...(facts.nationReference.linkOrigin === 'manual'
                   ? { manual: true, nextRefreshAt: new Date(now().getTime() + 300000) }
                   : {}),
               },
