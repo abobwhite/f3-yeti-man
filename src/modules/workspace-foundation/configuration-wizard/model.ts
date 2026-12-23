@@ -50,6 +50,7 @@ export const wizardSchema = z.object({
   mode: z.enum(['initial-setup', 'standalone', 'view-only']).default('initial-setup'),
   group: z.enum(['region', 'aos', 'seasons', 'scoring', 'integrations']).optional(),
   selectedSeasonId: z.uuid().optional(),
+  backfillSeasonId: z.uuid().optional(),
   admins: z
     .object({ adminUserIds: z.array(z.string()), expectedRevision: z.number().int().nonnegative() })
     .optional(),

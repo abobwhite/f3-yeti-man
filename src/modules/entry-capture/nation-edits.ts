@@ -9,7 +9,11 @@ import {
 } from '../workspace-foundation/f3-nation/weather-write.ts';
 import type { NationInput } from './nation-capture.ts';
 import type { createNationEditRepository, NationEditRequest } from './nation-edit-repository.ts';
-import { nationEditFailureCode, nationFactFingerprint } from './nation-edit-rules.ts';
+import {
+  canFillMissingNationTemperature,
+  nationEditFailureCode,
+  nationFactFingerprint,
+} from './nation-edit-rules.ts';
 import type { NationTarget, NationWorkout, NationWorkouts } from './nation-target.ts';
 
 function acceptedInput(workout: NationWorkout): NationInput {
@@ -74,13 +78,16 @@ export function createNationEdits(options: {
     workout: NationWorkout,
     operationId: string,
     temperatureF?: number,
+    backfill = false,
   ) {
     if (
       workout.weather.status === 'available' &&
-      (temperatureF === undefined || temperatureF === workout.weather.temperatureF)
+      (backfill || temperatureF === undefined || temperatureF === workout.weather.temperatureF)
     )
       return { input: acceptedInput(workout), writeInput: undefined };
     if (temperatureF === undefined) throw new Error('NATION_WEATHER_REQUIRED');
+    if (backfill && !canFillMissingNationTemperature(workout.weather))
+      throw Error('BACKFILL_WEATHER_UNUSABLE');
     const writeInput = await addition(context, workout, temperatureF, operationId);
     return { input: proposedInput(workout, writeInput), writeInput };
   }
@@ -101,13 +108,15 @@ export function createNationEdits(options: {
       await options.authorizeLocal(context);
       const workout = await options.workouts.load(context, target),
         operationId = randomUUID();
-      const { input } = await plan(context, workout, operationId, temperatureF);
+      const backfill = target.kind === 'direct' ? target.backfill : undefined;
+      const { input } = await plan(context, workout, operationId, temperatureF, !!backfill);
       const impact = await options.ledger.preflight(
         context,
         input,
         workout.read,
         workout.config.revision,
         workout.fence,
+        backfill,
       );
       const request: NationEditRequest = {
         operationId,
@@ -150,6 +159,8 @@ export function createNationEdits(options: {
         const context = await options.resolve(row.teamId, row.actorUserId);
         if (context.regionId !== row.regionId) throw new Error('SOURCE_TENANT_MAPPING_CHANGED');
         await options.authorizeLocal(context);
+        const backfill = row.target.kind === 'direct' ? row.target.backfill : undefined;
+        if (backfill && row.remoteStarted) await options.workouts.load(context, row.target, true);
         if (!row.remoteComplete && row.remoteStarted) {
           if (!row.writeInput) throw new Error('NATION_WRITE_UNCERTAIN');
           await options.writer.recover(row.writeInput);
@@ -165,13 +176,20 @@ export function createNationEdits(options: {
             workout.weatherFingerprint !== row.weatherFingerprint
           )
             throw new Error('REVIEW_CURRENT_NATION_FACTS');
-          const planned = await plan(context, workout, row.operationId, row.temperatureF);
+          const planned = await plan(
+            context,
+            workout,
+            row.operationId,
+            row.temperatureF,
+            !!backfill,
+          );
           await options.ledger.preflight(
             context,
             planned.input,
             workout.read,
             row.configurationRevision,
             workout.fence,
+            backfill,
           );
           if (planned.writeInput) {
             await options.repository.writing(row, planned.writeInput);
@@ -222,6 +240,7 @@ export function createNationEdits(options: {
             await current.accepted?.(entryId, session);
             await options.repository.accepted(row, entryId, session);
           },
+          backfill,
         );
         await options.repository.finish(
           row,

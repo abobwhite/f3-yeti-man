@@ -9,6 +9,9 @@ export const nationTargetSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('source'), ...ref, version: z.number().int().positive() }),
   z.object({
     kind: z.literal('direct'),
+    backfill: z
+      .object({ runId: z.uuid(), seasonId: z.uuid(), cutoff: z.iso.datetime() })
+      .optional(),
     channelId: z.string().regex(/^C[A-Z0-9]+$/),
     eventInstanceId: f3Id,
     regionId: f3Id,

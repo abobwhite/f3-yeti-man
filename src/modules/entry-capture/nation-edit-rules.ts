@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { jsonFingerprint } from '../../shared/json-fingerprint.ts';
+import type { NationWeatherRead } from '../../shared/nation-weather.ts';
 import { scoringTemperature } from '../../shared/temperature-snapshot.ts';
 
 export function parseNationTemperature(raw: unknown): number {
@@ -13,6 +14,12 @@ export function parseNationTemperature(raw: unknown): number {
   const value = Number(text);
   scoringTemperature(value);
   return value === 0 ? 0 : value;
+}
+export function canFillMissingNationTemperature(weather: NationWeatherRead) {
+  return (
+    weather.status === 'review' &&
+    (weather.reason === 'MISSING' || weather.reason === 'UNAVAILABLE')
+  );
 }
 export function nationFactFingerprint(value: { fetchedAt?: Date; [key: string]: unknown }): string {
   const { fetchedAt: _time, ...facts } = value;

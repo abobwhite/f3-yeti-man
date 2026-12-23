@@ -3,6 +3,7 @@ import { defaultCallbackFailure } from '@slack/oauth';
 import { WebClient } from '@slack/web-api';
 import { config } from 'dotenv';
 import { Router } from 'express';
+import { z } from 'zod';
 import { createDevConfigurationSeed, loadDevSeed } from './dev/configuration-seed.ts';
 import { registerAdminBrowser } from './modules/entry-capture/admin-browser.ts';
 import { createBrowserState } from './modules/entry-capture/browser-state.ts';
@@ -74,6 +75,11 @@ import {
 import { createSourceInbox, provisionIngestionIndexes } from './modules/f3-ingestion/inbox.ts';
 import { createManualLinkRefresh } from './modules/f3-ingestion/manual-link-refresh.ts';
 import { createManualNationWorkouts } from './modules/f3-ingestion/manual-workouts.ts';
+import {
+  createSeasonBackfill,
+  provisionSeasonBackfillIndexes,
+} from './modules/f3-ingestion/season-backfill.ts';
+import { registerSeasonBackfillRuntime } from './modules/f3-ingestion/season-backfill-runtime.ts';
 import { createAutomationDrafts } from './modules/reporting/automation-drafts.ts';
 import { createAutomationEngine } from './modules/reporting/automation-engine.ts';
 import { registerAutomationRuntime } from './modules/reporting/automation-runtime.ts';
@@ -225,6 +231,7 @@ try {
     .createIndexes([{ key: { expiresAt: 1 }, expireAfterSeconds: 0 }]);
   await provisionEntryIndexes(database.db);
   await provisionIngestionIndexes(database.db);
+  await provisionSeasonBackfillIndexes(database.db);
   await provisionSourceResultIndexes(database.db);
   await provisionScoreGenerationIndexes(database.db);
   await provisionMessageViewIndexes(database.db);
@@ -587,6 +594,7 @@ operationHandlers['home-refresh'] = async (job) => {
         draft?.status === 'editing' ? draft._id : undefined,
         isAdmin ? await adminPanelBlocks(context, page, status.ready) : [],
         isAdmin ? await homeResults.read(context) : undefined,
+        isAdmin ? await backfillHome(context) : undefined,
       );
     },
     (view) =>
@@ -865,6 +873,7 @@ export const automaticIngestion = createAutomaticIngestion({
   slack: nationSlack,
 });
 receiveNationMessage = automaticIngestion.receive;
+let stopBackfill: (() => Promise<void>) | undefined;
 let stopIngestion: (() => Promise<void>) | undefined;
 let stopSourceResults: (() => Promise<void>) | undefined;
 
@@ -904,6 +913,7 @@ const manualNationWorkouts = createManualNationWorkouts({
   assertActive: workspaceContexts.assertActive,
   slack: nationSlack,
   begin: manualNationLedger.begin,
+  authorizeBackfill: (...args) => seasonBackfill.authorize(...args),
 });
 async function writerFor(input: WeatherAddition) {
   const context = await workspaceContexts.resolveWorkspaceContext({
@@ -934,6 +944,33 @@ export const nationEdits = createNationEdits({
   authorizeLocal: authorizeNationMember,
   assertActive: workspaceContexts.assertActive,
   resolveNationActor,
+});
+const seasonBackfill = createSeasonBackfill({
+  db: database.db,
+  configuration,
+  api: regionConnections.client,
+  edits: nationEdits,
+  resolve: (teamId, actorUserId) =>
+    workspaceContexts.resolveWorkspaceContext({ teamId, actorUserId, appId }),
+  requireAdmin: workspaceContexts.requireAdmin,
+  withAdminCommit: workspaceContexts.withAdminCommit,
+  queueOutcome: (context, transitionId, message, session) =>
+    operations.enqueue(
+      context,
+      {
+        operationKey: `season-backfill-outcome:${transitionId}`,
+        type: 'season-backfill-outcome',
+        payloadRef: JSON.stringify({ userId: context.actorUserId, message }),
+      },
+      session,
+    ),
+  notify: queueHome,
+});
+const backfillHome = registerSeasonBackfillRuntime({
+  app,
+  backfill: seasonBackfill,
+  resolve: (teamId, actorUserId) =>
+    workspaceContexts.resolveWorkspaceContext({ teamId, actorUserId, appId }),
 });
 const nationEditor = registerNationEditRuntime({
   authorizeLocal: authorizeNationMember,
@@ -991,6 +1028,57 @@ const privateReceiptSlack = new WebClient(undefined, {
   retryConfig: { retries: 0 },
   rejectRateLimitedCalls: true,
 });
+operationHandlers['season-backfill-outcome'] = async (job) => {
+  const { userId, message } = z
+    .object({
+      userId: z.string().regex(/^[UW][A-Z0-9]+$/),
+      message: z.string().min(1).max(400),
+    })
+    .parse(JSON.parse(job.payloadRef));
+  const context = await workspaceContexts.resolveWorkspaceContext({
+    teamId: job.teamId,
+    actorUserId: userId,
+    appId,
+  });
+  if (context.regionId !== job.regionId)
+    return { status: 'failed', resultCode: 'BACKFILL_OUTCOME_FORBIDDEN' };
+  await workspaceContexts.requireAdmin(context);
+  await requireMember(
+    context,
+    userId,
+    await tenantSlack.channels(context),
+    workspaceContexts.assertActive,
+  );
+  const token = await tenantSlack.token(context.teamId);
+  const wait = await operations.reserveDeliverySlot(job, new Date(), 1100);
+  if (wait > 0) return { status: 'pending', resultCode: 'BACKFILL_DM_WAIT', retryAfterMs: wait };
+  if (!(await operations.markSending(job)))
+    return { status: 'failed', resultCode: 'BACKFILL_DM_LEASE_LOST' };
+  try {
+    const result = await privateReceiptSlack.chat.postMessage({
+      token,
+      channel: userId,
+      text: message,
+      mrkdwn: false,
+      unfurl_links: false,
+      unfurl_media: false,
+    });
+    if (!result.ok || !result.channel?.startsWith('D') || !result.ts)
+      return { status: 'uncertain', resultCode: 'BACKFILL_DM_OUTCOME_UNKNOWN' };
+    return { status: 'succeeded', resultCode: 'BACKFILL_DM_SENT', resultRef: result.ts };
+  } catch (error) {
+    const seconds =
+      typeof error === 'object' && error !== null && 'retryAfter' in error
+        ? Number(error.retryAfter)
+        : NaN;
+    if (Number.isFinite(seconds) && seconds > 0) {
+      const retryAfterMs = Math.min(300_000, Math.ceil(seconds * 1000));
+      await operations.deferDeliverySlot(job, new Date(Date.now() + retryAfterMs));
+      return { status: 'pending', resultCode: 'SLACK_RATE_LIMITED', retryAfterMs };
+    }
+    return { status: 'uncertain', resultCode: 'BACKFILL_DM_OUTCOME_UNKNOWN' };
+  }
+};
 export const privateReceipts = createPrivateReceiptDelivery({
   repository: createPrivateReceiptRepository(database.db),
   resolve: (row) =>
@@ -1250,6 +1338,7 @@ export function stopApp(): Promise<void> {
     const workers = [
       stopSummaries,
       stopIngestion,
+      stopBackfill,
       stopNationEdits,
       stopManualLinkRefresh,
       stopSourceResults,
@@ -1320,6 +1409,8 @@ operationHandlers['configuration-save'] = registerConfigurationRuntime({
   contexts: workspaceContexts,
   configuration,
   adminPanels: adminPanelBlocks,
+  startBackfill: seasonBackfill.start,
+  adminStatus: backfillHome,
   homeResult: homeResults.read,
   publishHome: queueHome,
   publishOutcome: publishAdminOutcome,
@@ -1412,6 +1503,9 @@ try {
   );
   stopNationEdits = startSummaryWorker(nationEdits.runOnce, () =>
     app.logger.info('F3 Nation App edit retained for recovery.'),
+  );
+  stopBackfill = startSummaryWorker(seasonBackfill.runOnce, () =>
+    app.logger.info('Season backfill retained for recovery.'),
   );
   stopIngestion = startSummaryWorker(automaticIngestion.runOnce, () =>
     app.logger.error('Automatic capture retry pending.'),

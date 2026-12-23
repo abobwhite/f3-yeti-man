@@ -5,6 +5,7 @@ import type { ReadyConfiguration } from '../workspace-foundation/configuration.t
 import {
   assertAutomationContext,
   assertWorkspaceContext,
+  type createWorkspaceContextProvider,
   type WorkspaceContext,
 } from '../workspace-foundation/context.ts';
 import { matchesNationBackblastRoute } from '../workspace-foundation/f3-nation/backblast-route.ts';
@@ -47,6 +48,27 @@ export type NationReadToken = {
   version: number;
   identities: NonNullable<Entry['nationReference']>['identities'];
 };
+type BackfillWindow = { seasonId: string; cutoff: string };
+
+function validateBackfill(
+  window: BackfillWindow | undefined,
+  manual: boolean,
+  input: { regionId: number; source: { messageTs: string } },
+  seasonId: string,
+  workoutStart: Date,
+  configuredRegion: number,
+) {
+  if (!window) return;
+  if (
+    !manual ||
+    seasonId !== window.seasonId ||
+    input.regionId !== configuredRegion ||
+    workoutStart.getTime() > Date.parse(window.cutoff) ||
+    Number(input.source.messageTs) * 1000 > Date.parse(window.cutoff)
+  )
+    throw new Error('BACKFILL_OUTSIDE_WINDOW');
+}
+
 type Foundation = {
   fenceActive(context: WorkspaceContext, session: ClientSession): Promise<void>;
   readIngestionConfiguration(
@@ -59,6 +81,7 @@ type Foundation = {
     revision?: number,
     session?: ClientSession,
   ): Promise<ReadyConfiguration>;
+  withAdminCommit?: ReturnType<typeof createWorkspaceContextProvider>['withAdminCommit'];
   authorizeManual?(context: WorkspaceContext): Promise<void>;
   readScoringPolicy?: PolicyReader;
 };
@@ -90,6 +113,23 @@ export function createNationEntryProvider({
     if (!foundation.readManualConfiguration) throw new Error('MANUAL_NATION_UNAVAILABLE');
     return foundation.readManualConfiguration(context, revision, session);
   };
+  async function transact<T>(
+    context: WorkspaceContext,
+    backfill: BackfillWindow | undefined,
+    work: (session: ClientSession) => Promise<T>,
+    maxCommitTimeMS?: number,
+  ) {
+    if (backfill) {
+      if (!foundation.withAdminCommit) throw Error('BACKFILL_NOT_AUTHORIZED');
+      return foundation.withAdminCommit(context, work);
+    }
+    return client.withSession((session) =>
+      session.withTransaction(
+        () => work(session),
+        maxCommitTimeMS === undefined ? undefined : { maxCommitTimeMS },
+      ),
+    );
+  }
   async function authorize(context: WorkspaceContext) {
     scope(context);
     if (manual) {
@@ -207,6 +247,7 @@ export function createNationEntryProvider({
       read: NationReadToken,
       revision: number,
       fence: (session: ClientSession) => Promise<void>,
+      backfill?: BackfillWindow,
     ) {
       if (!manual) throw new Error('MANUAL_CONTEXT_REQUIRED');
       await authorize(context);
@@ -219,69 +260,83 @@ export function createNationEntryProvider({
         read.eventInstanceId !== input.eventInstanceId
       )
         throw new Error('STALE_NATION_READ');
-      const session = client.startSession();
-      try {
-        return await session.withTransaction(async () => {
-          await foundation.fenceActive(context, session);
-          const config = await configuration(context, revision, session);
-          if (config.scoringUpdate) throw new Error('SCORING_UPDATE_IN_PROGRESS');
-          const binding = await bindings.findOne(
-            { _id: key(context, input.eventInstanceId), ...tenant },
-            { session },
-          );
-          if (binding?.generation !== read.generation) throw new Error('STALE_NATION_READ');
-          const before = read.entryId ? await entries.get(context, read.entryId, session) : null;
-          if ((before?.version ?? 0) !== read.version) throw new Error('VERSION_CONFLICT');
-          if (before?.status === 'archived') throw new Error('ENTRY_ARCHIVED');
-          const ao = config.aos.find(
-            (a) =>
-              a.active &&
-              a.f3NationAoId === input.aoId &&
-              input.regionId === config.f3NationRegionId,
-          );
-          const facts = nationFacts(
-            input,
-            ao?.aoId ?? `nation:${input.regionId}:${input.aoId}`,
-            config.timezone,
-            now(),
-          );
-          const season = await seasons.byDate(
-            context.teamId,
-            context.regionId,
-            facts.workoutReference.localDate,
-            session,
-          );
-          if (!season) throw new Error('WORKOUT_OUTSIDE_CONFIGURED_SEASONS');
-          if (season.timezone !== config.timezone) throw new Error('WORKOUT_TIMEZONE_CONFLICT');
-          const migrated = await migrateSeasonPolicy(
-            db,
-            context,
-            season,
-            config,
-            session,
-            foundation.readScoringPolicy,
-          );
-          await fenceOpenSeasons(
-            seasons,
-            context,
-            [season.seasonId, ...(before ? [before.seasonId] : [])],
-            session,
-            async () => {},
-          );
-          await fence(session);
-          const policy = seasonPolicyConfiguration(config, migrated.scoring);
-          return {
-            temperatureF: facts.temperatureSnapshot.temperatureF,
-            scoringTemperatureF: facts.temperatureF,
-            paxUserIds: facts.paxUserIds,
-            pointsPerPax: pointsForTemperature(facts.temperatureF, policy.scoringBands),
-            before,
-            facts,
-          };
-        });
-      } finally {
-        await session.endSession();
-      }
+      return transact(context, backfill, async (session) => {
+        await foundation.fenceActive(context, session);
+        const config = await configuration(context, revision, session);
+        if (config.scoringUpdate) throw new Error('SCORING_UPDATE_IN_PROGRESS');
+        const binding = await bindings.findOne(
+          { _id: key(context, input.eventInstanceId), ...tenant },
+          { session },
+        );
+        if (binding?.generation !== read.generation) throw new Error('STALE_NATION_READ');
+        const before = read.entryId ? await entries.get(context, read.entryId, session) : null;
+        if ((before?.version ?? 0) !== read.version) throw new Error('VERSION_CONFLICT');
+        if (before?.status === 'archived') throw new Error('ENTRY_ARCHIVED');
+        if (backfill && before) throw new Error('NATION_ENTRY_ALREADY_EXISTS');
+        const ao = config.aos.find(
+          (a) =>
+            a.active && a.f3NationAoId === input.aoId && input.regionId === config.f3NationRegionId,
+        );
+        const facts = nationFacts(
+          input,
+          ao?.aoId ?? `nation:${input.regionId}:${input.aoId}`,
+          config.timezone,
+          now(),
+        );
+        if (backfill) {
+          const collision =
+            (await entries.bySource(
+              context,
+              { ...input.source, role: 'backblast', qUserIds: facts.sourceQUserIds },
+              session,
+            )) ?? (await entries.byReference(context, facts.workoutReference, session));
+          if (collision)
+            throw Error(
+              collision.status === 'archived' ? 'ENTRY_ARCHIVED' : 'NATION_ALREADY_LINKED',
+            );
+        }
+        const season = await seasons.byDate(
+          context.teamId,
+          context.regionId,
+          facts.workoutReference.localDate,
+          session,
+        );
+        if (!season) throw new Error('WORKOUT_OUTSIDE_CONFIGURED_SEASONS');
+        validateBackfill(
+          backfill,
+          manual,
+          input,
+          season.seasonId,
+          facts.workoutReference.startAtUtc,
+          config.f3NationRegionId,
+        );
+        if (season.timezone !== config.timezone) throw new Error('WORKOUT_TIMEZONE_CONFLICT');
+        const migrated = await migrateSeasonPolicy(
+          db,
+          context,
+          season,
+          config,
+          session,
+          foundation.readScoringPolicy,
+        );
+        await fenceOpenSeasons(
+          seasons,
+          context,
+          [season.seasonId, ...(before ? [before.seasonId] : [])],
+          session,
+          async () => {},
+        );
+        await fence(session);
+        const policy = seasonPolicyConfiguration(config, migrated.scoring);
+        return {
+          temperatureF: facts.temperatureSnapshot.temperatureF,
+          scoringTemperatureF: facts.temperatureF,
+          paxUserIds: facts.paxUserIds,
+          pointsPerPax: pointsForTemperature(facts.temperatureF, policy.scoringBands),
+          before,
+          facts,
+        };
+      });
     },
     async accept(
       context: WorkspaceContext,
@@ -290,6 +345,7 @@ export function createNationEntryProvider({
       revision: number,
       fenceSource: (session: ClientSession) => Promise<void>,
       accepted?: (entryId: string, session: ClientSession) => Promise<void>,
+      backfill?: BackfillWindow,
     ) {
       const tenant = scope(context),
         input = nationInputSchema.parse(raw);
@@ -302,240 +358,248 @@ export function createNationEntryProvider({
         input.eventInstanceId !== read.eventInstanceId
       )
         throw new Error('STALE_NATION_READ');
-      const session = client.startSession();
       const deadline = Date.now() + 10000;
       let attempts = 0;
-      try {
-        return await session.withTransaction(
-          async () => {
-            assertSaveRetryAllowed(++attempts, deadline, Date.now());
-            await foundation.fenceActive(context, session);
-            const config = await configuration(context, revision, session);
-            const before = read.entryId ? await entries.get(context, read.entryId, session) : null;
-            const manualLink =
-              input.linkOrigin === 'manual' &&
-              (manual || before?.nationReference?.linkOrigin === 'manual');
-            if (config.scoringUpdate) throw new Error('SCORING_UPDATE_IN_PROGRESS');
-            if (!manualLink && input.trustedBotUserId !== config.trustedF3BotUserId)
-              throw new Error('SOURCE_CONFIGURATION_CHANGED');
-            const ao = config.aos.find(
-              (a) =>
-                a.active &&
-                a.f3NationAoId === input.aoId &&
-                input.regionId === config.f3NationRegionId,
-            );
-            if (
-              !(
-                manualLink &&
-                (config.aos.some((a) => a.active && a.channelId === input.source.channelId) ||
-                  (!!input.destinationChannelId &&
-                    (input.destinationChannelId === config.downrangeChannelId ||
-                      config.aos.some(
-                        (a) => a.active && a.channelId === input.destinationChannelId,
-                      ))))
-              ) &&
-              input.source.channelId !== config.downrangeChannelId &&
-              (!ao ||
-                (ao.channelId !== input.source.channelId &&
-                  !(
-                    matchesNationBackblastRoute(
-                      config,
-                      input.source.channelId,
-                      input.backblastRoute,
-                    ) && input.backblastRoute?.aoId === input.aoId
-                  )))
-            )
-              throw new Error('SOURCE_CONFIGURATION_CHANGED');
-            if (
-              input.destinationChannelId &&
-              (!manualLink ||
+      return transact(
+        context,
+        backfill,
+        async (session) => {
+          assertSaveRetryAllowed(++attempts, deadline, Date.now());
+          await foundation.fenceActive(context, session);
+          const config = await configuration(context, revision, session);
+          const before = read.entryId ? await entries.get(context, read.entryId, session) : null;
+          const manualLink =
+            input.linkOrigin === 'manual' &&
+            (manual || before?.nationReference?.linkOrigin === 'manual');
+          if (config.scoringUpdate) throw new Error('SCORING_UPDATE_IN_PROGRESS');
+          if (!manualLink && input.trustedBotUserId !== config.trustedF3BotUserId)
+            throw new Error('SOURCE_CONFIGURATION_CHANGED');
+          const ao = config.aos.find(
+            (a) =>
+              a.active &&
+              a.f3NationAoId === input.aoId &&
+              input.regionId === config.f3NationRegionId,
+          );
+          if (
+            !(
+              manualLink &&
+              (config.aos.some((a) => a.active && a.channelId === input.source.channelId) ||
+                (!!input.destinationChannelId &&
+                  (input.destinationChannelId === config.downrangeChannelId ||
+                    config.aos.some(
+                      (a) => a.active && a.channelId === input.destinationChannelId,
+                    ))))
+            ) &&
+            input.source.channelId !== config.downrangeChannelId &&
+            (!ao ||
+              (ao.channelId !== input.source.channelId &&
                 !(
-                  config.downrangeChannelId === input.destinationChannelId ||
-                  config.aos.some((a) => a.active && a.channelId === input.destinationChannelId)
-                ))
-            )
-              throw new Error('SOURCE_CONFIGURATION_CHANGED');
-            const lockedRead = await bindings.updateOne(
-              { _id: key(context, input.eventInstanceId), ...tenant, generation: read.generation },
-              { $inc: { commitFence: 1 } },
-              { session },
-            );
-            if (lockedRead.matchedCount !== 1) throw new Error('STALE_NATION_READ');
-            await fenceSource(session);
-            if ((before?.version ?? 0) !== read.version) throw new Error('VERSION_CONFLICT');
-            if (before?.status === 'archived')
-              return { status: 'archived' as const, entryId: before.entryId };
-            const canonicalInput = { ...input };
-            if (before?.nationReference) {
-              canonicalInput.source = before.nationReference.source;
-              if (before.nationReference.linkOrigin === 'manual')
-                canonicalInput.linkOrigin = 'manual';
-              if (!manual && before.nationReference.destinationChannelId)
-                canonicalInput.destinationChannelId = before.nationReference.destinationChannelId;
-              delete canonicalInput.backblastRoute;
-              if (before.nationReference.backblastRoute)
-                canonicalInput.backblastRoute = before.nationReference.backblastRoute;
-            }
-            if (
-              canonicalInput.destinationChannelId &&
+                  matchesNationBackblastRoute(
+                    config,
+                    input.source.channelId,
+                    input.backblastRoute,
+                  ) && input.backblastRoute?.aoId === input.aoId
+                )))
+          )
+            throw new Error('SOURCE_CONFIGURATION_CHANGED');
+          if (
+            input.destinationChannelId &&
+            (!manualLink ||
               !(
-                config.downrangeChannelId === canonicalInput.destinationChannelId ||
-                config.aos.some(
-                  (a) => a.active && a.channelId === canonicalInput.destinationChannelId,
-                )
+                config.downrangeChannelId === input.destinationChannelId ||
+                config.aos.some((a) => a.active && a.channelId === input.destinationChannelId)
+              ))
+          )
+            throw new Error('SOURCE_CONFIGURATION_CHANGED');
+          const lockedRead = await bindings.updateOne(
+            { _id: key(context, input.eventInstanceId), ...tenant, generation: read.generation },
+            { $inc: { commitFence: 1 } },
+            { session },
+          );
+          if (lockedRead.matchedCount !== 1) throw new Error('STALE_NATION_READ');
+          await fenceSource(session);
+          if ((before?.version ?? 0) !== read.version) throw new Error('VERSION_CONFLICT');
+          if (before?.status === 'archived')
+            return { status: 'archived' as const, entryId: before.entryId };
+          if (backfill && before) return { status: 'unchanged' as const, entryId: before.entryId };
+          const canonicalInput = { ...input };
+          if (before?.nationReference) {
+            canonicalInput.source = before.nationReference.source;
+            if (before.nationReference.linkOrigin === 'manual')
+              canonicalInput.linkOrigin = 'manual';
+            if (!manual && before.nationReference.destinationChannelId)
+              canonicalInput.destinationChannelId = before.nationReference.destinationChannelId;
+            delete canonicalInput.backblastRoute;
+            if (before.nationReference.backblastRoute)
+              canonicalInput.backblastRoute = before.nationReference.backblastRoute;
+          }
+          if (
+            canonicalInput.destinationChannelId &&
+            !(
+              config.downrangeChannelId === canonicalInput.destinationChannelId ||
+              config.aos.some(
+                (a) => a.active && a.channelId === canonicalInput.destinationChannelId,
               )
             )
-              throw new Error('SOURCE_CONFIGURATION_CHANGED');
-            const facts = nationFacts(
-              canonicalInput,
-              ao?.aoId ?? `nation:${input.regionId}:${input.aoId}`,
-              config.timezone,
-              now(),
-            );
-            let season = await seasons.byDate(
-              context.teamId,
-              context.regionId,
-              facts.workoutReference.localDate,
-              session,
-            );
-            if (!season) throw new Error('WORKOUT_OUTSIDE_CONFIGURED_SEASONS');
-            if (season.timezone !== config.timezone) throw new Error('WORKOUT_TIMEZONE_CONFLICT');
-            const migrated = await migrateSeasonPolicy(
-              db,
-              context,
-              season,
-              config,
-              session,
-              foundation.readScoringPolicy,
-            );
-            season = migrated;
-            await fenceOpenSeasons(
-              seasons,
-              context,
-              [season.seasonId, ...(manual && before ? [before.seasonId] : [])],
-              session,
-              async () => {},
-            );
-            const policy = seasonPolicyConfiguration(config, migrated.scoring);
-            if (
-              before &&
-              !manual &&
-              (!before.nationReference ||
-                before.nationReference.eventInstanceId !== input.eventInstanceId)
-            )
-              return { status: 'manual-review' as const, entryId: before.entryId };
-            if (
-              before &&
-              !manual &&
-              (before.seasonId !== season.seasonId ||
-                before.workoutReference.startAtUtc.getTime() !==
-                  facts.workoutReference.startAtUtc.getTime() ||
-                before.workoutReference.aoId !== facts.workoutReference.aoId)
-            )
-              return { status: 'reference-review' as const, entryId: before.entryId };
-            const source = {
-              ...input.source,
-              role: 'backblast' as const,
-              qUserIds: facts.sourceQUserIds,
+          )
+            throw new Error('SOURCE_CONFIGURATION_CHANGED');
+          const facts = nationFacts(
+            canonicalInput,
+            ao?.aoId ?? `nation:${input.regionId}:${input.aoId}`,
+            config.timezone,
+            now(),
+          );
+          let season = await seasons.byDate(
+            context.teamId,
+            context.regionId,
+            facts.workoutReference.localDate,
+            session,
+          );
+          if (!season) throw new Error('WORKOUT_OUTSIDE_CONFIGURED_SEASONS');
+          validateBackfill(
+            backfill,
+            manual,
+            input,
+            season.seasonId,
+            facts.workoutReference.startAtUtc,
+            config.f3NationRegionId,
+          );
+          if (season.timezone !== config.timezone) throw new Error('WORKOUT_TIMEZONE_CONFLICT');
+          const migrated = await migrateSeasonPolicy(
+            db,
+            context,
+            season,
+            config,
+            session,
+            foundation.readScoringPolicy,
+          );
+          season = migrated;
+          await fenceOpenSeasons(
+            seasons,
+            context,
+            [season.seasonId, ...(manual && before ? [before.seasonId] : [])],
+            session,
+            async () => {},
+          );
+          const policy = seasonPolicyConfiguration(config, migrated.scoring);
+          if (
+            before &&
+            !manual &&
+            (!before.nationReference ||
+              before.nationReference.eventInstanceId !== input.eventInstanceId)
+          )
+            return { status: 'manual-review' as const, entryId: before.entryId };
+          if (
+            before &&
+            !manual &&
+            (before.seasonId !== season.seasonId ||
+              before.workoutReference.startAtUtc.getTime() !==
+                facts.workoutReference.startAtUtc.getTime() ||
+              before.workoutReference.aoId !== facts.workoutReference.aoId)
+          )
+            return { status: 'reference-review' as const, entryId: before.entryId };
+          const source = {
+            ...input.source,
+            role: 'backblast' as const,
+            qUserIds: facts.sourceQUserIds,
+          };
+          const sourceEntry = await entries.bySource(context, source, session);
+          const collision =
+            sourceEntry ?? (await entries.byReference(context, facts.workoutReference, session));
+          if (collision && collision.entryId !== before?.entryId) {
+            // Retain manual/archive identity; accepting a F3 Nation App snapshot requires explicit adoption.
+            return {
+              status:
+                collision.status === 'archived'
+                  ? ('archived' as const)
+                  : ('manual-review' as const),
+              entryId: collision.entryId,
             };
-            const sourceEntry = await entries.bySource(context, source, session);
-            const collision =
-              sourceEntry ?? (await entries.byReference(context, facts.workoutReference, session));
-            if (collision && collision.entryId !== before?.entryId) {
-              // Retain manual/archive identity; accepting a F3 Nation App snapshot requires explicit adoption.
-              return {
-                status:
-                  collision.status === 'archived'
-                    ? ('archived' as const)
-                    : ('manual-review' as const),
-                entryId: collision.entryId,
-              };
+          }
+          if (!before && !facts.paxUserIds.length) return { status: 'no-local-attendees' as const };
+          if (before) {
+            const same = sameNationFacts(before, facts);
+            if (same) {
+              if (!sourceEntry) await entries.linkSource(context, source, before.entryId, session);
+              await accepted?.(before.entryId, session);
+              return { status: 'unchanged' as const, entryId: before.entryId };
             }
-            if (!before && !facts.paxUserIds.length)
-              return { status: 'no-local-attendees' as const };
-            if (before) {
-              const same = sameNationFacts(before, facts);
-              if (same) {
-                if (!sourceEntry)
-                  await entries.linkSource(context, source, before.entryId, session);
-                await accepted?.(before.entryId, session);
-                return { status: 'unchanged' as const, entryId: before.entryId };
-              }
-            }
-            const timestamp = now(),
-              entryId = before?.entryId ?? randomUUID();
-            const pointsPerPax = pointsForTemperature(facts.temperatureF, policy.scoringBands);
-            sumPoints(facts.paxUserIds.map(() => pointsPerPax));
-            const after = entrySchema.parse({
-              _id: entryId,
-              schemaVersion: 1,
-              ...tenant,
-              entryId,
-              seasonId: season.seasonId,
-              ...facts,
-              pointsPerPax,
-              scoringPolicyId: policy.scoringPolicyId,
-              scoringPolicyRevision: policy.scoringPolicyRevision,
-              generationId:
-                season.publishedScoring?.generationId ?? `policy:${policy.scoringPolicyId}`,
-              status: 'active',
-              version: (before?.version ?? 0) + 1,
-              createdBy: before?.createdBy ?? context.actorUserId,
-              createdAt: before?.createdAt ?? timestamp,
-              updatedBy: context.actorUserId,
-              updatedAt: timestamp,
-            });
-            if (
-              season.publishedScoring &&
-              (season.publishedScoring.scoringPolicyId !== policy.scoringPolicyId ||
-                season.publishedScoring.scoringPolicyRevision !== policy.scoringPolicyRevision)
-            )
-              throw new Error('SEASON_POLICY_CATCHUP_REQUIRED');
-            const operationKey = `nation:${input.eventInstanceId}:${read.generation}`;
-            const receipt = {
-              ...tenant,
-              operationKey,
-              actorUserId: context.actorUserId,
-              payloadHash: createHash('sha256').update(JSON.stringify(input)).digest('hex'),
-              entryId,
-              version: after.version,
-              outcome: 'saved' as const,
-              committedAt: timestamp,
-            };
-            await entries.save(context, before, after, session);
-            await entries.recordEffects(
-              context,
-              before,
-              after,
-              receipt,
-              manual
+          }
+          const timestamp = now(),
+            entryId = before?.entryId ?? randomUUID();
+          const pointsPerPax = pointsForTemperature(facts.temperatureF, policy.scoringBands);
+          sumPoints(facts.paxUserIds.map(() => pointsPerPax));
+          const after = entrySchema.parse({
+            _id: entryId,
+            schemaVersion: 1,
+            ...tenant,
+            entryId,
+            seasonId: season.seasonId,
+            ...facts,
+            pointsPerPax,
+            scoringPolicyId: policy.scoringPolicyId,
+            scoringPolicyRevision: policy.scoringPolicyRevision,
+            generationId:
+              season.publishedScoring?.generationId ?? `policy:${policy.scoringPolicyId}`,
+            status: 'active',
+            version: (before?.version ?? 0) + 1,
+            createdBy: before?.createdBy ?? context.actorUserId,
+            createdAt: before?.createdAt ?? timestamp,
+            updatedBy: context.actorUserId,
+            updatedAt: timestamp,
+          });
+          if (
+            season.publishedScoring &&
+            (season.publishedScoring.scoringPolicyId !== policy.scoringPolicyId ||
+              season.publishedScoring.scoringPolicyRevision !== policy.scoringPolicyRevision)
+          )
+            throw new Error('SEASON_POLICY_CATCHUP_REQUIRED');
+          const operationKey = `nation:${input.eventInstanceId}:${read.generation}`;
+          const receipt = {
+            ...tenant,
+            operationKey,
+            actorUserId: context.actorUserId,
+            payloadHash: createHash('sha256').update(JSON.stringify(input)).digest('hex'),
+            entryId,
+            version: after.version,
+            outcome: 'saved' as const,
+            committedAt: timestamp,
+          };
+          await entries.save(context, before, after, session);
+          await entries.recordEffects(
+            context,
+            before,
+            after,
+            receipt,
+            backfill
+              ? 'Season backfill from F3 Nation App'
+              : manual
                 ? 'Explicit F3 Nation App fact adoption'
                 : 'Automatic F3 Nation App weather/actual-attendance synchronization',
-              facts.nationReference.destinationChannelId ?? input.source.channelId,
-              sourceEntry ? undefined : source,
-              session,
-            );
-            await entries.recordReceipt(context, receipt, session);
-            await bindings.updateOne(
-              { _id: key(context, input.eventInstanceId), ...tenant, generation: read.generation },
-              {
-                $set: {
-                  entryId,
-                  ...(facts.nationReference.linkOrigin === 'manual'
-                    ? { manual: true, nextRefreshAt: new Date(now().getTime() + 300000) }
-                    : {}),
-                },
+            backfill
+              ? undefined
+              : (facts.nationReference.destinationChannelId ?? input.source.channelId),
+            sourceEntry ? undefined : source,
+            session,
+          );
+          await entries.recordReceipt(context, receipt, session);
+          await bindings.updateOne(
+            { _id: key(context, input.eventInstanceId), ...tenant, generation: read.generation },
+            {
+              $set: {
+                entryId,
+                ...(!backfill && facts.nationReference.linkOrigin === 'manual'
+                  ? { manual: true, nextRefreshAt: new Date(now().getTime() + 300000) }
+                  : {}),
               },
-              { session },
-            );
-            await accepted?.(entryId, session);
-            return { status: 'saved' as const, entryId };
-          },
-          { maxCommitTimeMS: 5000 },
-        );
-      } finally {
-        await session.endSession();
-      }
+            },
+            { session },
+          );
+          await accepted?.(entryId, session);
+          return { status: 'saved' as const, entryId };
+        },
+        5000,
+      );
     },
   };
 }

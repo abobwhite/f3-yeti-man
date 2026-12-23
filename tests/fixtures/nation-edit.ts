@@ -20,7 +20,9 @@ import {
 import { requireMember } from '../../src/modules/workspace-foundation/members.ts';
 import { manualDatabase } from './manual-database.ts';
 
-export async function nationEditFixture() {
+export async function nationEditFixture(
+  authorizeBackfill?: Parameters<typeof createManualNationWorkouts>[0]['authorizeBackfill'],
+) {
   const f = await manualDatabase();
   await provisionNationEditIndexes(f.db);
   await provisionIngestionIndexes(f.db);
@@ -34,6 +36,7 @@ export async function nationEditFixture() {
     failReads: false,
     loseResponse: false,
     localActive: true,
+    attendanceComplete: true,
     writeDeniedStatus: undefined as number | undefined,
     afterWrite: undefined as (() => Promise<void>) | undefined,
   };
@@ -67,15 +70,17 @@ export async function nationEditFixture() {
       if (path.startsWith('/v1/org/id/')) return { org: { id: 10, parentId: null } };
       if (path.includes('/attendance/'))
         return {
-          attendance: [
-            {
-              userId: 1,
-              eventInstanceId: 30,
-              isPlanned: false,
-              user: { id: 1, f3Name: 'Names are not identity' },
-              attendanceType: 'q',
-            },
-          ],
+          attendance: controls.attendanceComplete
+            ? [
+                {
+                  userId: 1,
+                  eventInstanceId: 30,
+                  isPlanned: false,
+                  user: { id: 1, f3Name: 'Names are not identity' },
+                  attendanceType: 'q',
+                },
+              ]
+            : [],
         };
       if (path === '/v1/event-instance')
         return { eventInstances: [structuredClone(detail)], totalCount: 1 };
@@ -188,6 +193,7 @@ export async function nationEditFixture() {
     assertActive: f.contexts.assertActive,
     slack: async () => slack,
     begin: ledger.begin,
+    authorizeBackfill,
     now,
   });
   const resolveNationActor = (c: typeof f.context) =>

@@ -223,7 +223,7 @@ export function createEntryRepository(db: Db) {
       after: Entry,
       receipt: SaveReceipt,
       reason: string,
-      destination: string,
+      destination: string | undefined,
       source: z.infer<typeof sourceSchema> | undefined,
       session: ClientSession,
       action?: 'archive' | 'restore',
@@ -264,22 +264,23 @@ export function createEntryRepository(db: Db) {
             { ...sourceSchema.parse(source), ...tenant, entryId: after.entryId },
             { session },
           );
-      await db.collection('messageOutbox').insertOne(
-        outboxSchema.parse({
-          ...tenant,
-          operationKey: receipt.operationKey,
-          automatic: isAutomationContext(context),
-          actorUserId: context.actorUserId,
-          entryId: after.entryId,
-          desiredRevision: after.version,
-          desiredGenerationId: after.generationId,
-          destination,
-          kind: 'entry-summary',
-          status: 'pending',
-          createdAt: receipt.committedAt,
-        }),
-        { session },
-      );
+      if (destination)
+        await db.collection('messageOutbox').insertOne(
+          outboxSchema.parse({
+            ...tenant,
+            operationKey: receipt.operationKey,
+            automatic: isAutomationContext(context),
+            actorUserId: context.actorUserId,
+            entryId: after.entryId,
+            desiredRevision: after.version,
+            desiredGenerationId: after.generationId,
+            destination,
+            kind: 'entry-summary',
+            status: 'pending',
+            createdAt: receipt.committedAt,
+          }),
+          { session },
+        );
     },
   };
 }

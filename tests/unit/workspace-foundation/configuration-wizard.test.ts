@@ -68,6 +68,7 @@ function serviceFixture(
   options: {
     configuration?: ReadyConfiguration;
     downrangeDefault?: () => Promise<string | null>;
+    backfill?: boolean;
   } = {},
 ) {
   let stored: ConfigurationDraft;
@@ -150,6 +151,16 @@ function serviceFixture(
       return { _id: crypto.randomUUID(), operationKey: 'test', status: 'pending' as const };
     },
     now: () => clock,
+    ...(options.backfill
+      ? {
+          startBackfill: async (_context, selection, session) => {
+            assert.ok(saving && session);
+            assert.equal(selection.id, stored.content.seasons[0].id);
+            assert.equal(selection.cutoff.toISOString(), '2026-11-29T12:00:00.000Z');
+            calls.push('backfill');
+          },
+        }
+      : {}),
     ...(options.downrangeDefault ? { downrangeDefault: options.downrangeDefault } : {}),
   });
   return {
@@ -530,4 +541,51 @@ test('initial setup discovers downrange before opening the editor; submissions r
   );
   assert.equal(d.content.downrangeChannelId, '');
   assert.equal(lookups, 1);
+});
+
+test('setup backfill starts once at commit only for an explicitly selected eligible season', async () => {
+  const context = {} as never;
+  for (const choice of ['selected', 'declined', 'cancelled'] as const) {
+    const f = serviceFixture({ backfill: true });
+    const draft = await f.service.open(context);
+    f.stored.content.aos = [
+      {
+        id: crypto.randomUUID(),
+        name: 'AO',
+        f3NationAoId: 20,
+        channelId: 'CAO',
+        active: true,
+        workouts: [{ id: crypto.randomUUID(), day: 'mon', time: '05:30' }],
+      },
+    ];
+    f.stored.route.step = 'review';
+    const season = f.stored.content.seasons[0];
+    const state = { backfill_season: { value: { selected_option: { value: season.id } } } };
+    await assert.rejects(
+      f.service.queue(context, draft._id, draft.version, 'VONE', state),
+      /BACKFILL_INVALID_SEASON/,
+    );
+    season.startDate = '2026-11-25';
+    if (choice === 'cancelled') {
+      await f.service.cancel(context, draft._id, draft.version, 'VONE');
+      assert.deepEqual(f.calls, []);
+      continue;
+    }
+    const queued = await f.service.queue(
+      context,
+      draft._id,
+      draft.version,
+      'VONE',
+      choice === 'selected' ? state : undefined,
+    );
+    assert.deepEqual(f.calls, ['enqueue']);
+    await f.service.commit(context, draft._id, present(queued.operationKey), {} as never);
+    await f.service.commit(context, draft._id, present(queued.operationKey), {} as never);
+    assert.deepEqual(f.calls, [
+      'enqueue',
+      'prepare',
+      'save',
+      ...(choice === 'selected' ? ['backfill'] : []),
+    ]);
+  }
 });
