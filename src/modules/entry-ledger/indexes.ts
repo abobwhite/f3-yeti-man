@@ -19,6 +19,12 @@ export async function provisionEntryIndexes(db: Db): Promise<void> {
   await db
     .collection('adminEntryCursors')
     .createIndexes([{ key: { expiresAt: 1 }, expireAfterSeconds: 0 }]);
+  await db.collection('entryRevisions').createIndexes([
+    {
+      key: { reason: 1, version: 1, _id: 1 },
+      partialFilterExpression: { reason: 'Season backfill from F3 Nation App' },
+    },
+  ]);
   await db
     .collection('entryRevisions')
     .createIndexes([

@@ -15,7 +15,7 @@ import { createF3BackblastReader } from './f3-backblast.ts';
 import { createNationIdentities } from './identities.ts';
 import { sourceTimezone } from './official-source.ts';
 
-/** Refresh only explicit accepted manual bindings; no national catalog or Slack-history harvest. */
+/** Refresh accepted manual and imported bindings; no national catalog or Slack-history harvest. */
 export function createManualLinkRefresh(options: {
   ledger: Pick<
     ReturnType<typeof createNationEntryProvider>,
@@ -98,6 +98,7 @@ export function createManualLinkRefresh(options: {
             slack,
             context,
           );
+        if (lease.quiet && local.length < candidate.attendees.length) return;
         const active = context;
         await options.ledger.accept(
           context,

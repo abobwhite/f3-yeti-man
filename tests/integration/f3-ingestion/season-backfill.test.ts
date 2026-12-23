@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { createNationEntryProvider } from '../../../src/modules/entry-ledger/nation-entries.ts';
+import { createManualLinkRefresh } from '../../../src/modules/f3-ingestion/manual-link-refresh.ts';
 import {
   createSeasonBackfill,
   provisionSeasonBackfillIndexes,
@@ -238,6 +240,131 @@ test('an expired claim is recoverable and concurrent workers leave an archived l
     assert.equal(await f.db.collection('entryRevisions').countDocuments(), 1);
     assert.equal(await f.db.collection('messageOutbox').countDocuments(), outboxBefore);
     assert.equal(f.writes(), 0);
+  } finally {
+    await f.harness.close();
+  }
+});
+
+test('backfilled entries refresh upstream weather and attendance without publishing historical summaries', async () => {
+  const f = await setup();
+  try {
+    f.detail.meta.weather = {
+      status: 'captured',
+      source: 'nws',
+      temperature_f: 25,
+      observed_at: '2026-11-23T05:30:00Z',
+    };
+    await f.start();
+    await f.cycle(6);
+    assert.equal((await f.backfill.summary(f.context))?.counts.saved, 1);
+    await f.db.collection('installations').updateOne({}, { $set: { botUserId: 'UYETI' } });
+    await f.db
+      .collection('regionConfigurations')
+      .updateOne({}, { $set: { automaticBackblastRepliesEnabled: true } });
+    const ledger = createNationEntryProvider({
+      db: f.db,
+      client: f.client,
+      foundation: { ...f.contexts, ...f.configuration },
+      now: f.now,
+    });
+    await f.db.collection('nationEntryBindings').updateOne(
+      {},
+      {
+        $unset: { quiet: '', manual: '', nextRefreshAt: '' },
+      },
+    );
+    const auto = await f.contexts.resolveAutomationContext('TONE');
+    const savedEntry = await f.db.collection('entries').findOne();
+    assert.ok(savedEntry);
+    assert.equal(await ledger.suppressAutomaticSummary(auto, savedEntry.entryId, 30), true);
+    assert.equal(await ledger.suppressAutomaticSummary(auto, crypto.randomUUID(), 30), false);
+    await assert.rejects(ledger.suppressAutomaticSummary(f.context, savedEntry.entryId, 30));
+    const refresh = createManualLinkRefresh({
+      ledger,
+      entries: f.entries,
+      contexts: f.contexts,
+      configuration: f.configuration,
+      api: f.api,
+      directory: f.directory,
+      slack: async () => f.slack,
+      now: f.now,
+    });
+    f.detail.meta.weather = {
+      status: 'captured',
+      source: 'nws',
+      temperature_f: 10.5,
+      observed_at: '2026-11-23T05:30:00Z',
+    };
+    f.tick(360000);
+    await refresh.runOnce();
+    const entry = await f.db.collection('entries').findOne();
+    assert.equal(entry?.temperatureF, 11);
+    assert.equal(await f.db.collection('entryRevisions').countDocuments(), 2);
+    assert.equal(await f.db.collection('messageOutbox').countDocuments(), 0);
+    assert.equal(f.writes(), 0);
+    f.tick(360000);
+    await refresh.runOnce();
+    assert.equal(await f.db.collection('entryRevisions').countDocuments(), 2);
+    const get = f.api.get.bind(f.api);
+    f.api.get = async (path: string) =>
+      path.includes('/attendance/')
+        ? {
+            attendance: [
+              {
+                userId: 2,
+                eventInstanceId: 30,
+                isPlanned: false,
+                user: { id: 2, f3Name: 'Official attendee' },
+                attendanceType: 'pax',
+              },
+            ],
+          }
+        : get(path);
+    f.tick(360000);
+    await refresh.runOnce();
+    const updated = await f.entries.getEntry(f.context, String(entry?.entryId));
+    assert.deepEqual(updated.paxUserIds, ['UOTHER']);
+    assert.deepEqual(updated.sourceQUserIds, []);
+    assert.equal(updated.version, 3);
+    assert.equal(await f.db.collection('messageOutbox').countDocuments(), 0);
+    await f.db.collection('seasons').updateOne({}, { $set: { locked: true } });
+    f.detail.meta.weather = {
+      status: 'captured',
+      source: 'nws',
+      temperature_f: 30,
+      observed_at: '2026-11-23T05:30:00Z',
+    };
+    f.tick(360000);
+    await refresh.runOnce();
+    assert.equal((await f.entries.getEntry(f.context, updated.entryId)).version, 3);
+    await f.db.collection('seasons').updateOne({}, { $set: { locked: false } });
+    f.tick(360000);
+    await refresh.runOnce();
+    assert.equal((await f.entries.getEntry(f.context, updated.entryId)).temperatureF, 30);
+    assert.equal(await f.db.collection('entryRevisions').countDocuments(), 4);
+    await f.db.collection('entries').updateOne({}, { $set: { status: 'archived' } });
+    f.tick(360000);
+    await refresh.runOnce();
+    assert.equal((await f.entries.getEntry(f.context, updated.entryId)).status, 'archived');
+    assert.equal(await f.db.collection('entryRevisions').countDocuments(), 4);
+    assert.equal(await f.db.collection('messageOutbox').countDocuments(), 0);
+    f.tick(360000);
+    const oldLease = await ledger.nextManualRefresh();
+    assert.ok(oldLease);
+    f.tick(120001);
+    const replacementLease = await ledger.nextManualRefresh();
+    assert.ok(replacementLease);
+    await assert.rejects(
+      f.client.withSession((session) =>
+        session.withTransaction(() => ledger.fenceManualRefresh(auto, oldLease, session)),
+      ),
+      /SOURCE_CHANGED/,
+    );
+    await ledger.finishManualRefresh(auto, oldLease, 300000);
+    assert.equal(
+      (await f.db.collection('nationEntryBindings').findOne())?.refreshLeaseId,
+      replacementLease.refreshLeaseId,
+    );
   } finally {
     await f.harness.close();
   }
