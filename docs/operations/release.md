@@ -12,6 +12,8 @@ The isolated `node scripts/container-smoke.mjs <local-image>` creates only a fre
 
 ## Activation prerequisites — fill these before approval
 
+The [first hosted staging launch plan](staging-launch.md) defines the proposed resources, cost and Slack cutover sequence.
+
 | Item | Evidence required |
 |---|---|
 | Operator | Named deployment/recovery owner and escalation route; business-day/timezone convention and incident communication route |
