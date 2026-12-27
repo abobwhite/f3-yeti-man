@@ -46,6 +46,7 @@ test('source results use one durable view, suppress stale/OFF sends and quaranti
     let posts = 0,
       updates = 0,
       fail = false,
+      quiet = false,
       rate = false,
       deferred = 0;
     const results = createSourceResults({
@@ -55,7 +56,10 @@ test('source results use one durable view, suppress stale/OFF sends and quaranti
       resolve: () => Promise.resolve(context),
       fenceSource: inbox.fenceResult,
       authorize: async () => {},
-      entry: async () => ({ link: 'slack://channel?team=TONE&id=CAO&message=2.1' }),
+      entry: async () => ({
+        link: 'slack://channel?team=TONE&id=CAO&message=2.1',
+        suppressAutomaticSummary: quiet,
+      }),
       reserveSlot: async () => 0,
       deferSlot: async () => {
         deferred++;
@@ -124,6 +128,29 @@ test('source results use one durable view, suppress stale/OFF sends and quaranti
       .updateOne({ messageTs: throttled.messageTs }, { $set: { availableAt: new Date(0) } });
     await results.runOnce();
     assert.equal(posts, 4);
+    const historical = { ...source, messageTs: '1795400000.000005' };
+    const historicalEntry = crypto.randomUUID();
+    await inbox.receive(context, { ...event, eventId: 'Ev6', messageTs: historical.messageTs }, 1);
+    quiet = true;
+    await results.queue(context, historical, 'saved', historicalEntry);
+    await results.queue(context, historical, 'WEATHER_REVIEW', historicalEntry);
+    assert.equal(
+      await f.db
+        .collection('captureSourceResults')
+        .countDocuments({ messageTs: historical.messageTs }),
+      0,
+    );
+    quiet = false;
+    await results.queue(context, historical, 'saved', historicalEntry);
+    quiet = true;
+    await results.runOnce();
+    assert.equal(posts, 4);
+    assert.equal(
+      (await f.db.collection('captureSourceResults').findOne({ messageTs: historical.messageTs }))
+        ?.status,
+      'suppressed',
+    );
+    quiet = false;
     await f.db
       .collection('regionConfigurations')
       .updateOne({}, { $set: { automaticBackblastRepliesEnabled: false } });

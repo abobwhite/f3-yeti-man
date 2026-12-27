@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  canonicalNationInput,
   nationFacts,
+  nationInputSchema,
   sameNationFacts,
 } from '../../../src/modules/entry-ledger/nation-entry-rules.ts';
 
@@ -53,4 +55,33 @@ test('F3 Nation App facts preserve original context and raw weather, but determi
     assert.throws(() =>
       nationFacts({ ...raw, ...change }, 'nation:10:20', 'UTC', new Date('2026-12-03T00:00:00Z')),
     );
+});
+
+test('live Backblast aliases preserve accepted manual provenance and remain a fact no-op', () => {
+  const input = nationInputSchema.parse(raw);
+  const manual = nationInputSchema.parse({
+    ...raw,
+    linkOrigin: 'manual',
+    trustedBotUserId: undefined,
+    destinationChannelId: 'CAO',
+  });
+  const before = nationFacts(manual, 'AO', 'UTC', raw.fetchedAt);
+  const after = nationFacts(
+    canonicalNationInput(input, before.nationReference, false),
+    'AO',
+    'UTC',
+    raw.fetchedAt,
+  );
+  assert.equal(sameNationFacts(before, after), true);
+  assert.equal(after.nationReference.trustedBotUserId, undefined);
+  assert.equal(after.nationReference.destinationChannelId, 'CAO');
+  assert.deepEqual(canonicalNationInput(input, undefined, false), input);
+  const changed = canonicalNationInput(
+    { ...input, temperatureF: 10 },
+    before.nationReference,
+    false,
+  );
+  assert.equal(changed.temperatureF, 10);
+  const withProof = { ...before.nationReference, trustedBotUserId: 'UORIGINAL' };
+  assert.equal(canonicalNationInput(input, withProof, true).trustedBotUserId, 'UORIGINAL');
 });

@@ -147,6 +147,7 @@ export function createAutomaticIngestion(options: {
             context,
             { ...routedSource, weatherMissing: candidate.weather.reason === 'MISSING' },
             'WEATHER_REVIEW',
+            read.entryId,
           );
           await options.inbox.finish(
             context,
@@ -155,6 +156,7 @@ export function createAutomaticIngestion(options: {
             'WEATHER_REVIEW',
             300000,
             candidate.eventInstanceId,
+            read.entryId,
           );
           return;
         }

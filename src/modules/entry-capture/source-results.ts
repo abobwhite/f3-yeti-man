@@ -107,7 +107,11 @@ export function createSourceResults(options: {
   entry(
     context: WorkspaceContext,
     entryId: string,
-  ): Promise<{ primary?: { channelId: string; messageTs: string }; link?: string }>;
+  ): Promise<{
+    primary?: { channelId: string; messageTs: string };
+    link?: string;
+    suppressAutomaticSummary?: boolean;
+  }>;
   reserveSlot(context: WorkspaceContext, now: Date): Promise<number>;
   deferSlot(context: WorkspaceContext, until: Date): Promise<void>;
   slack(context: WorkspaceContext): Promise<{
@@ -151,9 +155,11 @@ export function createSourceResults(options: {
         options.nationEditing === true &&
         source.weatherMissing !== undefined &&
         code === 'WEATHER_REVIEW';
-      if (['saved', 'unchanged'].includes(code) && entryId) {
+      if (entryId) {
         const state = await options.entry(context, entryId);
+        if (state.suppressAutomaticSummary) return;
         if (
+          ['saved', 'unchanged'].includes(code) &&
           !prior &&
           state.primary?.channelId === source.channelId &&
           state.primary.messageTs === source.messageTs
@@ -252,6 +258,13 @@ export function createSourceResults(options: {
           throw new Error('SOURCE_CHANGED');
         await options.authorize(context, row.channelId);
         const state = row.entryId ? await options.entry(context, row.entryId) : {};
+        if (state.suppressAutomaticSummary) {
+          await rows.updateOne(owned, {
+            $set: { status: 'suppressed' },
+            $unset: { leaseId: '', leaseUntil: '' },
+          });
+          return;
+        }
         if (row.entryId && !state.link) {
           await rows.updateOne(owned, {
             $set: { status: 'pending', availableAt: new Date(now().getTime() + 15000) },

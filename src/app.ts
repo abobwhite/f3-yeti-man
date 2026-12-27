@@ -824,6 +824,13 @@ export const sourceResults = createSourceResults({
     const state = await entries.getSummaryState(context, entryId);
     return {
       primary: state.entry.nationReference?.source,
+      suppressAutomaticSummary: state.entry.nationReference
+        ? await automaticNationLedger.suppressAutomaticSummary(
+            context,
+            entryId,
+            state.entry.nationReference.eventInstanceId,
+          )
+        : false,
       link: await summaries.delivery.currentLink(context, entryId),
     };
   },
