@@ -64,7 +64,7 @@ compose() {
 }
 
 valid_image() {
-  [[ $1 =~ ^ghcr\.io/abobwhite/f3-yeti-man@sha256:[a-f0-9]{64}$ && $2 =~ ^[a-f0-9]{40}$ ]]
+  [[ $1 =~ ^ghcr\.io/abobwhite/f3-yeti-man(-private)?@sha256:[a-f0-9]{64}$ && $2 =~ ^[a-f0-9]{40}$ ]]
 }
 
 load_release() {

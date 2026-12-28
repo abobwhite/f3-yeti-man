@@ -5,6 +5,8 @@ on:
     types: [completed]
 permissions:
   contents: read
+env:
+  YETI_RELEASE_IMAGE: ghcr.io/abobwhite/f3-yeti-man-private
 concurrency:
   group: checked-image-staging
   cancel-in-progress: false
@@ -40,15 +42,15 @@ jobs:
       - name: Build the checked Linux AMD64 runtime
         env:
           CHECKED_SHA: ${{ github.event.workflow_run.head_sha }}
-        run: docker build --platform linux/amd64 --build-arg "APP_REVISION=$CHECKED_SHA" -t "ghcr.io/$GITHUB_REPOSITORY:$CHECKED_SHA" .
+        run: docker build --platform linux/amd64 --build-arg "APP_REVISION=$CHECKED_SHA" -t "$YETI_RELEASE_IMAGE:$CHECKED_SHA" .
       - name: Publish immutable revision image
         env:
           GH_TOKEN: ${{ github.token }}
           CHECKED_SHA: ${{ github.event.workflow_run.head_sha }}
         run: |
           printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-          docker push "ghcr.io/$GITHUB_REPOSITORY:$CHECKED_SHA"
-          docker inspect --format='{{index .RepoDigests 0}}' "ghcr.io/$GITHUB_REPOSITORY:$CHECKED_SHA" > /tmp/checked-image.txt
+          docker push "$YETI_RELEASE_IMAGE:$CHECKED_SHA"
+          docker inspect --format='{{index .RepoDigests 0}}' "$YETI_RELEASE_IMAGE:$CHECKED_SHA" > /tmp/checked-image.txt
       - name: Deploy staging and verify readiness
         env:
           GH_TOKEN: ${{ github.token }}

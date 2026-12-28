@@ -71,7 +71,7 @@ export function validateStagedRelease(raw, options) {
   return receipt;
 }
 
-export function validateReleaseProvenance(receipt, options) {
+export function validateReleaseProvenance(receipt, options, imageRepository = options.repository) {
   const stage = runSchema.parse(options.stageRun),
     ci = runSchema.parse(options.ciRun);
   if (
@@ -88,7 +88,7 @@ export function validateReleaseProvenance(receipt, options) {
         run.head_branch !== 'main' ||
         run.head_repository.full_name !== options.repository,
     ) ||
-    !receipt.image.startsWith(`ghcr.io/${options.repository}@`)
+    !receipt.image.startsWith(`ghcr.io/${imageRepository}@`)
   )
     throw Error('STAGING_RELEASE_NOT_VERIFIED');
 }

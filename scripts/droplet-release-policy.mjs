@@ -12,7 +12,7 @@ export const dropletTarget = z.object({
 });
 const release = {
   revision: z.string().regex(/^[a-f0-9]{40}$/),
-  image: z.string().regex(/^ghcr\.io\/abobwhite\/f3-yeti-man@sha256:[a-f0-9]{64}$/),
+  image: z.string().regex(/^ghcr\.io\/abobwhite\/f3-yeti-man-private@sha256:[a-f0-9]{64}$/),
 };
 export const dropletReceipt = z.object({
   version: z.literal(1),
@@ -30,7 +30,7 @@ export async function verifyDropletPromotion(raw, target, runId, options, readHe
     ['hostname', 'hostId', 'slackAppId'].some((key) => target[key] === receipt.target[key])
   )
     throw Error('DROPLET_PROMOTION_TARGET_MISMATCH');
-  validateReleaseProvenance(receipt, options);
+  validateReleaseProvenance(receipt, options, 'abobwhite/f3-yeti-man-private');
   verifyDeployedRevision(await readHealth(receipt.target.hostname), receipt.revision);
   return receipt;
 }
