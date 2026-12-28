@@ -13,6 +13,12 @@ Run MongoDB on each host’s built-in disk with a persistent Docker volume. Use 
 
 The baseline is **$18/month for both Droplets**, plus production backup storage and any retrieval or transfer fees. For example, 10 GiB retained in Spaces Cold Storage at $0.007/GiB-month adds about $0.07/month. Daily full-Droplet backups are outside this plan. [Droplet pricing](https://www.digitalocean.com/pricing/droplets) · [Spaces pricing](https://docs.digitalocean.com/products/spaces/details/pricing/)
 
+## Shared host configuration
+
+Use one versioned Compose definition and one deployment script for both hosts. Pin the same app image digest, MongoDB version, reverse proxy version and host OS release. Use the same service layout, MongoDB replica-set setup, network restrictions, volume layout, health checks, restart and shutdown behavior, and rollback procedure. Apply configuration and component upgrades to staging first and verify them before applying them to production.
+
+Use the same configuration schema on both hosts. Host-specific values cover resource sizing, environment and resource identities, domain and credentials, the matching F3 Nation App endpoint, and backup enablement and storage. The release approvals differ by environment. An automatic staging deploy and an explicit production promotion invoke the same deployment script with the same tested digest. Verify both environment configurations against the shared schema before deployment.
+
 ## Checked releases and Slack cutover
 
 1. Build once from a passing CI push to current main and publish the Linux AMD64 image to `ghcr.io/abobwhite/f3-yeti-man`. Deploy staging automatically by digest after those checks. On each host, pull the digest and replace the app container while retaining MongoDB and its volume. Verify the exact revision through `/health/ready` and retain the previous known-good digest. Use separately scoped SSH credentials, pinned host keys and serialized deployments per host.
