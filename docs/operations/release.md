@@ -1,6 +1,6 @@
 # Release and recovery operations
 
-Tracks [#81](https://github.com/abobwhite/f3-yeti-man/issues/81). Repository automation is prepared for review. No cloud resources, registry publication, production installation or deployment has been authorized by this PR. #81 remains open until the host, backup, restore, rollback and live acceptance evidence below is recorded.
+Tracks [#81](https://github.com/abobwhite/f3-yeti-man/issues/81). The selected hosting design is in the [DigitalOcean Droplet launch plan](staging-launch.md). That plan governs upcoming deployment and recovery implementation. The App Platform procedures below document the existing automation and its prior host design.
 
 ## Prepared and verified locally
 
