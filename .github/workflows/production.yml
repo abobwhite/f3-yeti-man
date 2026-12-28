@@ -38,9 +38,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           STAGING_RUN_ID: ${{ inputs.staging_run_id }}
           DEPLOYMENT_ENVIRONMENT: production
-          DIGITALOCEAN_TOKEN: ${{ secrets.DIGITALOCEAN_TOKEN }}
-          DIGITALOCEAN_APP_ID: ${{ vars.DIGITALOCEAN_APP_ID }}
-          DATABASE_CLUSTER_ID: ${{ vars.DATABASE_CLUSTER_ID }}
+          DROPLET_HOST_ID: ${{ vars.DROPLET_HOST_ID }}
+          DROPLET_HOSTNAME: ${{ vars.DROPLET_HOSTNAME }}
+          DROPLET_SSH_USER: ${{ vars.DROPLET_SSH_USER }}
+          DROPLET_SSH_KEY: ${{ secrets.DROPLET_SSH_KEY }}
+          DROPLET_KNOWN_HOSTS: ${{ secrets.DROPLET_KNOWN_HOSTS }}
           SLACK_APP_ID: ${{ vars.SLACK_APP_ID }}
-          APP_BASE_URL: ${{ vars.APP_BASE_URL }}
-        run: node scripts/promote.mjs "$RUNNER_TEMP/staged-release/staged-release.json"
+        run: node scripts/deploy-droplet.mjs "$RUNNER_TEMP/staged-release/staged-release.json"

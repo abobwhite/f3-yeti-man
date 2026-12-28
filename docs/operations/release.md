@@ -1,6 +1,6 @@
 # Release and recovery operations
 
-Tracks [#81](https://github.com/abobwhite/f3-yeti-man/issues/81). The selected hosting design is in the [DigitalOcean Droplet launch plan](staging-launch.md). That plan governs upcoming deployment and recovery implementation. The App Platform procedures below document the existing automation and its prior host design.
+Tracks [#81](https://github.com/abobwhite/f3-yeti-man/issues/81). The selected hosting design is in the [DigitalOcean Droplet launch plan](staging-launch.md). Use the [Droplet runbook](droplet-runbook.md) to deploy and recover the approved hosts. The App Platform sections below retain the prior hosting design for reference.
 
 ## Prepared and verified locally
 

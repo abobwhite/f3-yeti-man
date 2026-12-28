@@ -1,0 +1,11 @@
+{
+  "Rules": [
+    {
+      "ID": "expire-yeti-backups-after-30-days",
+      "Status": "Enabled",
+      "Filter": { "Prefix": "" },
+      "Expiration": { "Days": 30 },
+      "AbortIncompleteMultipartUpload": { "DaysAfterInitiation": 1 }
+    }
+  ]
+}
