@@ -19,7 +19,8 @@ jobs:
     name: Full checks
     # MongoDB 8.0.30 rejects kernel 6.19+ on current 24.04 runners (SERVER-121912).
     runs-on: ubuntu-22.04
-    timeout-minutes: 20
+    # Leave room for runner variance in the serial MongoDB integration suite.
+    timeout-minutes: 30
     steps:
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
