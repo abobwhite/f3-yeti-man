@@ -46,10 +46,15 @@ export PATH="$work/bin:$PATH"
 revision=$(printf 'a%.0s' {1..40})
 image=ghcr.io/abobwhite/f3-yeti-man@sha256:$(printf 'b%.0s' {1..64})
 next_revision=$(printf 'c%.0s' {1..40})
-next_image=ghcr.io/abobwhite/f3-yeti-man@sha256:$(printf 'd%.0s' {1..64})
+next_image=ghcr.io/abobwhite/f3-yeti-man-private@sha256:$(printf 'd%.0s' {1..64})
 deploy() {
   bash deploy.sh staging staging-test staging.example.test AFIXTURE "$@"
 }
+if deploy "$image" "$revision"; then
+  echo 'An unrecorded old-package image deployed' >&2; exit 1
+fi
+printf 'APP_IMAGE=%s\nAPP_REVISION=%s\n' "$image" "$revision" > active-release.env
+printf '%s\n' "$revision" > running
 [[ "$(deploy "$image" "$revision")" == "$revision" ]]
 [[ ! -e previous-release.env ]]
 if bash deploy.sh production staging-test staging.example.test AFIXTURE "$next_image" "$next_revision"; then
@@ -69,4 +74,6 @@ grep -qx "APP_IMAGE=$image" previous-release.env
 grep -qx "APP_REVISION=$revision" previous-release.env
 [[ "$(deploy "$next_image" "$next_revision")" == "$next_revision" ]]
 grep -qx "APP_REVISION=$revision" previous-release.env
+[[ "$(deploy "$image" "$revision")" == "$revision" ]]
+grep -qx "APP_IMAGE=$next_image" previous-release.env
 echo 'Droplet target checks, readiness rollback and release history passed'

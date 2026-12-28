@@ -72,7 +72,7 @@ MONGO_APP_PASSWORD=fixtureapp
 MONGO_BACKUP_PASSWORD=fixturebackup
 ENV
 cat > active-release.env <<ENV
-APP_IMAGE=ghcr.io/abobwhite/f3-yeti-man@sha256:$(printf 'a%.0s' {1..64})
+APP_IMAGE=ghcr.io/abobwhite/f3-yeti-man-private@sha256:$(printf 'a%.0s' {1..64})
 APP_REVISION=$(printf 'b%.0s' {1..40})
 ENV
 : > app.env
