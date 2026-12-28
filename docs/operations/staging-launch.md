@@ -26,7 +26,7 @@ Use the same configuration schema on both hosts. Host-specific values cover reso
 3. For F3 Slack App Testers, record the existing ngrok callback URLs. Pause the old Yeti process, then route Events, Interactivity, Options Load and the slash command to the staging host’s `/slack/events`. Add the hosted `/slack/oauth_redirect` and install through `/slack/install`. Use a fresh staging database and the staging regional editor key. Validate the [Slack smoke flow](../verification/manual-entry.md) and [linked-entry refresh](../spec/season-backfill.md#synchronization-acceptance).
 4. Rehearse application rollback in staging by redeploying the known-good app digest and checking its readiness against the same database. To reverse the Slack cutover itself, pause the hosted process before restoring the original callbacks and resuming the ngrok process.
 
-Droplet Compose files and the publish/deploy workflow changes are implementation work before host activation. The existing App Platform jobs require an App Platform app ID and cannot deploy this topology.
+Use the [Droplet runbook](droplet-runbook.md) to configure the shared host bundle and release workflows before activation.
 
 ## Backup configuration
 

@@ -1,11 +1,18 @@
 # F3 Yeti Man — production deployment decision
 
+## Current hosting decision
+
+The [DigitalOcean Droplet launch plan](../operations/staging-launch.md) supersedes the App Platform and managed MongoDB host selection, cost estimate and deployment procedure below. Staging and production use separate Droplets with the same Compose bundle and one-member MongoDB replica set configuration. Staging backups are off by default. Production keeps daily encrypted MongoDB backups in private Spaces Cold Storage for 30 days. The [Droplet runbook](../operations/droplet-runbook.md) covers release, backup and restore. The shared recovery, tenant isolation and competition history requirements still apply.
+
+## Prior managed hosting decision
+
+
 Status: accepted hosting/operations direction for `workspace-foundation`, V1; implementation details and launch verification remain pending.
 Decision date: 2026-11-23. Confirmed decisions: D42–D48 in [the review register](decisions-and-open-questions.md).
 
 ## Repository implementation — December 15, 2026
 
-The container, readiness/draining behavior, checked-image workflow, reviewed App Platform template and synthetic local backup/restore rehearsal are implemented for review under #81. See [release and recovery operations](../operations/release.md) for commands, approvals, credential boundaries and remaining managed-host/backup/live evidence. Deployment/publication are disabled until explicit operator activation. The original managed-platform direction and recovery/retention targets below remain authoritative; local evidence does not close the production acceptance gates.
+The container, readiness/draining behavior, checked-image workflow, reviewed App Platform template and synthetic local backup/restore rehearsal are implemented for review under #81. See [release and recovery operations](../operations/release.md) for commands, approvals, credential boundaries and remaining managed-host/backup/live evidence. Deployment/publication are disabled until explicit operator activation. The recovery and retention targets below continue to apply to the Droplet design. Local verification and hosted acceptance are recorded separately.
 
 ## Staging and production — December 15, 2026
 

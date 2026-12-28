@@ -1,0 +1,60 @@
+services:
+  mongo:
+    image: mongo:8.0.30
+    restart: unless-stopped
+    env_file: ./mongo.env
+    environment:
+      MONGODB_DATABASE: f3_yeti_${DEPLOYMENT_ENVIRONMENT}
+    entrypoint:
+      - /bin/bash
+      - -ec
+      - |
+        install -m 0400 -o mongodb -g mongodb /run/host-keyfile /run/mongo-keyfile
+        exec docker-entrypoint.sh mongod --replSet rs0 --bind_ip_all --keyFile /run/mongo-keyfile --wiredTigerCacheSizeGB 0.25
+    volumes:
+      - mongo-data:/data/db
+      - ./mongo.key:/run/host-keyfile:ro
+      - ./mongo-init.js:/opt/yeti/mongo-init.js:ro
+    stop_grace_period: 30s
+    networks: [database]
+  app:
+    image: ${APP_IMAGE:?Deploy an image by digest}
+    init: true
+    restart: unless-stopped
+    env_file:
+      - path: ./app.env
+        format: raw
+    environment:
+      NODE_ENV: production
+      DEV_DB_MODE: external
+      PORT: '3000'
+      DEPLOYMENT_ENVIRONMENT: ${DEPLOYMENT_ENVIRONMENT}
+      MONGODB_DATABASE: f3_yeti_${DEPLOYMENT_ENVIRONMENT}
+      MONGODB_URI: mongodb://yeti_app:${MONGO_APP_PASSWORD}@mongo:27017/f3_yeti_${DEPLOYMENT_ENVIRONMENT}?replicaSet=rs0
+      SLACK_APP_ID: ${SLACK_APP_ID}
+      F3_NATION_BASE_URL: ${F3_NATION_BASE_URL}
+    stop_grace_period: 30s
+    read_only: true
+    tmpfs: [/tmp]
+    security_opt: ['no-new-privileges:true']
+    cap_drop: [ALL]
+    networks: [database, edge]
+  proxy:
+    image: caddy:2.11.4-alpine
+    restart: unless-stopped
+    environment:
+      YETI_HOSTNAME: ${YETI_HOSTNAME}
+    ports: ['80:80', '443:443']
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - proxy-data:/data
+      - proxy-config:/config
+    networks: [edge]
+networks:
+  database:
+    internal: true
+  edge:
+volumes:
+  mongo-data:
+  proxy-data:
+  proxy-config:

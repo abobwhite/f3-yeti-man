@@ -66,8 +66,13 @@ const runSchema = z.object({
   head_repository: z.object({ full_name: z.string() }),
 });
 export function validateStagedRelease(raw, options) {
-  const receipt = stagedReleaseSchema.parse(raw),
-    stage = runSchema.parse(options.stageRun),
+  const receipt = stagedReleaseSchema.parse(raw);
+  validateReleaseProvenance(receipt, options);
+  return receipt;
+}
+
+export function validateReleaseProvenance(receipt, options) {
+  const stage = runSchema.parse(options.stageRun),
     ci = runSchema.parse(options.ciRun);
   if (
     stage.id !== receipt.stagingRunId ||
@@ -86,5 +91,4 @@ export function validateStagedRelease(raw, options) {
     !receipt.image.startsWith(`ghcr.io/${options.repository}@`)
   )
     throw Error('STAGING_RELEASE_NOT_VERIFIED');
-  return receipt;
 }
