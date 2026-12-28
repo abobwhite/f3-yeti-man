@@ -6,7 +6,7 @@
 |---|---|---|
 | Starting size | 1 GiB Basic Droplet, $6/month | 2 GiB Basic Droplet, $12/month |
 | MongoDB | Single-member replica set, `f3_yeti_staging` | Single-member replica set, `f3_yeti_production` |
-| Backups | Disabled | Daily encrypted MongoDB backups to private Spaces Cold Storage, retained 30 days |
+| Backups | Disabled by default | Daily encrypted MongoDB backups to private Spaces Cold Storage, retained 30 days |
 | Integrations | F3 Slack App Testers and staging F3 Nation App | Production Slack installation and production F3 Nation App |
 
 Run MongoDB on each host’s built-in disk with a persistent Docker volume. Use separate database users, HTTPS origins, Slack apps, F3 Nation App connections, encryption key rings and deployment credentials. Expose HTTPS through the reverse proxy and keep MongoDB inside the Compose network. Confirm budget, the DigitalOcean team/project, host region, and operator contacts before provisioning. Start with NYC3 if the project has capacity. Verify memory, free disk, and live and readiness endpoints during an import before accepting the chosen sizes.
@@ -21,6 +21,14 @@ The baseline is **$18/month for both Droplets**, plus production backup storage 
 4. Rehearse application rollback in staging by redeploying the known-good app digest and checking its readiness against the same database. To reverse the Slack cutover itself, pause the hosted process before restoring the original callbacks and resuming the ngrok process.
 
 Droplet Compose files and the publish/deploy workflow changes are implementation work before host activation. The existing App Platform jobs require an App Platform app ID and cannot deploy this topology.
+
+## Backup configuration
+
+Use one backup job for both hosts with a host-local `MONGODB_BACKUP_ENABLED` setting. Set it to `false` on staging and `true` on production. With backups disabled, the staging host can start without backup credentials and schedules no dumps or uploads.
+
+To opt in later, configure a private staging Spaces Cold Storage bucket, a scoped staging upload credential, and the staging encryption recipient. Apply the same 30-day retention policy to that bucket. Set `MONGODB_BACKUP_ENABLED=true` and reapply the backup service configuration. This requires no Yeti Man image rebuild or database migration. Keep the staging bucket, credentials, and recovery key separate from production.
+
+When backups are enabled, validate the required settings before scheduling the job. Verify one upload and a restore into an isolated staging database before relying on the schedule. Setting the flag back to `false` stops future backups. Existing objects expire under the bucket’s retention policy.
 
 ## Production backup and restore
 
