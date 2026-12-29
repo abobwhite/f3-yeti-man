@@ -5,7 +5,7 @@ repo=$(cd "$(dirname "$0")/.." && pwd)
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 umask 077
-cp "$repo"/deploy/droplet/{common,deploy}.sh "$work/"
+cp "$repo"/deploy/droplet/{common,deploy,require-private-ghcr}.sh "$work/"
 cd "$work"
 mkdir bin
 cat > host.env <<'ENV'
@@ -19,6 +19,13 @@ cat > bin/docker <<'STUB'
 #!/usr/bin/env bash
 set -eu
 case "$*" in
+  '--config '*"manifest inspect "*)
+    case "${fixture_registry_mode:-denied}" in
+      public) exit 0 ;;
+      unavailable) echo 'registry request timed out' >&2; exit 1 ;;
+      denied) echo 'Get "https://ghcr.io/v2/abobwhite/f3-yeti-man-releases/manifests/example": unauthorized' >&2; exit 1 ;;
+    esac
+    ;;
   'image inspect '*)
     if [[ ${fixture_bad_label:-} == true ]]; then printf 'Wrong revision\n'; else printf '%s\n' "$APP_REVISION"; fi
     ;;
@@ -44,9 +51,9 @@ STUB
 chmod +x bin/{docker,curl,sleep}
 export PATH="$work/bin:$PATH"
 revision=$(printf 'a%.0s' {1..40})
-image=ghcr.io/abobwhite/f3-yeti-man@sha256:$(printf 'b%.0s' {1..64})
+image=ghcr.io/abobwhite/f3-yeti-man-private@sha256:$(printf 'b%.0s' {1..64})
 next_revision=$(printf 'c%.0s' {1..40})
-next_image=ghcr.io/abobwhite/f3-yeti-man-private@sha256:$(printf 'd%.0s' {1..64})
+next_image=ghcr.io/abobwhite/f3-yeti-man-releases@sha256:$(printf 'd%.0s' {1..64})
 deploy() {
   bash deploy.sh staging staging-test staging.example.test AFIXTURE "$@"
 }
@@ -60,6 +67,13 @@ printf '%s\n' "$revision" > running
 if bash deploy.sh production staging-test staging.example.test AFIXTURE "$next_image" "$next_revision"; then
   echo 'A mismatched target deployed' >&2; exit 1
 fi
+for mode in public unavailable; do
+  if fixture_registry_mode=$mode deploy "$next_image" "$next_revision"; then
+    echo "An unverified image deployed ($mode registry)" >&2
+    exit 1
+  fi
+  [[ "$(cat running)" == "$revision" ]]
+done
 if fixture_bad_label=true deploy "$next_image" "$next_revision"; then
   echo 'A mismatched image revision deployed' >&2; exit 1
 fi
