@@ -7,7 +7,7 @@ import {
 } from '../../../scripts/droplet-release-policy.mjs';
 
 const revision = 'a'.repeat(40);
-const image = `ghcr.io/abobwhite/f3-yeti-man-private@sha256:${'b'.repeat(64)}`;
+const image = `ghcr.io/abobwhite/f3-yeti-man-releases@sha256:${'b'.repeat(64)}`;
 const repository = 'abobwhite/f3-yeti-man';
 const staging = {
   environment: 'staging',
@@ -95,8 +95,9 @@ test('remote deploy arguments only accept the repository digest and safe identif
     `sudo -n /opt/f3-yeti-man/deploy.sh staging staging-nyc3 staging.example.com ASTAGING ${image} ${revision}`,
   );
   for (const unsafe of [
-    'ghcr.io/abobwhite/f3-yeti-man-private:latest',
-    image.replace('f3-yeti-man-private', 'f3-yeti-man'),
+    'ghcr.io/abobwhite/f3-yeti-man-releases:latest',
+    image.replace('f3-yeti-man-releases', 'f3-yeti-man'),
+    image.replace('f3-yeti-man-releases', 'f3-yeti-man-private'),
     image.replace('abobwhite', 'other'),
     `${image}; id`,
   ])

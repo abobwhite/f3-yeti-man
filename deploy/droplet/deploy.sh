@@ -9,12 +9,12 @@ candidate_image=$5
 candidate_revision=$6
 exec 9>.deploy.lock
 flock -w 120 -x 9 || fail 'Another host operation is in progress'
-if [[ $candidate_image == ghcr.io/abobwhite/f3-yeti-man@* ]]; then
+if [[ $candidate_image != ghcr.io/abobwhite/f3-yeti-man-releases@* ]]; then
   known_release() {
     cmp -s "$1" <(printf 'APP_IMAGE=%s\nAPP_REVISION=%s\n' "$candidate_image" "$candidate_revision")
   }
   known_release active-release.env || known_release previous-release.env ||
-    fail 'The old package is only available for recorded rollback releases'
+    fail 'Earlier packages are only available for recorded rollback releases'
 fi
 
 wait_ready() {
@@ -37,6 +37,9 @@ except (ValueError, KeyError, TypeError):
 export APP_IMAGE=$candidate_image APP_REVISION=$candidate_revision
 # Pull and verify before changing any running container.
 compose pull app >&2
+if [[ $candidate_image == ghcr.io/abobwhite/f3-yeti-man-releases@* ]]; then
+  bash ./require-private-ghcr.sh "$candidate_image" >&2
+fi
 image_revision=$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$APP_IMAGE")
 [[ "$image_revision" == "$APP_REVISION" ]] || fail 'Image label and requested revision differ'
 if compose up -d --no-deps proxy >&2 && compose up -d --no-deps app >&2 && wait_ready; then

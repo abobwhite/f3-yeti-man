@@ -6,7 +6,7 @@ on:
 permissions:
   contents: read
 env:
-  YETI_RELEASE_IMAGE: ghcr.io/abobwhite/f3-yeti-man-private
+  YETI_RELEASE_IMAGE: ghcr.io/abobwhite/f3-yeti-man-releases
 concurrency:
   group: checked-image-staging
   cancel-in-progress: false
@@ -49,6 +49,8 @@ jobs:
           CHECKED_SHA: ${{ github.event.workflow_run.head_sha }}
         run: |
           printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker manifest inspect "$YETI_RELEASE_IMAGE:registry-verification" > /dev/null
+          bash deploy/droplet/require-private-ghcr.sh "$YETI_RELEASE_IMAGE:registry-verification"
           docker push "$YETI_RELEASE_IMAGE:$CHECKED_SHA"
           docker inspect --format='{{index .RepoDigests 0}}' "$YETI_RELEASE_IMAGE:$CHECKED_SHA" > /tmp/checked-image.txt
       - name: Deploy staging and verify readiness

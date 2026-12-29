@@ -30,7 +30,7 @@ if [[ -f active-release.env ]]; then
   load_release active-release.env
 else
   # Compose validates all service references even when starting only MongoDB.
-  export APP_IMAGE=ghcr.io/abobwhite/f3-yeti-man-private:bootstrap-placeholder
+  export APP_IMAGE=ghcr.io/abobwhite/f3-yeti-man-releases:bootstrap-placeholder
 fi
 compose up -d --no-recreate mongo
 ready=false
