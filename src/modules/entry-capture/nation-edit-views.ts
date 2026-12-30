@@ -301,7 +301,7 @@ export function nationEditError(code: string): string {
     EVENT_TIMEZONE_AMBIGUOUS:
       'This workout’s location matches multiple timezones. Check its coordinates in F3 Nation App, then try again.',
     NO_LOCAL_ATTENDEES:
-      'There are no verified local attendees for this workout. No new competition credit was created.',
+      'No eligible workspace members were found in this Backblast’s attendance. Check attendance and Slack account links in the F3 Nation App, or select another Backblast.',
     NATION_INSTANCE_ALREADY_LINKED:
       'This F3 Nation App workout is already linked to another Yeti entry. Open that entry instead.',
   };
@@ -335,6 +335,10 @@ export function nationOperationView(
   const pending = ['pending', 'processing'].includes(row.status);
   const failed = !pending && row.status !== 'succeeded';
   const uncertain = row.remoteStarted && !row.remoteComplete;
+  const needsAttendance =
+    failed &&
+    nationEditFailureCode(new Error(row.resultCode)) === 'NO_LOCAL_ATTENDEES' &&
+    row.target.kind === 'direct';
   const text =
     row.status === 'succeeded'
       ? `Saved.${link ? ` <${link}|View entry>` : ' The entry summary is updating.'}`
@@ -354,11 +358,15 @@ export function nationOperationView(
         ...(failed && row.temperatureF !== undefined
           ? [sectionBlock(`*Temperature*: ${row.temperatureF}°F`)]
           : []),
-        ...(failed && !uncertain
+        ...(failed && !uncertain && !needsAttendance
           ? [actionBlock(button('Edit temperature', 'yeti_nation_review_again', row.operationId))]
           : []),
       ],
-      failed ? (uncertain ? 'Retry confirmation' : 'Try save again') : undefined,
+      failed && !needsAttendance
+        ? uncertain
+          ? 'Retry confirmation'
+          : 'Try save again'
+        : undefined,
     ),
     clear_on_close: true,
     close: plainText(row.status === 'succeeded' ? 'Done' : 'Close'),

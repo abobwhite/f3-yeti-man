@@ -45,6 +45,7 @@ test('regular members can use the shared manual editor and attach scheduled or u
     },
   };
   let writes = 0;
+  let unscheduledAttendeeId = 1;
   const s = await httpSmoke({
     downrangeChannelId: 'CDR',
     seedProfile: {
@@ -117,10 +118,13 @@ test('regular members can use the shared manual editor and attach scheduled or u
         return {
           attendance: [
             {
-              userId: 1,
+              userId: url.pathname.endsWith('/502') ? unscheduledAttendeeId : 1,
               eventInstanceId: Number(url.pathname.split('/').at(-1)),
               isPlanned: false,
-              user: { id: 1, f3Name: 'Not used as identity' },
+              user: {
+                id: url.pathname.endsWith('/502') ? unscheduledAttendeeId : 1,
+                f3Name: 'Not used as identity',
+              },
               attendanceType: 'q',
             },
           ],
@@ -258,7 +262,7 @@ test('regular members can use the shared manual editor and attach scheduled or u
         assert.match(JSON.stringify(await response.json()), /Enter the workout.s local start time/);
         assert.equal(await db.collection('entries').countDocuments(), priorEntries);
       }
-      await s.payload('view_submission', 'UPAX', {
+      const searchSubmission = {
         view: {
           ...view,
           state: {
@@ -280,7 +284,20 @@ test('regular members can use the shared manual editor and attach scheduled or u
             },
           },
         },
-      });
+      };
+      if (unscheduled) {
+        unscheduledAttendeeId = 2;
+        await s.payload('view_submission', 'UPAX', searchSubmission);
+        await eventually(() =>
+          JSON.stringify(latest()?.blocks).includes('No eligible workspace members'),
+        );
+        assert.equal(current().submit?.text, 'Review workout');
+        assert.equal(await db.collection('entries').countDocuments(), priorEntries);
+        assert.equal(await db.collection('nationEditOperations').countDocuments(), priorEntries);
+        assert.equal(writes, 0);
+        unscheduledAttendeeId = 1;
+      }
+      await s.payload('view_submission', 'UPAX', searchSubmission);
       await eventually(
         () => JSON.parse(String(latest()?.private_metadata ?? '{}')).phase === 'confirm',
       ).catch(() =>

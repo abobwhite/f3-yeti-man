@@ -13,3 +13,6 @@
 - Full `npm run check` passed against an isolated Docker MongoDB replica set. Coverage was 96.68% of lines and 90.15% of branches. See `/private/tmp/yeti-local-full-check.log`. Only this handoff changed after the checked code.
 
 - Fixed the Slack time-picker timeout in the Add entry Backblast form by acknowledging submit-only field actions. Replayed a captured time selection against the running local callback and received HTTP 200 in 179 ms. The signed HTTP regression verifies acknowledgment and the saved 07:15 workout time. Full `npm run check` passed on `bb340be` plus the picker changes (232 integration tests, 96.69% lines, 90.19% branches). See `/private/tmp/yeti-pr130-timepicker-check.log`.
+
+- Diagnosed the local Wet Willy Backblast saves as `no-local-attendees`. Direct Add entry now reports zero eligible linked local attendees during review and checks again before a new save can attempt a weather write. Older attendance failures show the specific reason. The signed Slack fixture verifies no queued save or weather write with zero local attendees and successful attachment after eligible attendance is present.
+- Full `npm run check` passed on `4747c9f` plus the attendance fix (232 integration tests, 96.71% lines, 90.19% branches). See `/private/tmp/yeti-pr130-attendance-final-check.log`. Only this handoff changed after the checked code.

@@ -232,6 +232,23 @@ test('save result modals have no Check result step and keep safe retry controls 
   }
 });
 
+test('attendance failures explain how to resolve old and new save results', () => {
+  for (const resultCode of ['no-local-attendees', 'NO_LOCAL_ATTENDEES']) {
+    const view = nationOperationView('UONE', {
+      ...request,
+      target: { kind: 'direct' },
+      status: 'review',
+      resultCode,
+      remoteStarted: false,
+      remoteComplete: true,
+    } as never);
+    assert.match(JSON.stringify(view.blocks), /No eligible workspace members/);
+    assert.match(nationEditError(resultCode), /Check attendance and Slack account links/);
+    assert.doesNotMatch(JSON.stringify(view), /Edit temperature|Try save again/);
+    assert.equal(view.submit, undefined);
+  }
+});
+
 test('Backblast search has no placeholder entry or invented message reference and offers a result channel', () => {
   const view = nationSearchView({
     phase: 'search',
