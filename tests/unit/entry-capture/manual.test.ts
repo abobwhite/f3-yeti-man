@@ -23,7 +23,7 @@ test('manual entry command routes blank/log, configure and help without acceptin
   assert.equal(manualCommandKind(' configure '), 'configure');
   for (const value of ['help', 'unknown', 'log 20', 'leaderboard'])
     assert.equal(manualCommandKind(value), 'help');
-  assert.match(captureHelp, /40 points/);
+  assert.match(captureHelp, /completion target is set per season/);
 });
 
 test('suggested dates use region timezone and schedules preserve multiple/no-default days', () => {

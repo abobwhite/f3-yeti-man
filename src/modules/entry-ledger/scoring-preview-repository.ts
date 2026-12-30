@@ -55,6 +55,7 @@ export const scoringPreviewSchema = z.object({
   seasonLabel: z.string().optional(),
   seasonStartDate: z.iso.date().optional(),
   seasonEndDate: z.iso.date().optional(),
+  seasonCompletionThreshold: seasonInputSchema.shape.completionThreshold,
   aoLabels: z.record(z.string(), z.string()).optional(),
   configurationRevision: amount,
   factsHash: z.string().length(64),

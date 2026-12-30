@@ -136,13 +136,27 @@ export function nationConfirmationView(
     'Save changes',
   );
 }
+export function addEntryView(): ModalView {
+  return {
+    type: 'modal',
+    title: plainText('Add entry'),
+    close: plainText('Cancel'),
+    blocks: [
+      actionBlock(
+        button('Find a Backblast', 'yeti_add_entry_backblast'),
+        button('Enter workout manually', 'yeti_add_entry_manual'),
+      ),
+    ],
+  };
+}
+
 export function nationSearchView(metadata: NationSearchMetadata) {
   return modal(
     metadata,
     [
       sectionBlock(
         metadata.creation
-          ? 'Add a downrange entry by choosing the official region, AO, date and posted workout. Review its weather, local attendance and score before Save.'
+          ? 'Choose a region, AO, date and posted Backblast. Review its weather, local attendance and score before Save.'
           : 'Choose the exact F3 Nation App workout to link. You can search any region, including regions outside this challenge. Review F3 Nation App temperature, local attendance and scoring before Save. Existing local temperatures are never uploaded automatically.',
       ),
       ...(metadata.creation
@@ -205,6 +219,19 @@ export function nationSearchView(metadata: NationSearchMetadata) {
                 placeholder: plainText('Choose the exact posted workout'),
               },
             ),
+            ...(metadata.creation
+              ? [
+                  inputBlock(
+                    'nation_manual_time',
+                    'Start time for an unscheduled workout',
+                    {
+                      type: 'timepicker',
+                      action_id: 'yeti_nation_manual_time',
+                    },
+                    true,
+                  ),
+                ]
+              : []),
           ]
         : []),
     ],
@@ -259,6 +286,8 @@ export function nationEditError(code: string): string {
       'F3 Nation App rejected the temperature update. Existing Yeti points remain intact.',
     NATION_EDITOR_EXPIRED:
       'This editor has expired. Reopen it to review current F3 Nation App facts.',
+    NATION_WORKOUT_TIME_REQUIRED:
+      'Enter the workout’s local start time to attach an unscheduled Backblast.',
     NATION_EVENT_CHANGED:
       'The selected workout no longer matches this region, AO, or date. Select the workout again.',
     NATION_BACKBLAST_NOT_POSTED:

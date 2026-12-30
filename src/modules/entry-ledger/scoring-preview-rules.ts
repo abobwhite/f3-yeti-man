@@ -9,7 +9,7 @@ type Fact = {
   status: 'active' | 'archived';
   workoutReference: { localDate: string; aoId: string };
 };
-function standings(entries: readonly Fact[], points: (entry: Fact) => number) {
+function standings(entries: readonly Fact[], points: (entry: Fact) => number, threshold?: number) {
   const users = new Map<string, { points: number[]; dates: Set<string> }>();
   for (const entry of entries) {
     if (entry.status !== 'active') continue;
@@ -28,15 +28,20 @@ function standings(entries: readonly Fact[], points: (entry: Fact) => number) {
   return rows.map((row, index) => {
     const prior = rows[index - 1];
     if (!prior || prior.points !== row.points || prior.days !== row.days) rank = index + 1;
-    return { ...row, rank, patch: hasEarnedPatch(row.points) };
+    return { ...row, rank, patch: hasEarnedPatch(row.points, threshold) };
   });
 }
 /** One season's impact; archived facts are recalculated but never contribute to competition metrics. */
-export function scoringImpact(facts: readonly Fact[], input: readonly ScoringBand[]) {
+export function scoringImpact(
+  facts: readonly Fact[],
+  input: readonly ScoringBand[],
+  beforeThreshold?: number,
+  afterThreshold = beforeThreshold,
+) {
   const bands = validateScoringBands(input);
   const projected = (entry: Fact) => pointsForTemperature(entry.temperatureF, bands);
-  const before = standings(facts, (entry) => entry.pointsPerPax),
-    after = standings(facts, projected);
+  const before = standings(facts, (entry) => entry.pointsPerPax, beforeThreshold),
+    after = standings(facts, projected, afterThreshold);
   const afterByUser = new Map(after.map((row) => [row.userId, row]));
   const aos = new Map<string, { old: number[]; next: number[] }>();
   for (const entry of facts) {

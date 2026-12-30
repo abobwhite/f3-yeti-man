@@ -1,4 +1,5 @@
 import type { KnownBlock } from '@slack/types';
+import { defaultChallengeThreshold } from '../../shared/challenge-threshold.ts';
 import { displayPoints, displayWorkoutDate } from '../../shared/date-format.ts';
 import { actionBlock, button, sectionParagraphs } from '../../shared/slack-blocks.ts';
 import { escapeSlackText } from '../../shared/slack-form-blocks.ts';
@@ -28,6 +29,7 @@ export function renderAutomation(
     fallback.push(...accessible);
   }
   const season = source.context.season;
+  const threshold = season.completionThreshold ?? defaultChallengeThreshold;
   append([
     `*${escapeSlackText(input.name)}*`,
     `*Season*: ${escapeSlackText(season.label.replace(/[–—]/g, ' - '))} · ${displayWorkoutDate(season.startDate)} → ${displayWorkoutDate(season.endDate)}\n*As of*: ${reportLocalTime(source.context.generatedAt, source.context.timezone)}${timing?.late ? '\n_Late report; earlier missed runs coalesced._' : ''}`,
@@ -62,7 +64,7 @@ export function renderAutomation(
         section.type === 'cold'
           ? `${row.cold} ${row.cold === 1 ? 'entry' : 'entries'} at ≤32°F`
           : displayPoints(row.points, section.aoId ? 'AO' : undefined) +
-            (!section.aoId && section.type === 'leaderboard' && row.points >= 40
+            (!section.aoId && section.type === 'leaderboard' && row.points >= threshold
               ? ' :white_check_mark:'
               : '');
       const values = [score];

@@ -1,6 +1,10 @@
 import { z } from 'zod';
 
 const f3Id = z.number().int().positive().safe();
+const manualStartTime = z
+  .string()
+  .regex(/^([01]\d|2[0-3]):[0-5]\d$/)
+  .optional();
 const ref = {
   channelId: z.string().regex(/^C[A-Z0-9]+$/),
   messageTs: z.string().regex(/^\d+\.\d+$/),
@@ -17,6 +21,7 @@ export const nationTargetSchema = z.discriminatedUnion('kind', [
     regionId: f3Id,
     aoId: f3Id,
     localDate: z.iso.date(),
+    manualStartTime,
   }),
   z.object({
     kind: z.literal('attachment'),
@@ -27,6 +32,7 @@ export const nationTargetSchema = z.discriminatedUnion('kind', [
     regionId: f3Id,
     aoId: f3Id,
     localDate: z.iso.date(),
+    manualStartTime,
   }),
 ]);
 export type NationTarget = z.infer<typeof nationTargetSchema>;
@@ -55,5 +61,6 @@ export interface NationWorkouts {
     aoId: number,
     date: string,
     context?: WorkspaceContext,
-  ): Promise<{ id: number; startTime: string; name?: string | null }[]>;
+    includeUnscheduled?: boolean,
+  ): Promise<{ id: number; startTime: string | null; name?: string | null }[]>;
 }

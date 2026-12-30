@@ -9,7 +9,7 @@ const instanceRow = z.object({
   id: f3Id,
   orgId: f3Id,
   startDate: z.iso.date(),
-  startTime: z.string(),
+  startTime: z.string().nullish(),
 });
 const instanceDetail = instanceRow.extend({
   isActive: z.boolean(),
@@ -47,6 +47,7 @@ export type BackblastLookup = {
   channelId: string;
   eventInstanceId?: number;
   localStartTime?: string;
+  manualStartTime?: string;
   source?: { teamId: string; channelId: string; messageTs: string; downrange: boolean };
 };
 export type ExternalAttendee = { f3UserId: number; label: string | null; isQ: boolean };
@@ -104,6 +105,7 @@ export type F3BackblastRead =
       eventInstanceId: number;
       localDate: string;
       localStartTime: string;
+      manualStartTime?: true;
       attendees: ExternalAttendee[];
       reportedPaxCount: number;
       fngCount: number;
@@ -152,7 +154,9 @@ export function createF3BackblastReader(api: F3NationClient, now = () => new Dat
           )
             return { status: 'review', reason: 'SOURCE_MISMATCH' };
           const candidates = rows.filter(
-            (r) => !input.localStartTime || f3Time(r.startTime) === input.localStartTime,
+            (r) =>
+              !input.localStartTime ||
+              (!!r.startTime && f3Time(r.startTime) === input.localStartTime),
           );
           if (candidates.length !== 1)
             return { status: 'review', reason: candidates.length ? 'AMBIGUOUS' : 'NOT_FOUND' };
@@ -162,14 +166,15 @@ export function createF3BackblastReader(api: F3NationClient, now = () => new Dat
           instanceDetail,
           await api.get(`/v1/event-instance/id/${id}`, { includeSlackChannelId: 'true' }, true),
         );
-        const time = f3Time(event.startTime);
+        const usedManualTime = !event.startTime && !!input.manualStartTime;
         if (
           event.id !== id ||
           event.orgId !== input.aoId ||
           event.org.id !== input.aoId ||
           event.org.parentId !== input.regionId ||
           event.startDate !== input.localDate ||
-          (input.localStartTime && time !== input.localStartTime) ||
+          (input.localStartTime &&
+            (!event.startTime || f3Time(event.startTime) !== input.localStartTime)) ||
           (!input.source?.downrange &&
             event.slackChannels?.backblast?.channelId !== input.channelId)
         )
@@ -201,6 +206,9 @@ export function createF3BackblastReader(api: F3NationClient, now = () => new Dat
         }
         if (!event.isActive || event.isPrivate || !event.backblastTs)
           return { status: 'review', reason: 'NOT_BACKBLAST' };
+        const rawTime = event.startTime || input.manualStartTime;
+        if (!rawTime) return { status: 'review', reason: 'NOT_BACKBLAST' };
+        const time = f3Time(rawTime);
         const { attendance } = parseF3(
           attendanceSchema,
           await api.get(`/v1/attendance/event-instance/${id}`, { isPlanned: 'false' }, true),
@@ -240,6 +248,7 @@ export function createF3BackblastReader(api: F3NationClient, now = () => new Dat
             : {}),
           localDate: event.startDate,
           localStartTime: time,
+          ...(usedManualTime ? { manualStartTime: true as const } : {}),
           attendees: [...attendees.values()],
           reportedPaxCount: event.paxCount,
           fngCount: event.fngCount,

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import test from 'node:test';
+import { createAdminConfiguration } from '../../../src/modules/entry-ledger/admin-configuration.ts';
 import { createLedgerReportReads } from '../../../src/modules/entry-ledger/report-reads.ts';
 import { renderCompetitionReport } from '../../../src/modules/reporting/report-view.ts';
 import {
@@ -303,6 +304,70 @@ test('shared Show All opens fresh full results privately for an eligible viewer 
     await assert.rejects(
       s.sharing.expandShared(s.other, top.pageId, { channelId: 'CAO', messageTs: '123.0001' }),
       /ACCESS_DENIED/,
+    );
+  } finally {
+    await s.harness.close();
+  }
+});
+
+test('the admin season target immediately updates reports and cannot change while locked', async () => {
+  const s = await fixture();
+  try {
+    const backend = createAdminConfiguration(s.db, s.contexts, s.configuration, s.seasons);
+    const old = await s.save(['UADMIN']);
+    async function change(completionThreshold: number) {
+      const loaded = await backend.load(s.context);
+      assert.ok(loaded.configuration);
+      const [season] = loaded.seasons;
+      const proposal = {
+        group: 'seasons' as const,
+        selectedSeasonId: season.id,
+        expectedRevision: loaded.configuration.revision,
+        expectedSeasons: loaded.seasons.map(({ id, version }) => ({ id, version })),
+        configuration: loaded.configuration,
+        seasons: loaded.seasons.map((value) =>
+          value.id === season.id ? { ...value, completionThreshold } : value,
+        ),
+      };
+      await s.contexts.withAdminCommit(s.context, (session) =>
+        backend.save(s.context, proposal, session),
+      );
+    }
+    const before = await s.reports.create(s.context, { type: 'me' });
+    assert.equal(before.personal?.remaining, 38);
+    await change(2);
+    await assert.rejects(s.reports.get(s.context, before.pageId), /REFRESH_REQUIRED/);
+    const complete = await s.reports.create(s.context, { type: 'me' });
+    assert.equal(complete.context.season.completionThreshold, 2);
+    assert.equal(complete.personal?.remaining, 0);
+    assert.match(renderCompetitionReport(complete).text, /✅/);
+    const season = (await s.seasons.listSeasons(s.context))[0];
+    const locked = await s.seasons.setSeasonLock(
+      s.context,
+      season.seasonId,
+      true,
+      season.version,
+      randomUUID(),
+      'Lock',
+    );
+    await assert.rejects(change(3), /SEASON_LOCKED/);
+    assert.equal((await s.reports.create(s.context, { type: 'me' })).personal?.remaining, 0);
+    await s.seasons.setSeasonLock(
+      s.context,
+      season.seasonId,
+      false,
+      locked.version,
+      randomUUID(),
+      'Reopen',
+    );
+    await change(3);
+    const raised = await s.reports.create(s.context, { type: 'me' });
+    assert.equal(raised.personal?.remaining, 1);
+    assert.equal(raised.personal?.points, before.personal?.points);
+    assert.doesNotMatch(renderCompetitionReport(raised).text, /✅/);
+    assert.equal(
+      await s.db.collection('entryRevisions').countDocuments({ entryId: old.entryId }),
+      1,
     );
   } finally {
     await s.harness.close();

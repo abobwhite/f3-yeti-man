@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { Db } from 'mongodb';
 import { z } from 'zod';
+import { challengeThresholdSchema } from '../../shared/challenge-threshold.ts';
 import { type LedgerReportReads, reportPaxMetricSchema } from '../entry-ledger/report-reads.ts';
 import { assertWorkspaceContext, type WorkspaceContext } from '../workspace-foundation/context.ts';
 import { createReportLabels, type LabelLookup } from './labels.ts';
@@ -20,6 +21,7 @@ export const contextSchema = z.object({
     label: z.string(),
     startDate: z.iso.date(),
     endDate: z.iso.date(),
+    completionThreshold: challengeThresholdSchema.optional(),
     locked: z.boolean(),
     version: z.number().int(),
     mutationFence: z.number().int(),

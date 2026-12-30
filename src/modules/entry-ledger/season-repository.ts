@@ -1,5 +1,6 @@
 import type { ClientSession, Db } from 'mongodb';
 import { z } from 'zod';
+import { challengeThresholdSchema } from '../../shared/challenge-threshold.ts';
 import { seasonScoringSchema } from './season-policy.ts';
 
 const date = z.iso.date();
@@ -13,6 +14,7 @@ export const seasonInputSchema = z
     startDate: date,
     endDate: date,
     timezone: z.string().min(1),
+    completionThreshold: challengeThresholdSchema.optional(),
   })
   .refine((value) => value.startDate <= value.endDate, 'Season start must precede end.');
 

@@ -39,7 +39,7 @@ export function setupHome(
       headerBlock('F3 Yeti Man configuration'),
       ...(!status.ready
         ? [sectionBlock(setupRequiredMessage(status))]
-        : [actionBlock(button('Add downrange entry', 'yeti_downrange_add'))]),
+        : [actionBlock(button('Add entry', 'yeti_add_entry'))]),
       ...(isAdmin
         ? [
             ...(status.warnings?.map((w) => sectionBlock(escapeSlackText(w))) ?? []),

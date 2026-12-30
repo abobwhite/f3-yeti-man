@@ -11,7 +11,7 @@ test('setup Home limits configuration and private state to admins while offering
   const member = JSON.stringify(
     setupHome({ ready: true, missingSettings: [] }, false, 'Private pending operation'),
   );
-  assert.match(member, /yeti_downrange_add/);
+  assert.match(member, /yeti_add_entry/);
   assert.doesNotMatch(member, /yeti_setup_open|yeti_setup_resume|Private pending operation/);
   assert.doesNotMatch(
     JSON.stringify(setupHome({ ready: true, missingSettings: [] }, true)),

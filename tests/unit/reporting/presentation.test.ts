@@ -230,3 +230,17 @@ test('all point reports use singular counts, including AO and total qualifiers',
     assert.match(JSON.stringify(result), /1 (?:AO |total )?point\b/);
   }
 });
+
+test('a season target can remove or award the completion check for the same points', () => {
+  for (const completionThreshold of [35, 45]) {
+    const context = { ...page.context, season: { ...page.context.season, completionThreshold } };
+    assert.equal(
+      content({ ...page, context }).includes(':white_check_mark:'),
+      completionThreshold === 35,
+    );
+    const personal = { ...page.rows[0], remaining: Math.max(0, completionThreshold - 40) };
+    const text = content({ ...page, context, query: { type: 'me' }, personal });
+    assert.equal(text.includes(':white_check_mark:'), completionThreshold === 35);
+    assert.equal(text.includes('5 points to go'), completionThreshold === 45);
+  }
+});

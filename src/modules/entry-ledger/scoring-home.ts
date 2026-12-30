@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { App, BlockAction } from '@slack/bolt';
 import type { Block, ModalView } from '@slack/types';
 import { z } from 'zod';
+import { defaultChallengeThreshold } from '../../shared/challenge-threshold.ts';
 import {
   displayPoints,
   displayRegionalTimestamp,
@@ -486,6 +487,12 @@ export function seasonScoringPreviewView(preview: ScoringPreview, _requestedPage
     ...(preview.seasonEdit
       ? [
           `*Season details*\nBefore: ${name} · ${displayWorkoutDate(preview.seasonStartDate)} → ${displayWorkoutDate(preview.seasonEndDate)}\nAfter: ${escapeSlackText(preview.seasonEdit.label)} · ${displayWorkoutDate(preview.seasonEdit.startDate)} → ${displayWorkoutDate(preview.seasonEdit.endDate)}`,
+        ]
+      : []),
+    ...(preview.seasonEdit?.completionThreshold !== undefined
+      ? [
+          `*Points to complete the challenge*
+${preview.seasonCompletionThreshold ?? defaultChallengeThreshold} → ${preview.seasonEdit.completionThreshold}`,
         ]
       : []),
     `*Before*\n${preview.oldBands.map((b) => `${b.minF} to ${b.maxF}°F · ${displayPoints(b.points)}`).join('\n')}`,

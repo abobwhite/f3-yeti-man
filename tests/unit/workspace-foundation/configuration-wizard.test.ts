@@ -15,6 +15,7 @@ import {
   timezones,
 } from '../../../src/modules/workspace-foundation/configuration-wizard/model.ts';
 import type { ConfigurationDraft } from '../../../src/modules/workspace-foundation/configuration-wizard/repository.ts';
+import { parseChallengeThreshold } from '../../../src/shared/challenge-threshold.ts';
 import { manualFixture } from '../../fixtures/manual-entry.ts';
 
 function present<T>(value: T | undefined): T {
@@ -588,4 +589,10 @@ test('setup backfill starts once at commit only for an explicitly selected eligi
       ...(choice === 'selected' ? ['backfill'] : []),
     ]);
   }
+});
+
+test('completion thresholds accept positive whole numbers and reject invalid input', () => {
+  assert.equal(parseChallengeThreshold(' 45 '), 45);
+  for (const invalid of ['', '0', '-5', '2.5', '2e2', '9007199254740992'])
+    assert.throws(() => parseChallengeThreshold(invalid), /positive whole number/);
 });

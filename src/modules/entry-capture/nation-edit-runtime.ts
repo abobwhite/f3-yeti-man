@@ -10,6 +10,7 @@ import { privateStatusView } from './editor.ts';
 import type { createMessageViews } from './message-views.ts';
 import { parseNationTemperature } from './nation-edit-rules.ts';
 import {
+  addEntryView,
   type NationSearchMetadata,
   type NationViewMetadata,
   nationConfirmationView,
@@ -36,6 +37,7 @@ export function registerNationEditRuntime(options: {
   entries: Pick<ReturnType<typeof createEntryProvider>, 'getSummaryState'>;
   views: ReturnType<typeof createMessageViews>;
   configuration: Pick<ReturnType<typeof createConfigurationProvider>, 'assertConfigured'>;
+  openManual?(context: WorkspaceContext, client: Client): Promise<ModalView>;
   authorizeLocal?(context: WorkspaceContext): Promise<void>;
   resolve(teamId: string, userId: string): Promise<WorkspaceContext>;
   entryLink(context: WorkspaceContext, entryId: string): Promise<string | undefined>;
@@ -149,56 +151,81 @@ export function registerNationEditRuntime(options: {
       }
     });
   });
-  app.action('yeti_downrange_add', async ({ ack, body, client }) => {
+  app.action('yeti_add_entry', async ({ ack, body, client }) => {
     await ack();
     if (body.type !== 'block_actions' || !body.team?.id || !('trigger_id' in body)) return;
-    const teamId = body.team.id,
-      userId = body.user.id;
-    const triggerId = body.trigger_id;
-    later(async () => {
-      const opened = await client.views.open({
-        trigger_id: triggerId,
-        view: privateStatusView('Opening downrange entry…'),
-      });
-      if (!opened.view?.id) return;
-      try {
-        const context = await options.resolve(teamId, userId);
-        await options.authorizeLocal?.(context);
-        const config = await options.configuration.assertConfigured(context);
-        const channelId = config.downrangeChannelId ?? config.aos.find((a) => a.active)?.channelId;
-        if (!channelId) throw Error('SOURCE_CONFIGURATION_CHANGED');
-        const parts = new Intl.DateTimeFormat('en-CA', {
-          timeZone: config.timezone,
-          year: 'numeric',
-          month: '2-digit',
-          day: '2-digit',
-        }).formatToParts(new Date());
-        const part = (name: string) => parts.find((p) => p.type === name)?.value;
-        await update(
-          client,
-          opened.view.id,
-          nationSearchView({
-            phase: 'search',
-            creation: true,
-            generation: 0,
-            actorUserId: userId,
-            expiresAt: Date.now() + 30 * 60000,
-            channelId,
-            localDate: `${part('year')}-${part('month')}-${part('day')}`,
-          }),
-        );
-      } catch (error) {
-        await update(
-          client,
-          opened.view.id,
-          privateStatusView(
-            nationEditError(error instanceof Error ? error.message : 'OPEN_FAILED'),
-            'error',
-          ),
-        );
-      }
-    });
+    await client.views.open({ trigger_id: body.trigger_id, view: addEntryView() });
   });
+  app.action(
+    /^yeti_(?:downrange_add|add_entry_(?:backblast|manual))$/,
+    async ({ ack, body, client }) => {
+      await ack();
+      if (body.type !== 'block_actions' || !body.team?.id || !('trigger_id' in body)) return;
+      const teamId = body.team.id,
+        userId = body.user.id;
+      const triggerId = body.trigger_id;
+      const action = z.object({ action_id: z.string() }).parse(body.actions[0]).action_id;
+      later(async () => {
+        const viewId =
+          body.view?.id ??
+          (
+            await client.views.open({
+              trigger_id: triggerId,
+              view: privateStatusView('Opening entry editor…'),
+            })
+          ).view?.id;
+        if (!viewId) return;
+        try {
+          const context = await options.resolve(teamId, userId);
+          await options.authorizeLocal?.(context);
+          if (action === 'yeti_add_entry_manual') {
+            if (!options.openManual) throw Error('OPEN_FAILED');
+            await update(
+              client,
+              viewId,
+              await options.openManual(context, client),
+              body.view?.hash,
+            );
+            return;
+          }
+          const config = await options.configuration.assertConfigured(context);
+          const channelId =
+            config.downrangeChannelId ?? config.aos.find((a) => a.active)?.channelId;
+          if (!channelId) throw Error('SOURCE_CONFIGURATION_CHANGED');
+          const parts = new Intl.DateTimeFormat('en-CA', {
+            timeZone: config.timezone,
+            year: 'numeric',
+            month: '2-digit',
+            day: '2-digit',
+          }).formatToParts(new Date());
+          const part = (name: string) => parts.find((p) => p.type === name)?.value;
+          await update(
+            client,
+            viewId,
+            nationSearchView({
+              phase: 'search',
+              creation: true,
+              generation: 0,
+              actorUserId: userId,
+              expiresAt: Date.now() + 30 * 60000,
+              channelId,
+              localDate: `${part('year')}-${part('month')}-${part('day')}`,
+            }),
+            body.view?.hash,
+          );
+        } catch (error) {
+          await update(
+            client,
+            viewId,
+            privateStatusView(
+              nationEditError(error instanceof Error ? error.message : 'OPEN_FAILED'),
+              'error',
+            ),
+          );
+        }
+      });
+    },
+  );
   app.action('yeti_nation_link', async ({ ack, body, client }) => {
     await ack();
     if (body.type !== 'block_actions' || !body.team?.id || !('trigger_id' in body)) return;
@@ -267,15 +294,18 @@ export function registerNationEditRuntime(options: {
                     metadata.aoId,
                     metadata.localDate,
                     context,
+                    metadata.creation,
                   )
                 )
                   .filter((e) =>
-                    `${e.name ?? ''} ${e.startTime}`.toLocaleLowerCase().includes(query),
+                    `${e.name ?? ''} ${e.startTime ?? 'unscheduled'}`
+                      .toLocaleLowerCase()
+                      .includes(query),
                   )
                   .map((e) =>
                     nationOption(
-                      `${displayTime(e.startTime)} · ${e.name ?? 'Backblast'}`,
-                      String(e.id),
+                      `${e.startTime ? displayTime(e.startTime) : 'Unscheduled'} · ${e.name ?? 'Backblast'}`,
+                      e.startTime ? String(e.id) : `unscheduled:${e.id}`,
                     ),
                   )
               : [];
@@ -416,7 +446,12 @@ export function registerNationEditRuntime(options: {
         const value = view.state.values[blockId]?.yeti_nation_event;
         const selected =
           value && 'selected_option' in value ? value.selected_option?.value : undefined;
-        const eventInstanceId = z.coerce.number().int().positive().safeParse(selected);
+        const unscheduled = metadata.creation && selected?.startsWith('unscheduled:');
+        const eventInstanceId = z.coerce
+          .number()
+          .int()
+          .positive()
+          .safeParse(unscheduled ? selected?.slice('unscheduled:'.length) : selected);
         if (!eventInstanceId.success) {
           await ack({
             response_action: 'errors',
@@ -430,8 +465,18 @@ export function registerNationEditRuntime(options: {
             destination && 'selected_conversation' in destination
               ? (destination.selected_conversation ?? metadata.channelId)
               : metadata.channelId;
+          const time = view.state.values.nation_manual_time?.yeti_nation_manual_time;
+          const manualStartTime = time && 'selected_time' in time ? time.selected_time : undefined;
+          if (unscheduled && !manualStartTime) {
+            await ack({
+              response_action: 'errors',
+              errors: { nation_manual_time: nationEditError('NATION_WORKOUT_TIME_REQUIRED') },
+            });
+            return;
+          }
           target = {
             kind: 'direct',
+            ...(manualStartTime ? { manualStartTime } : {}),
             channelId,
             regionId: metadata.regionId,
             aoId: metadata.aoId,

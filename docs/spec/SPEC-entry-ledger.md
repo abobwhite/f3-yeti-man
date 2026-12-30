@@ -25,7 +25,7 @@ LEDGER-03: Accept only whole Fahrenheit temperatures between -40 and 120 inclusi
 
 LEDGER-04: Score using the region's validated versioned scoring table, seeded with the original six bands in [CONFIG-09](configuration-contract.md#configurable-temperature-to-points-table). Admins may change bounds/integer points and add/remove bands at any time; reject overlapping inclusive bands. Six and 0–5 are not fixed limits. Persist the applicable `scoringPolicyId`/`scoringPolicyRevision` and server-derived `pointsPerPax` on every entry/revision; never trust client points. After an admin confirms an impact preview, recalculate every open season's existing entries; locked seasons retain their recorded scores and policy references. Apply the versioned/fenced publication rules in CONFIG-14 through CONFIG-17. Zero-point attendance adds no qualifying day; nonnegative custom values contribute to totals, while a qualifying day still requires at least one positive-point attendance. Under the default table, entries for two distinct 20°F workouts on one date yield 4 points and one qualifying day for a PAX attending both.
 
-LEDGER-05: Patch earned is `seasonPoints >= 40`. This is the clarified threshold and takes precedence over the initial request. Never use a greater-than-40 comparison. Totals may fall below 40 after an authorized correction in an unlocked season; eligibility follows current authoritative records.
+LEDGER-05: Challenge completion uses `seasonPoints >= completionThreshold`. The threshold defaults to 40 and is configurable by an admin for each unlocked season. Eligibility follows current authoritative points and the current threshold. Locking retains both until the season is reopened.
 
 ## Record identity and updates
 

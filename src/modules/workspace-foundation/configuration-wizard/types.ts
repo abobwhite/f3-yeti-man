@@ -1,5 +1,6 @@
 import type { ClientSession } from 'mongodb';
 import { z } from 'zod';
+import { challengeThresholdSchema } from '../../../shared/challenge-threshold.ts';
 import { scoringBandSchema } from '../../../shared/scoring-bands.ts';
 import type { ChannelClient } from '../channels.ts';
 import type { ReadyConfiguration, SetupInput } from '../configuration.ts';
@@ -13,6 +14,7 @@ export const wizardSeasonSchema = z.object({
   endDate: z.string().max(3000),
   version: z.number().int().nonnegative(),
   locked: z.boolean(),
+  completionThreshold: challengeThresholdSchema.optional(),
   scoringBands: z.array(scoringBandSchema).optional(),
 });
 export type WizardSeason = z.infer<typeof wizardSeasonSchema>;

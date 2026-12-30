@@ -1,4 +1,5 @@
 import type { KnownBlock } from '@slack/types';
+import { defaultChallengeThreshold } from '../../shared/challenge-threshold.ts';
 import { displayDates, displayPoints, displayRegionalTimestamp } from '../../shared/date-format.ts';
 import { type ReportType, reportDefinitions } from './competition.ts';
 import type { CompetitionPage } from './reports.ts';
@@ -23,7 +24,8 @@ export function renderCompetitionReport(p: CompetitionPage, shared = false, shar
     fallback.push(accessible);
   }
   const mention = (id: string) => (/^[A-Z][A-Z0-9]+$/.test(id) ? `<@${id}>` : 'PAX');
-  const check = (points: number) => (points >= 40 ? ' :white_check_mark:' : '');
+  const threshold = p.context.season.completionThreshold ?? defaultChallengeThreshold;
+  const check = (points: number) => (points >= threshold ? ' :white_check_mark:' : '');
   const aoLabel = (label: string, id: string) => slackText(label === id ? 'Former AO' : label);
   const title = `${reportDefinitions[p.query.type].title} - ${slackText(p.context.regionName)}${p.aoLabel ? ` - ${slackText(p.aoLabel)}` : ''}`;
   section(`*${title}*`);
@@ -31,11 +33,13 @@ export function renderCompetitionReport(p: CompetitionPage, shared = false, shar
     section(
       '_Scoring update in progress. Showing the last complete scores; refresh before sharing._',
     );
-  if (p.personal)
+  if (p.personal) {
+    const remaining = p.personal.remaining ? ` · ${displayPoints(p.personal.remaining)} to go` : '';
     section(
-      `${mention(p.personal.id)} · ${displayPoints(p.personal.points)}${check(p.personal.points)}`,
-      `${slackText(p.personal.label === p.personal.id ? 'Your score' : p.personal.label)} · ${displayPoints(p.personal.points)}${p.personal.points >= 40 ? ' ✅' : ''}`,
+      `${mention(p.personal.id)} · ${displayPoints(p.personal.points)}${check(p.personal.points)}${remaining}`,
+      `${slackText(p.personal.label === p.personal.id ? 'Your score' : p.personal.label)} · ${displayPoints(p.personal.points)}${p.personal.points >= threshold ? ' ✅' : ''}${remaining}`,
     );
+  }
   if (p.aoTotal !== undefined) section(`*AO total*: ${displayPoints(p.aoTotal)}`);
   if (p.query.type !== 'me' && p.total > 20 && p.query.type !== 'aos')
     section(p.expanded ? `_All ${p.total} PAX_` : `_Top 20 of ${p.total} PAX_`);

@@ -232,7 +232,7 @@ test('save result modals have no Check result step and keep safe retry controls 
   }
 });
 
-test('direct downrange search has no placeholder entry or invented message reference and offers a result channel', () => {
+test('Backblast search has no placeholder entry or invented message reference and offers a result channel', () => {
   const view = nationSearchView({
     phase: 'search',
     creation: true,
@@ -247,7 +247,7 @@ test('direct downrange search has no placeholder entry or invented message refer
   assert.ok(!('entryId' in metadata));
   assert.ok(!('messageTs' in metadata));
   assert.ok(view.blocks.some((b) => b.type === 'input' && b.block_id === 'nation_destination'));
-  assert.match(JSON.stringify(view), /downrange/i);
+  assert.match(JSON.stringify(view), /posted Backblast/i);
 });
 
 test('preview and save errors start with a red alert and preserve the workflow', () => {

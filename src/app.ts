@@ -980,6 +980,8 @@ const backfillHome = registerSeasonBackfillRuntime({
     workspaceContexts.resolveWorkspaceContext({ teamId, actorUserId, appId }),
 });
 const nationEditor = registerNationEditRuntime({
+  openManual: async (context, client) =>
+    (await manualCapture.open(context, 'app-home', client)).view,
   authorizeLocal: authorizeNationMember,
   app,
   edits: nationEdits,
