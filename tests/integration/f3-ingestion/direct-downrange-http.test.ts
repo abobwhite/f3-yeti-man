@@ -226,7 +226,32 @@ test('regular members can use the shared manual editor and attach scheduled or u
           selected_option: { value: unscheduled ? 'unscheduled:502' : '501' },
         },
       };
+      const destinationAction = await s.payload('block_actions', 'UPAX', {
+        view,
+        actions: [
+          {
+            type: 'conversations_select',
+            block_id: 'nation_destination',
+            action_id: 'yeti_nation_destination',
+            selected_conversation: 'CDR',
+          },
+        ],
+      });
+      assert.equal(destinationAction.status, 200);
       if (unscheduled) {
+        const timeAction = await s.payload('block_actions', 'UPAX', {
+          view,
+          actions: [
+            {
+              type: 'timepicker',
+              block_id: 'nation_manual_time',
+              action_id: 'yeti_nation_manual_time',
+              selected_time: '07:15',
+            },
+          ],
+        });
+        assert.equal(timeAction.status, 200);
+        assert.equal(await timeAction.text(), '');
         const response = await s.payload('view_submission', 'UPAX', {
           view: { ...view, state: { values: { [block]: eventOption } } },
         });

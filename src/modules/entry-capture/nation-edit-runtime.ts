@@ -361,10 +361,16 @@ export function registerNationEditRuntime(options: {
       }
     });
   });
-  // External selections without dispatch still need an acknowledgement when Slack sends an action.
-  app.action('yeti_nation_event', async ({ ack }) => {
-    await ack();
-  });
+  // These choices are read from the modal state on submission.
+  for (const actionId of [
+    'yeti_nation_event',
+    'yeti_nation_destination',
+    'yeti_nation_manual_time',
+  ]) {
+    app.action(actionId, async ({ ack }) => {
+      await ack();
+    });
+  }
   app.view({ callback_id: 'yeti_nation_editor', type: 'view_closed' }, async ({ ack, body }) => {
     saves.close(body.view.id);
     await ack();
