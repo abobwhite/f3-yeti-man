@@ -2,6 +2,7 @@ import type { App } from '@slack/bolt';
 import type { ModalView } from '@slack/types';
 import { z } from 'zod';
 import { displayTime } from '../../shared/date-format.ts';
+import { slackCommand } from '../../shared/slack-command.ts';
 import type { createEntryProvider } from '../entry-ledger/entries.ts';
 import type { createConfigurationProvider } from '../workspace-foundation/configuration.ts';
 import type { WorkspaceContext } from '../workspace-foundation/context.ts';
@@ -49,7 +50,9 @@ export function registerNationEditRuntime(options: {
     resolve: options.resolve,
     update: options.updateSaveResult,
     onError: () =>
-      app.logger.info('F3 Nation App save result remains available through /yeti nation.'),
+      app.logger.info(
+        `F3 Nation App save result remains available through ${slackCommand()} nation.`,
+      ),
   });
   const later = (work: () => Promise<void>) => {
     setImmediate(() => {

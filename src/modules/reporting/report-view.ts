@@ -1,16 +1,19 @@
 import type { KnownBlock } from '@slack/types';
 import { defaultChallengeThreshold } from '../../shared/challenge-threshold.ts';
 import { displayDates, displayPoints, displayRegionalTimestamp } from '../../shared/date-format.ts';
+import { localizeSlackCommand } from '../../shared/slack-command.ts';
 import { type ReportType, reportDefinitions } from './competition.ts';
 import type { CompetitionPage } from './reports.ts';
 
-export const reportCommands: Record<ReportType, string> = {
+const commandDescriptions: Record<ReportType, string> = {
   leaderboard: '`/yeti leaderboard` - leaderboard based on points',
   me: '`/yeti me` - personal score',
   aos: '`/yeti aos` - leaderboard based on points at AOs',
   ao: '`/yeti ao &lt;ao name&gt;` - leaders for a specific AO',
   cold: '`/yeti cold` - leaderboard for most entries at or below freezing',
 };
+export const reportCommandTypes = Object.keys(commandDescriptions) as ReportType[];
+export const reportCommands = (type: ReportType) => localizeSlackCommand(commandDescriptions[type]);
 const slackText = (text: string) =>
   text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
 export function reportLocalTime(date: Date, timezone: string) {
@@ -87,9 +90,9 @@ export function renderCompetitionReport(p: CompetitionPage, shared = false, shar
   );
   section(
     'To see more Yeti Man results, run:\n' +
-      (Object.keys(reportCommands) as ReportType[])
+      reportCommandTypes
         .filter((type) => type !== p.query.type)
-        .map((type) => `• ${reportCommands[type]}`)
+        .map((type) => `• ${reportCommands(type)}`)
         .join('\n'),
   );
   if (!shared) {

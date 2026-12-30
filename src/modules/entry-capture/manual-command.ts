@@ -1,4 +1,5 @@
 import type { ClientSession } from 'mongodb';
+import { slackCommand } from '../../shared/slack-command.ts';
 import type { createEntryProvider, SaveReceipt } from '../entry-ledger/entries.ts';
 import { validateWorkoutReference } from '../entry-ledger/workout-reference.ts';
 import { reportHelp } from '../reporting/competition.ts';
@@ -120,7 +121,7 @@ export function createManualCapture(options: {
     if (!forceFresh && draft.resultViewStarted && !draft.resultViewHash) {
       await options.assertActive(context);
       return privateStatusView(
-        `The previous private result delivery is uncertain. Your complete proposed input is retained. Close this window and run /yeti resume ${draft._id} to open a fresh private form safely.`,
+        `The previous private result delivery is uncertain. Your complete proposed input is retained. Close this window and run ${slackCommand()} resume ${draft._id} to open a fresh private form safely.`,
         'error',
         draft,
       );

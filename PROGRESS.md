@@ -7,3 +7,7 @@
 - Slack staging acceptance remains pending. The #81 rollback rehearsal restored the current private image without restarting staging MongoDB. Production remains on hold.
 
 - Local OAuth follow-up for PR #130 adds the optional `SLACK_OAUTH_REDIRECT_URI` setting. The live ngrok authorization request selected the explicit callback. Slack returned HTTP 200 to ngrok and the local database recorded an active F3 Slack App Testers installation. The full Docker-backed gate passed again after this change. See `/private/tmp/yeti-pr130-oauth-check.log`.
+
+- Dedicated Yeti Man Local follow-up starts from `715017b`. The `dev:slack` launcher uses the private Slack profile, the stable ngrok origin, and persistent MongoDB in the separate `yeti-local` Compose project. Local help uses `/yeti-dev` and fresh setup defaults automatic Backblast capture to Off. Hosted staging stays on `/yeti`.
+- Verified the signed Events callback, OAuth installation, Slack command response, App Home, and the Off default in a fresh F3 Slack App Testers setup draft. Both local ngrok and hosted staging readiness passed. Local competition setup and feature acceptance still need review.
+- Full `npm run check` passed against an isolated Docker MongoDB replica set. Coverage was 96.68% of lines and 90.15% of branches. See `/private/tmp/yeti-local-full-check.log`. Only this handoff changed after the checked code.

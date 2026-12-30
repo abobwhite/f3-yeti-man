@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readRuntimeConfig } from '../../../src/shared/runtime-config.ts';
+import { localizeSlackCommand, slackCommand } from '../../../src/shared/slack-command.ts';
 
 const credentials = {
   SLACK_SIGNING_SECRET: 'test-signing-secret',
@@ -108,4 +109,18 @@ test('runtime config supports an explicit HTTPS Slack OAuth callback', () => {
       /SLACK_OAUTH_REDIRECT_URI/,
     );
   }
+});
+
+test('the local Slack command and help stay separate from hosted registration', () => {
+  assert.equal(slackCommand({}), '/yeti');
+  assert.equal(slackCommand({ SLACK_COMMAND: '/yeti-dev' }), '/yeti-dev');
+  assert.equal(
+    localizeSlackCommand('Open /yeti or /yeti-dev for local results.', '/yeti-dev'),
+    'Open /yeti-dev or /yeti-dev for local results.',
+  );
+  assert.throws(() => slackCommand({ SLACK_COMMAND: '/wrong' }), /SLACK_COMMAND/);
+  assert.throws(
+    () => slackCommand({ SLACK_COMMAND: '/yeti-dev', DEPLOYMENT_ENVIRONMENT: 'staging' }),
+    /local development only/,
+  );
 });

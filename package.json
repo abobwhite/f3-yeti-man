@@ -8,6 +8,7 @@
   "scripts": {
     "dev": "node scripts/dev-database.mjs memory",
     "dev:docker-db": "node scripts/dev-database.mjs docker",
+    "dev:slack": "node scripts/dev-slack.mjs",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "build": "node -e \"require('node:fs').rmSync('dist', { recursive: true, force: true })\" && tsc -p tsconfig.build.json",
     "start": "node dist/app.js",

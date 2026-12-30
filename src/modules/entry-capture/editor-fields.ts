@@ -1,4 +1,5 @@
 import { inputBlock as input, sectionBlock } from '../../shared/slack-blocks.ts';
+import { slackCommand } from '../../shared/slack-command.ts';
 import type { EntryDraft } from './drafts.ts';
 
 export function historicalPaxBlocks(draft: EntryDraft) {
@@ -47,11 +48,11 @@ export function editorErrorMessage(code: string, entryId?: string): string {
   if (/REVIEW_SCORING_POLICY_REQUIRED/.test(code))
     return 'The scoring update completed or changed. Your proposed values are retained. Review current settings and points before saving again.';
   if (/ORIGIN_CHANGED/.test(code))
-    return `The channel AO mapping changed. Reopen this saved entry with /yeti edit ${entryId ?? '<entry ID>'} from the intended channel.`;
+    return `The channel AO mapping changed. Reopen this saved entry with ${slackCommand()} edit ${entryId ?? '<entry ID>'} from the intended channel.`;
   if (/VERSION_CONFLICT|REVIEW_CURRENT_ENTRY/.test(code))
     return 'The saved entry may have changed. Proposed values are preserved. Review the latest saved entry and current settings before retrying; no changes have been committed.';
   if (/ENTRY_ALREADY_EXISTS|ENTRY_REFERENCE_CONFLICT/.test(code))
-    return `Another entry already exists for that AO and workout time. No attendance was replaced. Review it privately with /yeti edit ${code.match(/[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}/i)?.[0] ?? '<entry ID>'}.`;
+    return `Another entry already exists for that AO and workout time. No attendance was replaced. Review it privately with ${slackCommand()} edit ${code.match(/[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}/i)?.[0] ?? '<entry ID>'}.`;
   if (/RETRY|SAVE_FAILED/.test(code))
     return 'The save could not be completed yet. Your complete proposed input is retained privately. Retry after checking current settings; no successful save is confirmed.';
   if (/SETUP_REQUIRED|INSTALLATION|AUTHORIZATION|NOT_ACTIVE/.test(code))
@@ -61,8 +62,8 @@ export function editorErrorMessage(code: string, entryId?: string): string {
     return 'Settings changed. Your proposed values are preserved. Review current settings before saving again.';
   if (/EXPIRED/.test(code))
     return entryId
-      ? `This private form expired. Reopen the saved entry with /yeti edit ${entryId}.`
-      : 'This private form expired. Use /yeti edit <entry ID> for a saved entry or /yeti log for a new entry.';
+      ? `This private form expired. Reopen the saved entry with ${slackCommand()} edit ${entryId}.`
+      : `This private form expired. Use ${slackCommand()} edit <entry ID> for a saved entry or ${slackCommand()} log for a new entry.`;
   if (/LOCKED/.test(code)) return 'The season is locked. Your proposed values have not been saved.';
   if (/eligible local|FORBIDDEN/.test(code))
     return 'Verify the AO, local PAX membership and channel access. No entry was saved.';

@@ -174,6 +174,7 @@ import { createTokenCipher } from './modules/workspace-foundation/token-crypto.t
 import { displayWorkoutDate } from './shared/date-format.ts';
 import { readRuntimeConfig } from './shared/runtime-config.ts';
 import { actionBlock, button, plainText, sectionBlock } from './shared/slack-blocks.ts';
+import { slackCommand } from './shared/slack-command.ts';
 
 config();
 const devSeed = loadDevSeed(process.env);
@@ -203,6 +204,7 @@ const {
   f3NationBaseUrl,
   f3NationAppKey,
 } = readRuntimeConfig(process.env);
+const command = slackCommand();
 const uri = process.env.MONGODB_URI;
 requireProductionDatabase(process.env);
 if (!uri) throw new Error('MONGODB_URI is required for persistent Slack OAuth installations.');
@@ -303,6 +305,7 @@ const configuration = createConfigurationProvider(
   workspaceContexts,
   () => new Date(),
   f3Directory,
+  command !== '/yeti-dev',
 );
 configuration.registerSetupCheck(seasons.rawSeasonReadiness);
 configuration.registerConnectionGuard(regionConnections.assertLinked);

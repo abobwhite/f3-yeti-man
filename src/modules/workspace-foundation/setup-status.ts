@@ -1,4 +1,5 @@
 import type { ClientSession } from 'mongodb';
+import { slackCommand } from '../../shared/slack-command.ts';
 import type { WorkspaceContext } from './context.ts';
 
 export interface SetupStatus {
@@ -13,7 +14,7 @@ export function setupRequiredMessage(status: SetupStatus): string {
   return [
     'F3 Yeti Man setup is incomplete. A Yeti Man admin must configure:',
     ...status.missingSettings.map((label) => `• ${label}`),
-    'Open the app Home tab or run /yeti configure.',
+    `Open the app Home tab or run ${slackCommand()} configure.`,
   ].join('\n');
 }
 

@@ -14,7 +14,9 @@ if (mode === 'memory') {
   if (up.status !== 0) process.exit(up.status ?? 1);
 }
 
-const uri = replicaSet?.uri ?? 'mongodb://127.0.0.1:27017/?replicaSet=rs0&directConnection=true';
+const mongoPort = process.env.YETI_MONGO_PORT || '27017';
+const uri =
+  replicaSet?.uri ?? `mongodb://127.0.0.1:${mongoPort}/?replicaSet=rs0&directConnection=true`;
 const child = spawn(process.execPath, ['--watch', 'src/app.ts'], {
   env: {
     ...process.env,

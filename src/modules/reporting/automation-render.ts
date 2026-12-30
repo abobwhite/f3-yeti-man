@@ -12,7 +12,7 @@ import {
   visibleReportRows,
 } from './competition.ts';
 import { safeReportLabel } from './labels.ts';
-import { reportCommands, reportLocalTime } from './report-view.ts';
+import { reportCommands, reportCommandTypes, reportLocalTime } from './report-view.ts';
 
 export type AutomationSource = Awaited<ReturnType<LedgerReportReads['read']>>;
 /** Every section consumes the same ledger snapshot and the same identity lookup. */
@@ -105,9 +105,9 @@ export function renderAutomation(
   const included = input.sections.map((s) => s.type as ReportType);
   append([
     'To see more Yeti Man results, run:\n' +
-      (Object.keys(reportCommands) as ReportType[])
+      reportCommandTypes
         .filter((t) => !included.includes(t))
-        .map((t) => `• ${reportCommands[t]}`)
+        .map((t) => `• ${reportCommands(t)}`)
         .join('\n'),
   ]);
   const text = fallback.join('\n\n');
