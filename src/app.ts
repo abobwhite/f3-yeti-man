@@ -199,6 +199,7 @@ const {
   tokenEncryptionKeysJson,
   port,
   slackApiUrl,
+  slackOAuthRedirectUri,
   f3NationBaseUrl,
   f3NationAppKey,
 } = readRuntimeConfig(process.env);
@@ -356,11 +357,13 @@ const receiver = new ExpressReceiver({
   processBeforeResponse: true,
   clientId,
   clientSecret,
+  redirectUri: slackOAuthRedirectUri,
   scopes: [...BOT_SCOPES],
   installationStore,
   router,
   installerOptions: {
     authVersion: 'v2',
+    redirectUriPath: '/slack/oauth_redirect',
     stateStore: createOAuthStateStore(database.db),
     clientOptions: { slackApiUrl },
     callbackOptions: {

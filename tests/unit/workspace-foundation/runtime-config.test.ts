@@ -19,6 +19,7 @@ test('runtime config supplies the local HTTP port and keeps secrets out of error
     tokenEncryptionKeysJson: credentials.TOKEN_ENCRYPTION_KEYS_JSON,
     port: 3000,
     slackApiUrl: undefined,
+    slackOAuthRedirectUri: undefined,
     f3NationBaseUrl: undefined,
     f3NationAppKey: undefined,
   });
@@ -88,4 +89,23 @@ test('hosted staging and production fail before startup when F3 Nation App envir
     () => readRuntimeConfig({ ...credentials, DEPLOYMENT_ENVIRONMENT: 'test' }),
     /DEPLOYMENT_ENVIRONMENT_INVALID/,
   );
+});
+
+test('runtime config supports an explicit HTTPS Slack OAuth callback', () => {
+  const callback = 'https://sandbox.example.com/slack/oauth_redirect';
+  assert.equal(
+    readRuntimeConfig({ ...credentials, SLACK_OAUTH_REDIRECT_URI: callback }).slackOAuthRedirectUri,
+    callback,
+  );
+  for (const url of [
+    'http://localhost/slack/oauth_redirect',
+    `${callback}#fragment`,
+    'https://sandbox.example.com/slack/install',
+    'invalid',
+  ]) {
+    assert.throws(
+      () => readRuntimeConfig({ ...credentials, SLACK_OAUTH_REDIRECT_URI: url }),
+      /SLACK_OAUTH_REDIRECT_URI/,
+    );
+  }
 });
