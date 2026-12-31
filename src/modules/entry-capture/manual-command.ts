@@ -1,4 +1,5 @@
 import type { ClientSession } from 'mongodb';
+import { slackCommand } from '../../shared/slack-command.ts';
 import type { createEntryProvider, SaveReceipt } from '../entry-ledger/entries.ts';
 import { validateWorkoutReference } from '../entry-ledger/workout-reference.ts';
 import { reportHelp } from '../reporting/competition.ts';
@@ -39,7 +40,7 @@ export function manualCommandKind(text: string): 'capture' | 'configure' | 'help
       : 'help';
 }
 export const captureHelp =
-  'Use /yeti or /yeti log to enter a workout privately. Use /yeti edit <entry ID> to open a saved entry; run it outside an AO channel to correct the AO. Review the AO, workout date/time, whole actual temperature (-40 to 120°F), and local PAX. Only open configured seasons count; workouts cannot start in the future. Patch threshold: 40 points. /yeti resume checks your latest save or recovers its private inputs; /yeti resume <draft ID> selects a specific proposal. /yeti nation checks your latest F3 Nation App save, including a closed or uncertain result. /yeti configure opens admin setup. ' +
+  'Use /yeti or /yeti log to enter a workout privately. Use /yeti edit <entry ID> to open a saved entry; run it outside an AO channel to correct the AO. Review the AO, workout date/time, whole actual temperature (-40 to 120°F), and local PAX. Only open configured seasons count; workouts cannot start in the future. The completion target is set per season. Use /yeti me to check progress. /yeti resume checks your latest save or recovers its private inputs; /yeti resume <draft ID> selects a specific proposal. /yeti nation checks your latest F3 Nation App save, including a closed or uncertain result. /yeti configure opens admin setup. ' +
   reportHelp;
 
 export function createManualCapture(options: {
@@ -120,7 +121,7 @@ export function createManualCapture(options: {
     if (!forceFresh && draft.resultViewStarted && !draft.resultViewHash) {
       await options.assertActive(context);
       return privateStatusView(
-        `The previous private result delivery is uncertain. Your complete proposed input is retained. Close this window and run /yeti resume ${draft._id} to open a fresh private form safely.`,
+        `The previous private result delivery is uncertain. Your complete proposed input is retained. Close this window and run ${slackCommand()} resume ${draft._id} to open a fresh private form safely.`,
         'error',
         draft,
       );

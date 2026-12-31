@@ -11,6 +11,7 @@ import {
   sectionBlock,
   textInputBlock,
 } from '../../shared/slack-blocks.ts';
+import { slackCommand } from '../../shared/slack-command.ts';
 import { parseTemperature, pointsForTemperature } from '../entry-ledger/scoring.ts';
 import type { ReadyConfiguration } from '../workspace-foundation/configuration.ts';
 import type { EditorValues, EntryDraft } from './drafts.ts';
@@ -203,7 +204,7 @@ export function editorView(draft: EntryDraft, config: ReadyConfiguration) {
     close: plainText(draft.originChannelId === 'admin-browser' ? 'Back' : 'Cancel'),
     blocks: [
       sectionBlock(
-        `Save closes this form after the request is accepted, before competition credit is confirmed. Yeti Man will send you a private result. If needed, run /yeti resume ${draft._id} to check your save or recover your inputs.`,
+        `Save closes this form after the request is accepted, before competition credit is confirmed. Yeti Man will send you a private result. If needed, run ${slackCommand()} resume ${draft._id} to check your save or recover your inputs.`,
       ),
       ...(config.scoringUpdate
         ? [
@@ -357,7 +358,7 @@ export function editorSubmissionResponse(code: string) {
   if (code === 'DRAFT_EXPIRED' || code === 'DRAFT_EXPIRED_OR_STALE') {
     const message =
       code === 'DRAFT_EXPIRED'
-        ? '*This private form has expired*\nNo entry was saved. Close this window and use `/yeti log` to open a fresh form, or `/yeti edit <entry ID>` to reopen a saved entry.'
+        ? `*This private form has expired*\nNo entry was saved. Close this window and use \`${slackCommand()} log\` to open a fresh form, or \`${slackCommand()} edit <entry ID>\` to reopen a saved entry.`
         : '*This private form is no longer current*\nThis Save attempt was not accepted. Another submission may already be processing. Check the saved summary, or close this window and reopen the entry.';
     return {
       response_action: 'update' as const,

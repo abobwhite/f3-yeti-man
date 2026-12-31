@@ -66,6 +66,12 @@ Run `npm run check` for typecheck, read-only Biome lint/format checks, productio
 
 `npm run dev:docker-db` starts `mongo:8.0.30` via `compose.yaml`. Docker stores data in the named `mongo-dev-data` volume. After stopping the app, run `docker compose down` to stop/remove the container and network while retaining the volume; avoid `--volumes` if you want to keep development data. Use `docker compose up -d --wait mongo` to resume it. The Docker URI is `mongodb://127.0.0.1:27017/?replicaSet=rs0&directConnection=true`.
 
+### Testing Yeti Man Local in Slack
+
+Store the Yeti Man Local Slack signing secret, client ID, client secret, app ID, and token encryption key ring in a private `~/.config/f3-yeti-man/slack-local.env` file. Include `F3_NATION_BASE_URL=https://staging.api.f3nation.com`, its discovery key, and `YETI_NGROK_URL` set to the registered local HTTPS origin. Set mode 0600. Use `YETI_SLACK_DEV_PROFILE` to select a different private file.
+
+Run `npm run dev:slack` from the worktree you want to test. It keeps a separate Docker MongoDB volume across worktrees, uses `/yeti-dev`, and chooses the tunnel's OAuth callback explicitly. Install **Yeti Man Local** through its `/slack/install` URL once. Local setup defaults automatic Backblast capture to Off. Hosted staging has its own app and stays on `/yeti`.
+
 ### Seed local app configuration
 
 Seeding is optional. On Home choose **Configure setup**. In the first step, select the F3 Nation App region, enter a key with edit access, and choose the timezone. **Next** saves the regional connection and loads the AOs; review and confirm the remaining competition settings as usual. After setup, use **Region → Edit** for timezone changes or API key replacement. One region can belong to only one workspace per environment. Regional keys are encrypted; the deployment key is used only for region discovery. To seed, copy `config/dev-seed.example.json` to an ignored local profile and provide your workspace ID, official `f3NationRegionId`, and a `f3NationAoId`/public `channelId` mapping for **every** workout AO. Run `npm run dev -- --seed <path>` or `npm run dev:docker-db -- --seed <path>`, or set `DEV_SEED_FILE` to that path.

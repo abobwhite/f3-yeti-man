@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readRuntimeConfig } from '../../../src/shared/runtime-config.ts';
+import { localizeSlackCommand, slackCommand } from '../../../src/shared/slack-command.ts';
 
 const credentials = {
   SLACK_SIGNING_SECRET: 'test-signing-secret',
@@ -19,6 +20,7 @@ test('runtime config supplies the local HTTP port and keeps secrets out of error
     tokenEncryptionKeysJson: credentials.TOKEN_ENCRYPTION_KEYS_JSON,
     port: 3000,
     slackApiUrl: undefined,
+    slackOAuthRedirectUri: undefined,
     f3NationBaseUrl: undefined,
     f3NationAppKey: undefined,
   });
@@ -87,5 +89,38 @@ test('hosted staging and production fail before startup when F3 Nation App envir
   assert.throws(
     () => readRuntimeConfig({ ...credentials, DEPLOYMENT_ENVIRONMENT: 'test' }),
     /DEPLOYMENT_ENVIRONMENT_INVALID/,
+  );
+});
+
+test('runtime config supports an explicit HTTPS Slack OAuth callback', () => {
+  const callback = 'https://sandbox.example.com/slack/oauth_redirect';
+  assert.equal(
+    readRuntimeConfig({ ...credentials, SLACK_OAUTH_REDIRECT_URI: callback }).slackOAuthRedirectUri,
+    callback,
+  );
+  for (const url of [
+    'http://localhost/slack/oauth_redirect',
+    `${callback}#fragment`,
+    'https://sandbox.example.com/slack/install',
+    'invalid',
+  ]) {
+    assert.throws(
+      () => readRuntimeConfig({ ...credentials, SLACK_OAUTH_REDIRECT_URI: url }),
+      /SLACK_OAUTH_REDIRECT_URI/,
+    );
+  }
+});
+
+test('the local Slack command and help stay separate from hosted registration', () => {
+  assert.equal(slackCommand({}), '/yeti');
+  assert.equal(slackCommand({ SLACK_COMMAND: '/yeti-dev' }), '/yeti-dev');
+  assert.equal(
+    localizeSlackCommand('Open /yeti or /yeti-dev for local results.', '/yeti-dev'),
+    'Open /yeti-dev or /yeti-dev for local results.',
+  );
+  assert.throws(() => slackCommand({ SLACK_COMMAND: '/wrong' }), /SLACK_COMMAND/);
+  assert.throws(
+    () => slackCommand({ SLACK_COMMAND: '/yeti-dev', DEPLOYMENT_ENVIRONMENT: 'staging' }),
+    /local development only/,
   );
 });

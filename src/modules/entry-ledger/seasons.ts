@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { ClientSession, Db } from 'mongodb';
 import { z } from 'zod';
+import { defaultChallengeThreshold } from '../../shared/challenge-threshold.ts';
 import type { ScoringBand } from '../../shared/scoring-bands.ts';
 import { assertWorkspaceContext, type WorkspaceContext } from '../workspace-foundation/context.ts';
 import { entrySchema } from './entry-repository.ts';
@@ -144,7 +145,7 @@ export function createSeasonProvider(db: Db, admin: AdminBoundary, now = () => n
     return {
       catchupRequired,
       ...(catchupRequired && config.scoringBands
-        ? { catchupImpact: scoringImpact(entries, config.scoringBands) }
+        ? { catchupImpact: scoringImpact(entries, config.scoringBands, season.completionThreshold) }
         : {}),
     };
   }
@@ -308,6 +309,9 @@ export function createSeasonProvider(db: Db, admin: AdminBoundary, now = () => n
         const after = seasonSchema.parse({
           ...(before ?? {}),
           ...(input ?? {}),
+          ...(!before
+            ? { completionThreshold: input?.completionThreshold ?? defaultChallengeThreshold }
+            : {}),
           _id: id,
           teamId: context.teamId,
           regionId: context.regionId,

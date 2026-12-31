@@ -16,6 +16,16 @@ import {
 } from './nation-edit-rules.ts';
 import type { NationTarget, NationWorkout, NationWorkouts } from './nation-target.ts';
 
+function requireDirectEntryAttendance(target: NationTarget, workout: NationWorkout) {
+  if (
+    target.kind === 'direct' &&
+    !target.backfill &&
+    !workout.read.version &&
+    !workout.base.identities.length
+  )
+    throw new Error('NO_LOCAL_ATTENDEES');
+}
+
 function acceptedInput(workout: NationWorkout): NationInput {
   if (workout.weather.status !== 'available') throw new Error('NATION_WEATHER_REQUIRED');
   const weather = workout.weather;
@@ -102,12 +112,15 @@ export function createNationEdits(options: {
     },
     async inspect(context: WorkspaceContext, target: NationTarget) {
       await options.authorizeLocal(context);
-      return options.workouts.load(context, target);
+      const workout = await options.workouts.load(context, target);
+      requireDirectEntryAttendance(target, workout);
+      return workout;
     },
     async preview(context: WorkspaceContext, target: NationTarget, temperatureF?: number) {
       await options.authorizeLocal(context);
       const workout = await options.workouts.load(context, target),
         operationId = randomUUID();
+      requireDirectEntryAttendance(target, workout);
       const backfill = target.kind === 'direct' ? target.backfill : undefined;
       const { input } = await plan(context, workout, operationId, temperatureF, !!backfill);
       const impact = await options.ledger.preflight(
@@ -168,6 +181,7 @@ export function createNationEdits(options: {
         }
         if (!row.remoteComplete) {
           const workout = await options.workouts.load(context, row.target);
+          requireDirectEntryAttendance(row.target, workout);
           if (
             workout.config.revision !== row.configurationRevision ||
             workout.base.eventInstanceId !== row.eventInstanceId ||
@@ -253,7 +267,7 @@ export function createNationEdits(options: {
         await options.repository.finish(
           row,
           code === 'NATION_WRITE_UNCERTAIN' ? 'uncertain' : 'review',
-          row.remoteComplete ? `NATION_SAVED_LOCAL_PENDING:${code}` : code,
+          row.remoteStarted && row.remoteComplete ? `NATION_SAVED_LOCAL_PENDING:${code}` : code,
         );
       } finally {
         clearInterval(heartbeat);

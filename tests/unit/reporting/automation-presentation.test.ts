@@ -402,3 +402,19 @@ test('reactivation requires the matching state and unarchive never enables posts
       assert.throws(() => reactivatedAutomationState(state, 'unarchive'), /CONFLICT/);
   }
 });
+
+test('scheduled leaderboards use the selected season’s completion threshold', () => {
+  const f = fixture();
+  const source = (completionThreshold: number) => ({
+    ...f.source,
+    context: {
+      ...f.source.context,
+      season: { ...f.source.context.season, completionThreshold },
+    },
+  });
+  assert.doesNotMatch(renderAutomation(f.input, source(42), f.labels).text, /white_check_mark/);
+  assert.match(
+    renderAutomation(f.input, source(41), f.labels).text,
+    /41 points :white_check_mark:/,
+  );
+});

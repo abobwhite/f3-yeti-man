@@ -204,6 +204,9 @@ export function createLedgerReportReads({
                   label: season.label,
                   startDate: season.startDate,
                   endDate: season.endDate,
+                  ...(season.completionThreshold !== undefined
+                    ? { completionThreshold: season.completionThreshold }
+                    : {}),
                   locked: season.locked,
                   version: season.version,
                   mutationFence: season.mutationFence,

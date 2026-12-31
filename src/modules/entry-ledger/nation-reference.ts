@@ -17,6 +17,7 @@ export const nationReferenceSchema = z.object({
   aoId: z.number().int().positive().safe(),
   aoName: z.string().min(1).max(300),
   localDate: z.iso.date(),
+  manualStartTime: z.literal(true).optional(),
   localStartTime: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/),
   timezone: z.string().min(1).max(100),
   source: sourceSchema.pick({ channelId: true, messageTs: true }),

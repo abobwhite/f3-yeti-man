@@ -1,3 +1,4 @@
+import { defaultChallengeThreshold } from '../../shared/challenge-threshold.ts';
 import { displayWorkoutDate } from '../../shared/date-format.ts';
 import type { ReportFact } from '../entry-ledger/report-facts.ts';
 export const reportTypes = ['leaderboard', 'cold', 'aos', 'ao', 'me'] as const;
@@ -124,6 +125,7 @@ export function buildCompetitionReport(
   actor: string,
   aoId?: string,
   aoLabels: ReadonlyMap<string, string> = new Map(),
+  completionThreshold = defaultChallengeThreshold,
 ) {
   const region = ranked(pax(facts, labels), 'leaderboard');
   const scoped = aoId ? facts.filter((f) => f.aoId === aoId) : facts;
@@ -143,7 +145,7 @@ export function buildCompetitionReport(
       rank: 0,
       regionalPoints: 0,
     };
-    personal = { ...result, remaining: Math.max(0, 40 - result.points) };
+    personal = { ...result, remaining: Math.max(0, completionThreshold - result.points) };
     rows = facts
       .filter((f) => f.userIds.includes(actor))
       .sort(

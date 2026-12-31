@@ -35,6 +35,12 @@ export const nationViewMetadataSchema = z.discriminatedUnion('phase', [
     aoId: z.number().int().positive().optional(),
     aoName: z.string().max(300).optional(),
     localDate: z.iso.date(),
+    eventOption: z
+      .object({
+        value: z.string().regex(/^(?:unscheduled:)?[1-9]\d*$/),
+        label: z.string().min(1).max(75),
+      })
+      .optional(),
   }),
 ]);
 export type NationViewMetadata = z.infer<typeof nationViewMetadataSchema>;
@@ -110,7 +116,7 @@ export function nationConfirmationView(
     `*${escapeSlack(workout.base.aoName)}* · ${displayWorkoutDate(workout.base.localDate)} ${workout.base.localStartTime} ${escapeSlack(workout.base.timezone)}`,
     `*Temperature*: ${impact.temperatureF}°F${Number.isInteger(impact.temperatureF) ? '' : ` · scored as ${impact.scoringTemperatureF}°F`}`,
     `*Score*: ${displayPoints(impact.pointsPerPax)}`,
-    `*Result channel*: <#${workout.base.destinationChannelId ?? workout.base.source.channelId}>`,
+    `*Post Yeti Man entry to*: <#${workout.base.destinationChannelId ?? workout.base.source.channelId}>`,
     `*Local PAX*: ${
       impact.paxUserIds.length
         ? `${impact.paxUserIds.length} total · ${impact.paxUserIds
@@ -136,25 +142,34 @@ export function nationConfirmationView(
     'Save changes',
   );
 }
+export function addEntryView(): ModalView {
+  return {
+    type: 'modal',
+    title: plainText('Add entry'),
+    close: plainText('Cancel'),
+    blocks: [
+      actionBlock(
+        button('Find a Backblast', 'yeti_add_entry_backblast'),
+        button('Enter workout manually', 'yeti_add_entry_manual'),
+      ),
+    ],
+  };
+}
+
+export const nationEventBlock = (metadata: NationSearchMetadata) =>
+  `nation_event_${metadata.regionId}_${metadata.aoId}_${metadata.localDate}_${metadata.generation}`;
+export const nationTimeBlock = (eventValue: string) => `nation_manual_time_${eventValue}`;
+
 export function nationSearchView(metadata: NationSearchMetadata) {
+  const selected = metadata.eventOption;
   return modal(
     metadata,
     [
       sectionBlock(
         metadata.creation
-          ? 'Add a downrange entry by choosing the official region, AO, date and posted workout. Review its weather, local attendance and score before Save.'
+          ? 'Choose a region, AO, date and posted Backblast. Review its weather, local attendance and score before Save.'
           : 'Choose the exact F3 Nation App workout to link. You can search any region, including regions outside this challenge. Review F3 Nation App temperature, local attendance and scoring before Save. Existing local temperatures are never uploaded automatically.',
       ),
-      ...(metadata.creation
-        ? [
-            inputBlock('nation_destination', 'Result channel', {
-              type: 'conversations_select' as const,
-              action_id: 'yeti_nation_destination',
-              initial_conversation: metadata.channelId,
-              filter: { include: ['public' as const], exclude_external_shared_channels: true },
-            }),
-          ]
-        : []),
       inputBlock(
         'nation_region',
         'Region',
@@ -187,24 +202,56 @@ export function nationSearchView(metadata: NationSearchMetadata) {
             ),
           ]
         : []),
-      inputBlock(
-        'nation_date',
-        'Workout date',
-        { type: 'datepicker', action_id: 'yeti_nation_date', initial_date: metadata.localDate },
-        true,
-      ),
       ...(metadata.regionId && metadata.aoId
         ? [
             inputBlock(
-              `nation_event_${metadata.regionId}_${metadata.aoId}_${metadata.localDate}_${metadata.generation}`,
+              'nation_date',
+              'Workout date',
+              {
+                type: 'datepicker',
+                action_id: 'yeti_nation_date',
+                initial_date: metadata.localDate,
+              },
+              true,
+            ),
+            inputBlock(
+              nationEventBlock(metadata),
               'Backblast',
               {
                 type: 'external_select',
                 action_id: 'yeti_nation_event',
                 min_query_length: 0,
                 placeholder: plainText('Choose the exact posted workout'),
+                ...(selected ? { initial_option: option(selected.label, selected.value) } : {}),
               },
+              !!metadata.creation,
             ),
+            ...(metadata.creation && selected?.value.startsWith('unscheduled:')
+              ? [
+                  inputBlock(nationTimeBlock(selected.value), 'Workout start time', {
+                    type: 'external_select',
+                    action_id: 'yeti_nation_manual_time',
+                    min_query_length: 0,
+                    placeholder: plainText('Select or type a local time'),
+                  }),
+                ]
+              : []),
+            ...(metadata.creation
+              ? [
+                  {
+                    ...inputBlock('nation_destination', 'Post Yeti Man entry to', {
+                      type: 'conversations_select',
+                      action_id: 'yeti_nation_destination',
+                      initial_conversation: metadata.channelId,
+                      filter: {
+                        include: ['public'] as const,
+                        exclude_external_shared_channels: true,
+                      },
+                    }),
+                    hint: plainText('Yeti Man posts the saved entry summary in this channel.'),
+                  },
+                ]
+              : []),
           ]
         : []),
     ],
@@ -259,6 +306,8 @@ export function nationEditError(code: string): string {
       'F3 Nation App rejected the temperature update. Existing Yeti points remain intact.',
     NATION_EDITOR_EXPIRED:
       'This editor has expired. Reopen it to review current F3 Nation App facts.',
+    NATION_WORKOUT_TIME_REQUIRED:
+      'Enter the workout’s local start time to attach an unscheduled Backblast.',
     NATION_EVENT_CHANGED:
       'The selected workout no longer matches this region, AO, or date. Select the workout again.',
     NATION_BACKBLAST_NOT_POSTED:
@@ -272,7 +321,7 @@ export function nationEditError(code: string): string {
     EVENT_TIMEZONE_AMBIGUOUS:
       'This workout’s location matches multiple timezones. Check its coordinates in F3 Nation App, then try again.',
     NO_LOCAL_ATTENDEES:
-      'There are no verified local attendees for this workout. No new competition credit was created.',
+      'No eligible workspace members were found in this Backblast’s attendance. Check attendance and Slack account links in the F3 Nation App, or select another Backblast.',
     NATION_INSTANCE_ALREADY_LINKED:
       'This F3 Nation App workout is already linked to another Yeti entry. Open that entry instead.',
   };
@@ -306,6 +355,10 @@ export function nationOperationView(
   const pending = ['pending', 'processing'].includes(row.status);
   const failed = !pending && row.status !== 'succeeded';
   const uncertain = row.remoteStarted && !row.remoteComplete;
+  const needsAttendance =
+    failed &&
+    nationEditFailureCode(new Error(row.resultCode)) === 'NO_LOCAL_ATTENDEES' &&
+    row.target.kind === 'direct';
   const text =
     row.status === 'succeeded'
       ? `Saved.${link ? ` <${link}|View entry>` : ' The entry summary is updating.'}`
@@ -325,11 +378,15 @@ export function nationOperationView(
         ...(failed && row.temperatureF !== undefined
           ? [sectionBlock(`*Temperature*: ${row.temperatureF}°F`)]
           : []),
-        ...(failed && !uncertain
+        ...(failed && !uncertain && !needsAttendance
           ? [actionBlock(button('Edit temperature', 'yeti_nation_review_again', row.operationId))]
           : []),
       ],
-      failed ? (uncertain ? 'Retry confirmation' : 'Try save again') : undefined,
+      failed && !needsAttendance
+        ? uncertain
+          ? 'Retry confirmation'
+          : 'Try save again'
+        : undefined,
     ),
     clear_on_close: true,
     close: plainText(row.status === 'succeeded' ? 'Done' : 'Close'),

@@ -26,7 +26,7 @@ const pickerInstanceSchema = z.object({
   id: f3Id,
   orgId: f3Id,
   startDate: z.iso.date(),
-  startTime: z.string().nullable(),
+  startTime: z.string().nullish(),
   name: z.string().nullish(),
   isPrivate: z.boolean().optional(),
   isActive: z.boolean().optional(),
@@ -105,6 +105,7 @@ export function createManualNationWorkouts(options: {
         regionId: current.org.parentId,
         aoId: current.orgId,
         localDate: current.startDate,
+        ...(ref.manualStartTime ? { manualStartTime: ref.localStartTime } : {}),
       };
     },
     async refreshTarget(context: WorkspaceContext, target: NationTarget): Promise<NationTarget> {
@@ -122,7 +123,13 @@ export function createManualNationWorkouts(options: {
         version: source.version,
       };
     },
-    async events(regionId: number, aoId: number, date: string, context?: WorkspaceContext) {
+    async events(
+      regionId: number,
+      aoId: number,
+      date: string,
+      context?: WorkspaceContext,
+      includeUnscheduled = false,
+    ) {
       const api = context ? await workspaceNationClient(options.api, context) : options.api;
       f3Id.parse(regionId);
       f3Id.parse(aoId);
@@ -153,16 +160,16 @@ export function createManualNationWorkouts(options: {
         new Set(rows.map((r) => r.id)).size !== rows.length
       )
         throw new Error('OFFICIAL_EVENT_AMBIGUOUS');
-      // F3 Nation's list includes the scheduled start time. Posting evidence lives on the detail.
-      // Backblast-created instances have no scheduled time. A timed one-off can still qualify.
-      const scheduled = rows.filter(
-        (r) => r.startTime && r.isPrivate !== true && r.isActive !== false,
+      // Posting evidence is available on the detail, including for Backblast-created workouts.
+      const visible = rows.filter(
+        (r) => (r.startTime || includeUnscheduled) && r.isPrivate !== true && r.isActive !== false,
       );
-      const posted: { id: number; startTime: string; name: string | null | undefined }[] = [];
+      const posted: { id: number; startTime: string | null; name: string | null | undefined }[] =
+        [];
       const detailConcurrency = 8;
-      for (let i = 0; i < scheduled.length; i += detailConcurrency) {
+      for (let i = 0; i < visible.length; i += detailConcurrency) {
         const results = await Promise.allSettled(
-          scheduled.slice(i, i + detailConcurrency).map(async (row) => {
+          visible.slice(i, i + detailConcurrency).map(async (row) => {
             const detail = pickerDetailSchema.parse(
               await api.get(`/v1/event-instance/id/${row.id}`, {}, true),
             );
@@ -172,14 +179,18 @@ export function createManualNationWorkouts(options: {
               detail.org.id !== aoId ||
               detail.org.parentId !== regionId ||
               detail.startDate !== date ||
-              !detail.startTime ||
+              (!detail.startTime && !includeUnscheduled) ||
               !detail.backblastTs ||
               !detail.isActive ||
               detail.isPrivate
             )
               return undefined;
-            f3Time(detail.startTime);
-            return { id: detail.id, startTime: detail.startTime, name: detail.name ?? row.name };
+            if (detail.startTime) f3Time(detail.startTime);
+            return {
+              id: detail.id,
+              startTime: detail.startTime || null,
+              name: detail.name ?? row.name,
+            };
           }),
         );
         for (const result of results)
@@ -326,12 +337,13 @@ export function createManualNationWorkouts(options: {
         if (
           event.id !== target.eventInstanceId ||
           event.orgId !== target.aoId ||
-          event.startDate !== target.localDate ||
-          (target.kind === 'direct' && !event.startTime)
+          event.startDate !== target.localDate
         )
           throw new Error('NATION_EVENT_CHANGED');
         if (backfill && (!event.backblastTs || event.isPrivate || event.isActive === false))
           throw Error('NATION_BACKBLAST_NOT_POSTED');
+        const manualStartTime = backfill ? undefined : target.manualStartTime;
+        if (!event.startTime && !manualStartTime) throw Error('NATION_WORKOUT_TIME_REQUIRED');
         const sourceChannel = event.slackChannels?.backblast?.channelId;
         if (!sourceChannel) throw new Error('NATION_BACKBLAST_CHANNEL_UNAVAILABLE');
         read = await options.begin(
@@ -348,6 +360,7 @@ export function createManualNationWorkouts(options: {
           localDate: target.localDate,
           eventInstanceId: target.eventInstanceId,
           channelId: sourceChannel,
+          manualStartTime,
         });
         if (result.status === 'review') {
           if (result.reason === 'API_UNAVAILABLE') throw new Error('F3_API_UNAVAILABLE');
@@ -421,6 +434,7 @@ export function createManualNationWorkouts(options: {
         aoName,
         localDate: candidate.localDate,
         localStartTime: candidate.localStartTime,
+        ...(candidate.manualStartTime ? { manualStartTime: true as const } : {}),
         timezone,
         source: officialSource,
         identities: local,

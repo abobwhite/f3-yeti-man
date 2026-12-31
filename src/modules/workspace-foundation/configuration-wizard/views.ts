@@ -1,4 +1,5 @@
 import type { Block, InputBlock, ModalView } from '@slack/types';
+import { defaultChallengeThreshold } from '../../../shared/challenge-threshold.ts';
 import { displayPoints, displayTime, displayWorkoutDate } from '../../../shared/date-format.ts';
 import { regionLocalDate } from '../../../shared/season-selector.ts';
 import {
@@ -195,7 +196,7 @@ export function settingsEditorBlocks(d: ConfigurationDraft): Block[] {
     if (s.locked)
       blocks.push(
         sectionBlock(
-          `*${text(s.label)}*\n${displayWorkoutDate(s.startDate)} → ${displayWorkoutDate(s.endDate)}\nThis season is locked; its saved values are read-only.`,
+          `*${text(s.label)}*\n${displayWorkoutDate(s.startDate)} → ${displayWorkoutDate(s.endDate)}\nPoints to complete the challenge: ${s.completionThreshold ?? defaultChallengeThreshold}\nThis season is locked; its saved values are read-only.`,
         ),
       );
     else
@@ -203,6 +204,11 @@ export function settingsEditorBlocks(d: ConfigurationDraft): Block[] {
         formText('season_label', 'Season label', s.label, 'Winter 2026–2027'),
         formDate('season_start', 'Start date', s.startDate),
         formDate('season_end', 'End date', s.endDate),
+        formNumber(
+          'season_completion_threshold',
+          'Points to complete the challenge',
+          String(s.completionThreshold ?? defaultChallengeThreshold),
+        ),
       );
     blocks.push(actionBlock(btn('Temperature ranges & points', 'season_scoring')));
     if (s.version > 0 && !s.locked && d.mode === 'standalone')
@@ -358,7 +364,7 @@ export function settingsEditorBlocks(d: ConfigurationDraft): Block[] {
       ),
       ...c.seasons.map(
         (s) =>
-          `*${text(s.label)}*${s.locked ? ' · Locked' : ''}\n${displayWorkoutDate(s.startDate)} → ${displayWorkoutDate(s.endDate)}\n${(s.scoringBands ?? []).map((b) => `${b.minF} to ${b.maxF}°F · ${displayPoints(b.points)}`).join('\n')}`,
+          `*${text(s.label)}*${s.locked ? ' · Locked' : ''}\n${displayWorkoutDate(s.startDate)} → ${displayWorkoutDate(s.endDate)}\nPoints to complete the challenge: ${s.completionThreshold ?? defaultChallengeThreshold}\n${(s.scoringBands ?? []).map((b) => `${b.minF} to ${b.maxF}°F · ${displayPoints(b.points)}`).join('\n')}`,
       ),
       ...(d.admins
         ? [

@@ -168,6 +168,7 @@ export function createConfigurationProvider(
   admin: AdminBoundary,
   now = () => new Date(),
   directory: F3Directory = createF3Directory(createF3NationClient()),
+  defaultAutomaticBackblastReplies = true,
 ) {
   let connectionGuard:
     | ((context: WorkspaceContext, regionId: number, session?: ClientSession) => Promise<unknown>)
@@ -458,7 +459,7 @@ export function createConfigurationProvider(
           { minF: 26, maxF: 32, points: 1 },
           { minF: 33, maxF: 120, points: 0 },
         ],
-        automaticBackblastRepliesEnabled: true,
+        automaticBackblastRepliesEnabled: defaultAutomaticBackblastReplies,
       };
     },
     async beginScoringUpdate(

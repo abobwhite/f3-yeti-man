@@ -265,7 +265,7 @@ test('slash handler acknowledges promptly, gates all capture/help paths, and ope
   assert.deepEqual(h.calls.slice(-3), ['ack', 'modal-open', 'capture-open']);
   assert.equal((h.updated[0] as { view: { type: string } }).view.type, 'modal');
   await h.invoke('/yeti', { command: { team_id: 'TONE', user_id: 'UADMIN', text: 'help' } });
-  assert.match(JSON.stringify(h.responses), /40 points/);
+  assert.match(JSON.stringify(h.responses), /completion target is set per season/);
   h.setAdmin(false);
   await h.invoke('/yeti', { command: { team_id: 'TONE', user_id: 'UADMIN', text: 'configure' } });
   assert.match(JSON.stringify(h.responses), /designated/);

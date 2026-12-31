@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
+import { parseChallengeThreshold } from '../../../shared/challenge-threshold.ts';
 import { validateScoringBands } from '../../../shared/scoring-bands.ts';
 import type { SetupInput } from '../configuration.ts';
 import { f3Id } from '../f3-nation/directory.ts';
@@ -206,6 +207,8 @@ export function mergeWizardValues(before: Wizard, raw: unknown): Wizard {
       set(season, 'label', read('season_label'));
       set(season, 'startDate', read('season_start'));
       set(season, 'endDate', read('season_end'));
+      const threshold = read('season_completion_threshold');
+      if (threshold !== undefined) season.completionThreshold = parseChallengeThreshold(threshold);
     }
   }
   if (['scoring', 'band-editor'].includes(s.route.step) && !s.scoringReadOnly)

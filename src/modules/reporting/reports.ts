@@ -225,6 +225,7 @@ export function createCompetitionReports(options: {
         c.actorUserId,
         ao?.aoId,
         aoLabels,
+        source.context.season.completionThreshold,
       );
       await options.ledger.assertCurrent(c, source.readId);
       const s = snapshotSchema.parse({

@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import type { ClientSession, Db } from 'mongodb';
 import { z } from 'zod';
 import { actionBlock, button, sectionBlock } from '../../shared/slack-blocks.ts';
+import { slackCommand } from '../../shared/slack-command.ts';
 import type { createAutomaticReplyDispatcher } from '../workspace-foundation/automatic-replies.ts';
 import type { createConfigurationProvider } from '../workspace-foundation/configuration.ts';
 import { assertAutomationContext, type WorkspaceContext } from '../workspace-foundation/context.ts';
@@ -31,8 +32,7 @@ export function renderSourceResult(
   const code = resultCode.parse(raw);
   const text =
     {
-      SOURCE_REVIEW:
-        'Yeti could not safely verify this official workout, its timezone or local attendance. No new facts were accepted. Review the F3 Nation App Backblast; Yeti will retry automatically, or use /yeti log for an unlinked manual entry.',
+      SOURCE_REVIEW: `Yeti could not safely verify this official workout, its timezone or local attendance. No new facts were accepted. Review the F3 Nation App Backblast; Yeti will retry automatically, or use ${slackCommand()} log for an unlinked manual entry.`,
       WEATHER_REVIEW: source
         ? 'Yeti needs usable actual-air weather in the F3 Nation App Backblast. Add or correct the temperature here. Yeti preserves sibling metadata and saves to F3 Nation App before accepting competition credit; changes require your explicit Save.'
         : 'Yeti needs usable actual-air weather in the F3 Nation App Backblast. Review the existing F3 Nation App weather record; it is preserved, and no new competition credit is accepted until the temperature can be verified.',

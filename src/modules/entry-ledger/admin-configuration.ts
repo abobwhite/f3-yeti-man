@@ -1,4 +1,5 @@
 import type { ClientSession, Db } from 'mongodb';
+import { defaultChallengeThreshold } from '../../shared/challenge-threshold.ts';
 import type { AdminSettingsProvider } from '../workspace-foundation/admin-settings.ts';
 import type { createConfigurationProvider } from '../workspace-foundation/configuration.ts';
 import type {
@@ -74,6 +75,9 @@ export function createAdminConfiguration(
               label: s.label,
               startDate: s.startDate,
               endDate: s.endDate,
+              ...(s.completionThreshold !== undefined
+                ? { completionThreshold: s.completionThreshold }
+                : {}),
               version: s.version,
               locked: s.locked,
               scoringBands: s.scoring?.applied.bands,
@@ -212,8 +216,11 @@ export function createAdminConfiguration(
         )
           throw new Error('SCORING_PREVIEW_REQUIRED');
         if (old && old.selector !== input.selector) throw new Error('SEASON_IDENTITY_CONFLICT');
+        const completionThreshold =
+          input.completionThreshold ?? old?.completionThreshold ?? defaultChallengeThreshold;
         if (
           old &&
+          (old.completionThreshold ?? defaultChallengeThreshold) === completionThreshold &&
           ['label', 'startDate', 'endDate', 'timezone'].every(
             (k) => old[k as keyof typeof old] === input[k as keyof typeof input],
           )
@@ -245,6 +252,7 @@ export function createAdminConfiguration(
         const next = seasonSchema.parse({
           ...(old ?? {}),
           ...input,
+          completionThreshold,
           scoring: old?.scoring ?? {
             schemaVersion: 1,
             applied: initialPolicy,

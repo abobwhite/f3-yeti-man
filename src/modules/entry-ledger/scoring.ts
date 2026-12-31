@@ -1,3 +1,4 @@
+import { defaultChallengeThreshold } from '../../shared/challenge-threshold.ts';
 import { type ScoringBand, temperatureSchema } from './types.ts';
 
 export { validateScoringBands } from '../../shared/scoring-bands.ts';
@@ -49,9 +50,12 @@ export function qualifyingDates(
   ].sort();
 }
 
-export function hasEarnedPatch(seasonPoints: number): boolean {
+export function hasEarnedPatch(
+  seasonPoints: number,
+  threshold = defaultChallengeThreshold,
+): boolean {
   if (!Number.isSafeInteger(seasonPoints) || seasonPoints < 0) {
     throw new RangeError('Season points must be a nonnegative safe integer.');
   }
-  return seasonPoints >= 40;
+  return seasonPoints >= threshold;
 }

@@ -83,6 +83,7 @@ export function createManualLinkRefresh(options: {
           eventInstanceId: ref.eventInstanceId,
           localDate: ref.localDate,
           channelId: event.slackChannels.backblast.channelId,
+          manualStartTime: ref.manualStartTime ? ref.localStartTime : undefined,
         });
         if (
           candidate.status !== 'candidate' ||
@@ -100,13 +101,15 @@ export function createManualLinkRefresh(options: {
           );
         if (lease.quiet && local.length < candidate.attendees.length) return;
         const active = context;
+        const { manualStartTime: _priorManualTime, ...reference } = ref;
         await options.ledger.accept(
           context,
           {
-            ...ref,
+            ...reference,
             aoName: ao.name,
             localDate: candidate.localDate,
             localStartTime: candidate.localStartTime,
+            ...(candidate.manualStartTime ? { manualStartTime: true as const } : {}),
             timezone: sourceTimezone(
               candidate,
               ref.regionId === config.f3NationRegionId,

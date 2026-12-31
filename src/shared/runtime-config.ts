@@ -6,6 +6,7 @@ export interface RuntimeConfig {
   tokenEncryptionKeysJson: string;
   port: number;
   slackApiUrl: string | undefined;
+  slackOAuthRedirectUri: string | undefined;
   f3NationBaseUrl: string | undefined;
   f3NationAppKey: string | undefined;
 }
@@ -40,6 +41,20 @@ export function readRuntimeConfig(
     throw new RangeError('PORT must be an integer from 1 to 65535.');
   }
 
+  const slackOAuthRedirectUri = environment.SLACK_OAUTH_REDIRECT_URI?.trim() || undefined;
+  if (slackOAuthRedirectUri) {
+    const url = URL.parse(slackOAuthRedirectUri);
+    if (
+      url?.protocol !== 'https:' ||
+      url.pathname !== '/slack/oauth_redirect' ||
+      url.username ||
+      url.password ||
+      url.search ||
+      url.hash
+    )
+      throw new Error('SLACK_OAUTH_REDIRECT_URI must be an HTTPS /slack/oauth_redirect URL.');
+  }
+
   return {
     signingSecret,
     clientId,
@@ -48,6 +63,7 @@ export function readRuntimeConfig(
     tokenEncryptionKeysJson,
     port,
     slackApiUrl: environment.SLACK_API_URL,
+    slackOAuthRedirectUri,
     f3NationBaseUrl: environment.F3_NATION_BASE_URL,
     f3NationAppKey: environment.F3_NATION_APP_KEY,
   };

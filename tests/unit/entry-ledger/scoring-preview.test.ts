@@ -120,3 +120,9 @@ test('AO rankings and shared PAX ranks change with split policies while same-day
     ],
   );
 });
+
+test('scoring preview uses each threshold without changing earned points', () => {
+  const impact = scoringImpact(facts, bands, 1, 100);
+  assert.ok(impact.pax.some((row) => row.before.patch));
+  assert.ok(impact.pax.every((row) => !row.after.patch));
+});

@@ -4,6 +4,7 @@ import type { MongoClient } from 'mongodb';
 import { z } from 'zod';
 import { displayRegionalTimestamp } from '../../shared/date-format.ts';
 import { modalErrorBlock, plainText } from '../../shared/slack-blocks.ts';
+import { slackCommand } from '../../shared/slack-command.ts';
 import type { WorkspaceContext } from '../workspace-foundation/context.ts';
 import type { createOperationRepository, Operation } from '../workspace-foundation/operations.ts';
 import type { AutomationDraft, createAutomationDrafts } from './automation-drafts.ts';
@@ -662,7 +663,7 @@ export function registerAutomationRuntime(options: {
       await respond({
         response_type: 'ephemeral',
         replace_original: false,
-        text: 'These results are unavailable. Run /yeti leaderboard to view current results privately.',
+        text: `These results are unavailable. Run ${slackCommand()} leaderboard to view current results privately.`,
       });
     }
   });

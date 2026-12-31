@@ -232,7 +232,24 @@ test('save result modals have no Check result step and keep safe retry controls 
   }
 });
 
-test('direct downrange search has no placeholder entry or invented message reference and offers a result channel', () => {
+test('attendance failures explain how to resolve old and new save results', () => {
+  for (const resultCode of ['no-local-attendees', 'NO_LOCAL_ATTENDEES']) {
+    const view = nationOperationView('UONE', {
+      ...request,
+      target: { kind: 'direct' },
+      status: 'review',
+      resultCode,
+      remoteStarted: false,
+      remoteComplete: true,
+    } as never);
+    assert.match(JSON.stringify(view.blocks), /No eligible workspace members/);
+    assert.match(nationEditError(resultCode), /Check attendance and Slack account links/);
+    assert.doesNotMatch(JSON.stringify(view), /Edit temperature|Try save again/);
+    assert.equal(view.submit, undefined);
+  }
+});
+
+test('Backblast search has no placeholder entry or invented message reference and offers a result channel', () => {
   const view = nationSearchView({
     phase: 'search',
     creation: true,
@@ -246,8 +263,28 @@ test('direct downrange search has no placeholder entry or invented message refer
   assert.equal(metadata.phase, 'search');
   assert.ok(!('entryId' in metadata));
   assert.ok(!('messageTs' in metadata));
-  assert.ok(view.blocks.some((b) => b.type === 'input' && b.block_id === 'nation_destination'));
-  assert.match(JSON.stringify(view), /downrange/i);
+  assert.equal(
+    view.blocks.some((b) => b.block_id === 'nation_date'),
+    false,
+  );
+  const regionView = nationSearchView({ ...metadata, regionId: 10 });
+  assert.equal(
+    regionView.blocks.some((b) => b.block_id === 'nation_date'),
+    false,
+  );
+  const aoView = nationSearchView({ ...metadata, regionId: 10, aoId: 20 });
+  assert.deepEqual(
+    aoView.blocks.filter((b) => b.type === 'input').map((b) => b.block_id),
+    [
+      'nation_region',
+      'nation_ao_10_0',
+      'nation_date',
+      'nation_event_10_20_2026-12-02_0',
+      'nation_destination',
+    ],
+  );
+  assert.match(JSON.stringify(aoView.blocks.at(-1)), /Post Yeti Man entry to/);
+  assert.match(JSON.stringify(view), /posted Backblast/i);
 });
 
 test('preview and save errors start with a red alert and preserve the workflow', () => {

@@ -1,7 +1,9 @@
 import type { App } from '@slack/bolt';
 import type { ModalView } from '@slack/types';
 import { z } from 'zod';
+import { timeOption, timeSuggestions } from '../../shared/clock-times.ts';
 import { displayTime } from '../../shared/date-format.ts';
+import { slackCommand } from '../../shared/slack-command.ts';
 import type { createEntryProvider } from '../entry-ledger/entries.ts';
 import type { createConfigurationProvider } from '../workspace-foundation/configuration.ts';
 import type { WorkspaceContext } from '../workspace-foundation/context.ts';
@@ -10,15 +12,18 @@ import { privateStatusView } from './editor.ts';
 import type { createMessageViews } from './message-views.ts';
 import { parseNationTemperature } from './nation-edit-rules.ts';
 import {
+  addEntryView,
   type NationSearchMetadata,
   type NationViewMetadata,
   nationConfirmationView,
   nationEditError,
+  nationEventBlock,
   nationInlineErrorView,
   nationOperationView,
   nationOption,
   nationSearchView,
   nationTemperatureView,
+  nationTimeBlock,
   readNationViewMetadata,
 } from './nation-edit-views.ts';
 import type { createNationEdits } from './nation-edits.ts';
@@ -36,6 +41,7 @@ export function registerNationEditRuntime(options: {
   entries: Pick<ReturnType<typeof createEntryProvider>, 'getSummaryState'>;
   views: ReturnType<typeof createMessageViews>;
   configuration: Pick<ReturnType<typeof createConfigurationProvider>, 'assertConfigured'>;
+  openManual?(context: WorkspaceContext, client: Client): Promise<ModalView>;
   authorizeLocal?(context: WorkspaceContext): Promise<void>;
   resolve(teamId: string, userId: string): Promise<WorkspaceContext>;
   entryLink(context: WorkspaceContext, entryId: string): Promise<string | undefined>;
@@ -47,7 +53,9 @@ export function registerNationEditRuntime(options: {
     resolve: options.resolve,
     update: options.updateSaveResult,
     onError: () =>
-      app.logger.info('F3 Nation App save result remains available through /yeti nation.'),
+      app.logger.info(
+        `F3 Nation App save result remains available through ${slackCommand()} nation.`,
+      ),
   });
   const later = (work: () => Promise<void>) => {
     setImmediate(() => {
@@ -149,56 +157,81 @@ export function registerNationEditRuntime(options: {
       }
     });
   });
-  app.action('yeti_downrange_add', async ({ ack, body, client }) => {
+  app.action('yeti_add_entry', async ({ ack, body, client }) => {
     await ack();
     if (body.type !== 'block_actions' || !body.team?.id || !('trigger_id' in body)) return;
-    const teamId = body.team.id,
-      userId = body.user.id;
-    const triggerId = body.trigger_id;
-    later(async () => {
-      const opened = await client.views.open({
-        trigger_id: triggerId,
-        view: privateStatusView('Opening downrange entry…'),
-      });
-      if (!opened.view?.id) return;
-      try {
-        const context = await options.resolve(teamId, userId);
-        await options.authorizeLocal?.(context);
-        const config = await options.configuration.assertConfigured(context);
-        const channelId = config.downrangeChannelId ?? config.aos.find((a) => a.active)?.channelId;
-        if (!channelId) throw Error('SOURCE_CONFIGURATION_CHANGED');
-        const parts = new Intl.DateTimeFormat('en-CA', {
-          timeZone: config.timezone,
-          year: 'numeric',
-          month: '2-digit',
-          day: '2-digit',
-        }).formatToParts(new Date());
-        const part = (name: string) => parts.find((p) => p.type === name)?.value;
-        await update(
-          client,
-          opened.view.id,
-          nationSearchView({
-            phase: 'search',
-            creation: true,
-            generation: 0,
-            actorUserId: userId,
-            expiresAt: Date.now() + 30 * 60000,
-            channelId,
-            localDate: `${part('year')}-${part('month')}-${part('day')}`,
-          }),
-        );
-      } catch (error) {
-        await update(
-          client,
-          opened.view.id,
-          privateStatusView(
-            nationEditError(error instanceof Error ? error.message : 'OPEN_FAILED'),
-            'error',
-          ),
-        );
-      }
-    });
+    await client.views.open({ trigger_id: body.trigger_id, view: addEntryView() });
   });
+  app.action(
+    /^yeti_(?:downrange_add|add_entry_(?:backblast|manual))$/,
+    async ({ ack, body, client }) => {
+      await ack();
+      if (body.type !== 'block_actions' || !body.team?.id || !('trigger_id' in body)) return;
+      const teamId = body.team.id,
+        userId = body.user.id;
+      const triggerId = body.trigger_id;
+      const action = z.object({ action_id: z.string() }).parse(body.actions[0]).action_id;
+      later(async () => {
+        const viewId =
+          body.view?.id ??
+          (
+            await client.views.open({
+              trigger_id: triggerId,
+              view: privateStatusView('Opening entry editor…'),
+            })
+          ).view?.id;
+        if (!viewId) return;
+        try {
+          const context = await options.resolve(teamId, userId);
+          await options.authorizeLocal?.(context);
+          if (action === 'yeti_add_entry_manual') {
+            if (!options.openManual) throw Error('OPEN_FAILED');
+            await update(
+              client,
+              viewId,
+              await options.openManual(context, client),
+              body.view?.hash,
+            );
+            return;
+          }
+          const config = await options.configuration.assertConfigured(context);
+          const channelId =
+            config.downrangeChannelId ?? config.aos.find((a) => a.active)?.channelId;
+          if (!channelId) throw Error('SOURCE_CONFIGURATION_CHANGED');
+          const parts = new Intl.DateTimeFormat('en-CA', {
+            timeZone: config.timezone,
+            year: 'numeric',
+            month: '2-digit',
+            day: '2-digit',
+          }).formatToParts(new Date());
+          const part = (name: string) => parts.find((p) => p.type === name)?.value;
+          await update(
+            client,
+            viewId,
+            nationSearchView({
+              phase: 'search',
+              creation: true,
+              generation: 0,
+              actorUserId: userId,
+              expiresAt: Date.now() + 30 * 60000,
+              channelId,
+              localDate: `${part('year')}-${part('month')}-${part('day')}`,
+            }),
+            body.view?.hash,
+          );
+        } catch (error) {
+          await update(
+            client,
+            viewId,
+            privateStatusView(
+              nationEditError(error instanceof Error ? error.message : 'OPEN_FAILED'),
+              'error',
+            ),
+          );
+        }
+      });
+    },
+  );
   app.action('yeti_nation_link', async ({ ack, body, client }) => {
     await ack();
     if (body.type !== 'block_actions' || !body.team?.id || !('trigger_id' in body)) return;
@@ -267,15 +300,18 @@ export function registerNationEditRuntime(options: {
                     metadata.aoId,
                     metadata.localDate,
                     context,
+                    metadata.creation,
                   )
                 )
                   .filter((e) =>
-                    `${e.name ?? ''} ${e.startTime}`.toLocaleLowerCase().includes(query),
+                    `${e.name ?? ''} ${e.startTime ?? 'unscheduled'}`
+                      .toLocaleLowerCase()
+                      .includes(query),
                   )
                   .map((e) =>
                     nationOption(
-                      `${displayTime(e.startTime)} · ${e.name ?? 'Backblast'}`,
-                      String(e.id),
+                      `${e.startTime ? displayTime(e.startTime.replace(/^(\d{2})(\d{2})$/, '$1:$2')) : 'Unscheduled'} · ${e.name ?? 'Backblast'}`,
+                      e.startTime ? String(e.id) : `unscheduled:${e.id}`,
                     ),
                   )
               : [];
@@ -321,6 +357,7 @@ export function registerNationEditRuntime(options: {
           metadata.aoName = ao.name;
         } else if (action.action_id === 'yeti_nation_date')
           metadata.localDate = z.iso.date().parse(action.selected_date);
+        delete metadata.eventOption;
         metadata.generation++;
         await update(client, v.id, nationSearchView(metadata), v.hash);
       } catch {
@@ -328,10 +365,42 @@ export function registerNationEditRuntime(options: {
       }
     });
   });
-  // External selections without dispatch still need an acknowledgement when Slack sends an action.
-  app.action('yeti_nation_event', async ({ ack }) => {
+  app.action('yeti_nation_event', async ({ ack, body, client }) => {
     await ack();
+    if (body.type !== 'block_actions' || !body.view) return;
+    const view = body.view;
+    later(async () => {
+      const metadata = readNationViewMetadata(view.private_metadata, body.user.id);
+      if (metadata.phase !== 'search' || !metadata.creation) return;
+      const action = z
+        .object({
+          block_id: z.string(),
+          selected_option: z
+            .object({
+              value: z.string().regex(/^(?:unscheduled:)?[1-9]\d*$/),
+              text: z.object({ text: z.string().min(1).max(75) }),
+            })
+            .nullish(),
+        })
+        .parse(body.actions[0]);
+      if (!metadata.aoId || action.block_id !== nationEventBlock(metadata)) return;
+      const selected = action.selected_option;
+      if (selected?.value === metadata.eventOption?.value) return;
+      metadata.eventOption = selected
+        ? { value: selected.value, label: selected.text.text }
+        : undefined;
+      await update(client, view.id, nationSearchView(metadata), view.hash);
+    });
   });
+  app.options('yeti_nation_manual_time', async ({ ack, options: selection }) => {
+    await ack({ options: timeSuggestions(selection.value ?? '') });
+  });
+  // These choices are read from the modal state on submission.
+  for (const actionId of ['yeti_nation_destination', 'yeti_nation_manual_time']) {
+    app.action(actionId, async ({ ack }) => {
+      await ack();
+    });
+  }
   app.view({ callback_id: 'yeti_nation_editor', type: 'view_closed' }, async ({ ack, body }) => {
     saves.close(body.view.id);
     await ack();
@@ -408,15 +477,21 @@ export function registerNationEditRuntime(options: {
           submittedDate.selected_date !== metadata.localDate
         ) {
           metadata.localDate = z.iso.date().parse(submittedDate.selected_date);
+          delete metadata.eventOption;
           metadata.generation++;
           await ack({ response_action: 'update', view: nationSearchView(metadata) });
           return;
         }
-        const blockId = `nation_event_${metadata.regionId}_${metadata.aoId}_${metadata.localDate}_${metadata.generation}`;
+        const blockId = nationEventBlock(metadata);
         const value = view.state.values[blockId]?.yeti_nation_event;
         const selected =
           value && 'selected_option' in value ? value.selected_option?.value : undefined;
-        const eventInstanceId = z.coerce.number().int().positive().safeParse(selected);
+        const unscheduled = metadata.creation && selected?.startsWith('unscheduled:');
+        const eventInstanceId = z.coerce
+          .number()
+          .int()
+          .positive()
+          .safeParse(unscheduled ? selected?.slice('unscheduled:'.length) : selected);
         if (!eventInstanceId.success) {
           await ack({
             response_action: 'errors',
@@ -430,8 +505,40 @@ export function registerNationEditRuntime(options: {
             destination && 'selected_conversation' in destination
               ? (destination.selected_conversation ?? metadata.channelId)
               : metadata.channelId;
+          let manualStartTime: string | undefined;
+          if (unscheduled && selected) {
+            const timeBlock = nationTimeBlock(selected);
+            const time = view.state.values[timeBlock]?.yeti_nation_manual_time;
+            const legacyTime = view.state.values.nation_manual_time?.yeti_nation_manual_time;
+            const rawTime =
+              time && 'selected_option' in time
+                ? time.selected_option?.value
+                : legacyTime && 'selected_time' in legacyTime
+                  ? legacyTime.selected_time
+                  : undefined;
+            manualStartTime = rawTime ? timeOption(rawTime)?.value : undefined;
+            if (!manualStartTime) {
+              if (metadata.eventOption?.value !== selected) {
+                metadata.eventOption = {
+                  value: selected,
+                  label:
+                    value && 'selected_option' in value
+                      ? (value.selected_option?.text?.text ?? 'Unscheduled Backblast')
+                      : 'Unscheduled Backblast',
+                };
+                await ack({ response_action: 'update', view: nationSearchView(metadata) });
+              } else {
+                await ack({
+                  response_action: 'errors',
+                  errors: { [timeBlock]: nationEditError('NATION_WORKOUT_TIME_REQUIRED') },
+                });
+              }
+              return;
+            }
+          }
           target = {
             kind: 'direct',
+            ...(manualStartTime ? { manualStartTime } : {}),
             channelId,
             regionId: metadata.regionId,
             aoId: metadata.aoId,

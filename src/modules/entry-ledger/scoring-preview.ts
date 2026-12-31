@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { ClientSession, Db } from 'mongodb';
+import { defaultChallengeThreshold } from '../../shared/challenge-threshold.ts';
 import { validateScoringBands } from '../../shared/scoring-bands.ts';
 import type { createConfigurationProvider } from '../workspace-foundation/configuration.ts';
 import type {
@@ -148,7 +149,13 @@ export function createScoringPreviewProvider(options: {
           )
             throw new Error('SEASON_RETAINED_ENTRIES');
           const proposedDetails = seasonEdit;
+          const thresholdChanged =
+            (proposedDetails.completionThreshold ??
+              selected.completionThreshold ??
+              defaultChallengeThreshold) !==
+            (selected.completionThreshold ?? defaultChallengeThreshold);
           if (
+            !thresholdChanged &&
             ['label', 'startDate', 'endDate'].every(
               (k) =>
                 selected[k as keyof typeof selected] ===
@@ -166,6 +173,10 @@ export function createScoringPreviewProvider(options: {
             impact: scoringImpact(
               snapshot.entries.filter((e) => e.seasonId === season.seasonId),
               bands,
+              season.completionThreshold,
+              season.seasonId === seasonId
+                ? (seasonEdit?.completionThreshold ?? season.completionThreshold)
+                : season.completionThreshold,
             ),
           }));
         // Reject overflow in regional attendance totals as well as individual/season totals.
@@ -193,6 +204,8 @@ export function createScoringPreviewProvider(options: {
                 seasonLabel: snapshot.seasons[0]?.label,
                 seasonStartDate: snapshot.seasons[0]?.startDate,
                 seasonEndDate: snapshot.seasons[0]?.endDate,
+                seasonCompletionThreshold:
+                  snapshot.seasons[0]?.completionThreshold ?? defaultChallengeThreshold,
                 aoLabels: Object.fromEntries(snapshot.config.aos.map((a) => [a.aoId, a.name])),
               }
             : {}),

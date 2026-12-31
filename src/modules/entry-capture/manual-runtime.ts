@@ -1,6 +1,7 @@
 import type { App, SlackViewMiddlewareArgs, ViewSubmitAction } from '@slack/bolt';
 import { z } from 'zod';
 import { timeSuggestions } from '../../shared/clock-times.ts';
+import { localizeSlackCommand, slackCommand } from '../../shared/slack-command.ts';
 import type { Entry } from '../entry-ledger/entries.ts';
 import type { createConfigurationProvider } from '../workspace-foundation/configuration.ts';
 import type {
@@ -113,7 +114,7 @@ export function registerManualCapture(options: {
     }
   });
 
-  app.command('/yeti', async ({ ack, command, client, respond }) => {
+  app.command(slackCommand(), async ({ ack, command, client, respond }) => {
     await ack();
     const context = await resolve(command.team_id, command.user_id);
     const status = await options.configuration.getSetupStatus(context);
@@ -169,12 +170,14 @@ export function registerManualCapture(options: {
     } catch {
       await respond({
         response_type: 'ephemeral',
-        text: 'Use /yeti edit <entry ID>. Find the ID on the saved summary. Use /yeti resume to check your latest save, or /yeti resume <draft ID> for a specific retained proposal.',
+        text: localizeSlackCommand(
+          'Use /yeti edit <entry ID>. Find the ID on the saved summary. Use /yeti resume to check your latest save, or /yeti resume <draft ID> for a specific retained proposal.',
+        ),
       });
       return;
     }
     if (kind === 'help') {
-      await respond({ response_type: 'ephemeral', text: captureHelp });
+      await respond({ response_type: 'ephemeral', text: localizeSlackCommand(captureHelp) });
       return;
     }
     const opened = await client.views.open({
@@ -502,7 +505,9 @@ export function registerManualCapture(options: {
           context,
           draft.viewId,
           privateStatusView(
-            'Setup changed or is incomplete. Your proposed values are retained privately; open /yeti configure before retrying.',
+            localizeSlackCommand(
+              'Setup changed or is incomplete. Your proposed values are retained privately; open /yeti configure before retrying.',
+            ),
             'error',
             draft,
           ),
