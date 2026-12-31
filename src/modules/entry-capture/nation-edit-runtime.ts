@@ -1,6 +1,7 @@
 import type { App } from '@slack/bolt';
 import type { ModalView } from '@slack/types';
 import { z } from 'zod';
+import { timeOption, timeSuggestions } from '../../shared/clock-times.ts';
 import { displayTime } from '../../shared/date-format.ts';
 import { slackCommand } from '../../shared/slack-command.ts';
 import type { createEntryProvider } from '../entry-ledger/entries.ts';
@@ -16,11 +17,13 @@ import {
   type NationViewMetadata,
   nationConfirmationView,
   nationEditError,
+  nationEventBlock,
   nationInlineErrorView,
   nationOperationView,
   nationOption,
   nationSearchView,
   nationTemperatureView,
+  nationTimeBlock,
   readNationViewMetadata,
 } from './nation-edit-views.ts';
 import type { createNationEdits } from './nation-edits.ts';
@@ -307,7 +310,7 @@ export function registerNationEditRuntime(options: {
                   )
                   .map((e) =>
                     nationOption(
-                      `${e.startTime ? displayTime(e.startTime) : 'Unscheduled'} · ${e.name ?? 'Backblast'}`,
+                      `${e.startTime ? displayTime(e.startTime.replace(/^(\d{2})(\d{2})$/, '$1:$2')) : 'Unscheduled'} · ${e.name ?? 'Backblast'}`,
                       e.startTime ? String(e.id) : `unscheduled:${e.id}`,
                     ),
                   )
@@ -354,6 +357,7 @@ export function registerNationEditRuntime(options: {
           metadata.aoName = ao.name;
         } else if (action.action_id === 'yeti_nation_date')
           metadata.localDate = z.iso.date().parse(action.selected_date);
+        delete metadata.eventOption;
         metadata.generation++;
         await update(client, v.id, nationSearchView(metadata), v.hash);
       } catch {
@@ -361,12 +365,38 @@ export function registerNationEditRuntime(options: {
       }
     });
   });
+  app.action('yeti_nation_event', async ({ ack, body, client }) => {
+    await ack();
+    if (body.type !== 'block_actions' || !body.view) return;
+    const view = body.view;
+    later(async () => {
+      const metadata = readNationViewMetadata(view.private_metadata, body.user.id);
+      if (metadata.phase !== 'search' || !metadata.creation) return;
+      const action = z
+        .object({
+          block_id: z.string(),
+          selected_option: z
+            .object({
+              value: z.string().regex(/^(?:unscheduled:)?[1-9]\d*$/),
+              text: z.object({ text: z.string().min(1).max(75) }),
+            })
+            .nullish(),
+        })
+        .parse(body.actions[0]);
+      if (!metadata.aoId || action.block_id !== nationEventBlock(metadata)) return;
+      const selected = action.selected_option;
+      if (selected?.value === metadata.eventOption?.value) return;
+      metadata.eventOption = selected
+        ? { value: selected.value, label: selected.text.text }
+        : undefined;
+      await update(client, view.id, nationSearchView(metadata), view.hash);
+    });
+  });
+  app.options('yeti_nation_manual_time', async ({ ack, options: selection }) => {
+    await ack({ options: timeSuggestions(selection.value ?? '') });
+  });
   // These choices are read from the modal state on submission.
-  for (const actionId of [
-    'yeti_nation_event',
-    'yeti_nation_destination',
-    'yeti_nation_manual_time',
-  ]) {
+  for (const actionId of ['yeti_nation_destination', 'yeti_nation_manual_time']) {
     app.action(actionId, async ({ ack }) => {
       await ack();
     });
@@ -447,11 +477,12 @@ export function registerNationEditRuntime(options: {
           submittedDate.selected_date !== metadata.localDate
         ) {
           metadata.localDate = z.iso.date().parse(submittedDate.selected_date);
+          delete metadata.eventOption;
           metadata.generation++;
           await ack({ response_action: 'update', view: nationSearchView(metadata) });
           return;
         }
-        const blockId = `nation_event_${metadata.regionId}_${metadata.aoId}_${metadata.localDate}_${metadata.generation}`;
+        const blockId = nationEventBlock(metadata);
         const value = view.state.values[blockId]?.yeti_nation_event;
         const selected =
           value && 'selected_option' in value ? value.selected_option?.value : undefined;
@@ -474,14 +505,36 @@ export function registerNationEditRuntime(options: {
             destination && 'selected_conversation' in destination
               ? (destination.selected_conversation ?? metadata.channelId)
               : metadata.channelId;
-          const time = view.state.values.nation_manual_time?.yeti_nation_manual_time;
-          const manualStartTime = time && 'selected_time' in time ? time.selected_time : undefined;
-          if (unscheduled && !manualStartTime) {
-            await ack({
-              response_action: 'errors',
-              errors: { nation_manual_time: nationEditError('NATION_WORKOUT_TIME_REQUIRED') },
-            });
-            return;
+          let manualStartTime: string | undefined;
+          if (unscheduled && selected) {
+            const timeBlock = nationTimeBlock(selected);
+            const time = view.state.values[timeBlock]?.yeti_nation_manual_time;
+            const legacyTime = view.state.values.nation_manual_time?.yeti_nation_manual_time;
+            const rawTime =
+              time && 'selected_option' in time
+                ? time.selected_option?.value
+                : legacyTime && 'selected_time' in legacyTime
+                  ? legacyTime.selected_time
+                  : undefined;
+            manualStartTime = rawTime ? timeOption(rawTime)?.value : undefined;
+            if (!manualStartTime) {
+              if (metadata.eventOption?.value !== selected) {
+                metadata.eventOption = {
+                  value: selected,
+                  label:
+                    value && 'selected_option' in value
+                      ? (value.selected_option?.text?.text ?? 'Unscheduled Backblast')
+                      : 'Unscheduled Backblast',
+                };
+                await ack({ response_action: 'update', view: nationSearchView(metadata) });
+              } else {
+                await ack({
+                  response_action: 'errors',
+                  errors: { [timeBlock]: nationEditError('NATION_WORKOUT_TIME_REQUIRED') },
+                });
+              }
+              return;
+            }
           }
           target = {
             kind: 'direct',

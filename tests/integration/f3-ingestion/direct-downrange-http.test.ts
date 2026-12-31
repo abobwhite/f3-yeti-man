@@ -182,6 +182,10 @@ test('regular members can use the shared manual editor and attach scheduled or u
       await eventually(() => latest()?.id === chooserViewId);
       let view = current();
       assert.equal(JSON.parse(String(view.private_metadata)).creation, true);
+      assert.deepEqual(
+        view.blocks.filter((item) => item.type === 'input').map((item) => item.block_id),
+        ['nation_region'],
+      );
       assert.equal(await db.collection('entries').countDocuments(), priorEntries);
       const suggestions = await s.payload('block_suggestion', 'UPAX', {
         action_id: 'yeti_nation_region',
@@ -220,10 +224,38 @@ test('regular members can use the shared manual editor and attach scheduled or u
         value: '',
         view,
       });
+      const { options: eventChoices } = await backblasts.json();
       assert.deepEqual(
-        (await backblasts.json()).options.map((option: { value: string }) => option.value),
+        eventChoices.map((option: { value: string }) => option.value),
         ['501', 'unscheduled:502'],
       );
+      assert.match(eventChoices[0].text.text, /^05:30/);
+      const choose = async (index: number) => {
+        await s.payload('block_actions', 'UPAX', {
+          view,
+          actions: [
+            {
+              type: 'external_select',
+              block_id: block,
+              action_id: 'yeti_nation_event',
+              selected_option: eventChoices[index],
+            },
+          ],
+        });
+        await eventually(
+          () =>
+            JSON.parse(String(latest()?.private_metadata ?? '{}')).eventOption?.value ===
+            eventChoices[index].value,
+        );
+        view = current();
+      };
+      const timeBlock = 'nation_manual_time_unscheduled:502';
+      await choose(1);
+      assert.ok(view.blocks.some((item) => item.block_id === timeBlock));
+      await choose(0);
+      assert.ok(view.blocks.every((item) => item.block_id !== timeBlock));
+      assert.equal(view.blocks.at(-1)?.block_id, 'nation_destination');
+      if (unscheduled) await choose(1);
       const eventOption = {
         yeti_nation_event: {
           type: 'external_select',
@@ -247,15 +279,27 @@ test('regular members can use the shared manual editor and attach scheduled or u
           view,
           actions: [
             {
-              type: 'timepicker',
-              block_id: 'nation_manual_time',
+              type: 'external_select',
+              block_id: timeBlock,
               action_id: 'yeti_nation_manual_time',
-              selected_time: '07:15',
+              selected_option: { value: '07:15' },
             },
           ],
         });
         assert.equal(timeAction.status, 200);
         assert.equal(await timeAction.text(), '');
+        const times = await s.payload('block_suggestion', 'UPAX', {
+          action_id: 'yeti_nation_manual_time',
+          block_id: timeBlock,
+          value: '',
+          view,
+        });
+        const { options: timeChoices } = await times.json();
+        assert.equal(timeChoices.length, 96);
+        assert.deepEqual(
+          timeChoices.slice(28, 32).map((item: { value: string }) => item.value),
+          ['07:00', '07:15', '07:30', '07:45'],
+        );
         const response = await s.payload('view_submission', 'UPAX', {
           view: { ...view, state: { values: { [block]: eventOption } } },
         });
@@ -268,13 +312,12 @@ test('regular members can use the shared manual editor and attach scheduled or u
           state: {
             values: {
               [block]: eventOption,
-              ...(unscheduled
-                ? {
-                    nation_manual_time: {
-                      yeti_nation_manual_time: { type: 'timepicker', selected_time: '07:15' },
-                    },
-                  }
-                : {}),
+              [timeBlock]: {
+                yeti_nation_manual_time: {
+                  type: 'external_select',
+                  selected_option: { value: '07:15' },
+                },
+              },
               nation_destination: {
                 yeti_nation_destination: {
                   type: 'conversations_select',

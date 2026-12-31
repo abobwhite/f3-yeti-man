@@ -35,6 +35,12 @@ export const nationViewMetadataSchema = z.discriminatedUnion('phase', [
     aoId: z.number().int().positive().optional(),
     aoName: z.string().max(300).optional(),
     localDate: z.iso.date(),
+    eventOption: z
+      .object({
+        value: z.string().regex(/^(?:unscheduled:)?[1-9]\d*$/),
+        label: z.string().min(1).max(75),
+      })
+      .optional(),
   }),
 ]);
 export type NationViewMetadata = z.infer<typeof nationViewMetadataSchema>;
@@ -110,7 +116,7 @@ export function nationConfirmationView(
     `*${escapeSlack(workout.base.aoName)}* · ${displayWorkoutDate(workout.base.localDate)} ${workout.base.localStartTime} ${escapeSlack(workout.base.timezone)}`,
     `*Temperature*: ${impact.temperatureF}°F${Number.isInteger(impact.temperatureF) ? '' : ` · scored as ${impact.scoringTemperatureF}°F`}`,
     `*Score*: ${displayPoints(impact.pointsPerPax)}`,
-    `*Result channel*: <#${workout.base.destinationChannelId ?? workout.base.source.channelId}>`,
+    `*Post Yeti Man entry to*: <#${workout.base.destinationChannelId ?? workout.base.source.channelId}>`,
     `*Local PAX*: ${
       impact.paxUserIds.length
         ? `${impact.paxUserIds.length} total · ${impact.paxUserIds
@@ -150,7 +156,12 @@ export function addEntryView(): ModalView {
   };
 }
 
+export const nationEventBlock = (metadata: NationSearchMetadata) =>
+  `nation_event_${metadata.regionId}_${metadata.aoId}_${metadata.localDate}_${metadata.generation}`;
+export const nationTimeBlock = (eventValue: string) => `nation_manual_time_${eventValue}`;
+
 export function nationSearchView(metadata: NationSearchMetadata) {
+  const selected = metadata.eventOption;
   return modal(
     metadata,
     [
@@ -159,16 +170,6 @@ export function nationSearchView(metadata: NationSearchMetadata) {
           ? 'Choose a region, AO, date and posted Backblast. Review its weather, local attendance and score before Save.'
           : 'Choose the exact F3 Nation App workout to link. You can search any region, including regions outside this challenge. Review F3 Nation App temperature, local attendance and scoring before Save. Existing local temperatures are never uploaded automatically.',
       ),
-      ...(metadata.creation
-        ? [
-            inputBlock('nation_destination', 'Result channel', {
-              type: 'conversations_select' as const,
-              action_id: 'yeti_nation_destination',
-              initial_conversation: metadata.channelId,
-              filter: { include: ['public' as const], exclude_external_shared_channels: true },
-            }),
-          ]
-        : []),
       inputBlock(
         'nation_region',
         'Region',
@@ -201,35 +202,54 @@ export function nationSearchView(metadata: NationSearchMetadata) {
             ),
           ]
         : []),
-      inputBlock(
-        'nation_date',
-        'Workout date',
-        { type: 'datepicker', action_id: 'yeti_nation_date', initial_date: metadata.localDate },
-        true,
-      ),
       ...(metadata.regionId && metadata.aoId
         ? [
             inputBlock(
-              `nation_event_${metadata.regionId}_${metadata.aoId}_${metadata.localDate}_${metadata.generation}`,
+              'nation_date',
+              'Workout date',
+              {
+                type: 'datepicker',
+                action_id: 'yeti_nation_date',
+                initial_date: metadata.localDate,
+              },
+              true,
+            ),
+            inputBlock(
+              nationEventBlock(metadata),
               'Backblast',
               {
                 type: 'external_select',
                 action_id: 'yeti_nation_event',
                 min_query_length: 0,
                 placeholder: plainText('Choose the exact posted workout'),
+                ...(selected ? { initial_option: option(selected.label, selected.value) } : {}),
               },
+              !!metadata.creation,
             ),
+            ...(metadata.creation && selected?.value.startsWith('unscheduled:')
+              ? [
+                  inputBlock(nationTimeBlock(selected.value), 'Workout start time', {
+                    type: 'external_select',
+                    action_id: 'yeti_nation_manual_time',
+                    min_query_length: 0,
+                    placeholder: plainText('Select or type a local time'),
+                  }),
+                ]
+              : []),
             ...(metadata.creation
               ? [
-                  inputBlock(
-                    'nation_manual_time',
-                    'Start time for an unscheduled workout',
-                    {
-                      type: 'timepicker',
-                      action_id: 'yeti_nation_manual_time',
-                    },
-                    true,
-                  ),
+                  {
+                    ...inputBlock('nation_destination', 'Post Yeti Man entry to', {
+                      type: 'conversations_select',
+                      action_id: 'yeti_nation_destination',
+                      initial_conversation: metadata.channelId,
+                      filter: {
+                        include: ['public'] as const,
+                        exclude_external_shared_channels: true,
+                      },
+                    }),
+                    hint: plainText('Yeti Man posts the saved entry summary in this channel.'),
+                  },
                 ]
               : []),
           ]
